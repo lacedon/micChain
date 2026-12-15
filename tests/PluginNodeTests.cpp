@@ -44,6 +44,7 @@ struct Host
 struct Fake : juce::AudioPluginInstance
 {
     bool stereoOnly; int channelsSeen = 0;
+    bool acceptsBoth = false, active = false; mutable int layoutCallsWhileActive = 0; int prepares = 0;
     explicit Fake(bool stereo, juce::AudioChannelSet cs = {})
         : juce::AudioPluginInstance(BusesProperties()
               .withInput("In", !cs.isDisabled() ? cs : stereo ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono(), true)
@@ -51,8 +52,8 @@ struct Fake : juce::AudioPluginInstance
           stereoOnly(stereo) {}
     void fillInPluginDescription(juce::PluginDescription& d) const override { d.name = "Fake"; d.pluginFormatName = "Fake"; d.fileOrIdentifier = "fake"; d.uniqueId = d.deprecatedUid = 7; }
     const juce::String getName() const override { return "Fake"; }
-    void prepareToPlay(double, int) override { setLatencySamples(37); }
-    void releaseResources() override {}
+    void prepareToPlay(double, int) override { setLatencySamples(37); active = true; ++prepares; }
+    void releaseResources() override { active = false; }
     void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
     {
         channelsSeen = b.getNumChannels();
@@ -60,6 +61,8 @@ struct Fake : juce::AudioPluginInstance
     }
     bool isBusesLayoutSupported(const BusesLayout& l) const override
     {
+        if (active) ++layoutCallsWhileActive; // a live, processing plugin must never be probed
+        if (acceptsBoth) return l.getMainInputChannelSet() == l.getMainOutputChannelSet() && l.getMainInputChannelSet().size() <= 2 && l.getMainInputChannelSet().size() > 0;
         auto want = stereoOnly ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono();
         return l.getMainInputChannelSet() == want && l.getMainOutputChannelSet() == want;
     }
@@ -179,6 +182,33 @@ TEST_CASE("PluginNode: mono-capable plugin gets 1 channel; stereo-only gets 2 wi
         CHECK(fp->channelsSeen == 2);
         for (float v : x) CHECK(v == Catch::Approx(0.5f)); // both channels 0.5 -> average 0.5
     }
+}
+
+TEST_CASE("PluginNode: re-prepare never touches the layout of an active instance", "[plugin][node]")
+{
+    for (bool stereo : { false, true })
+    {
+        auto f = std::make_unique<Fake>(stereo); auto* fp = f.get();
+        PluginNode n(std::move(f), juce::PluginDescription());
+        n.setPlayConfigDetails(1, 1, kSr, kBlock);
+        n.prepareToPlay(kSr, kBlock);
+        n.prepareToPlay(kSr, kBlock);
+        n.prepareToPlay(kSr, kBlock * 2);
+        CHECK(fp->layoutCallsWhileActive == 0);
+        CHECK(fp->prepares == 3);
+        std::vector<float> x(kBlock, 0.25f); run(n, x);
+        CHECK(fp->channelsSeen == (stereo ? 2 : 1));
+        CHECK(x[0] == Catch::Approx(0.5f));
+    }
+}
+
+TEST_CASE("PluginNode: plugin whose default is stereo and also accepts mono gets stereo", "[plugin][node]")
+{
+    auto f = std::make_unique<Fake>(true); auto* fp = f.get(); fp->acceptsBoth = true;
+    PluginNode n(std::move(f), juce::PluginDescription());
+    n.setPlayConfigDetails(1, 1, kSr, kBlock); n.prepareToPlay(kSr, kBlock);
+    std::vector<float> x(kBlock, 0.25f); run(n, x);
+    CHECK(fp->channelsSeen == 2);
 }
 
 TEST_CASE("PluginNode: processBlock does not allocate after prepare (wrapper path, fake plugin)", "[plugin][node][rt]")

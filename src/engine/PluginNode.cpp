@@ -22,8 +22,11 @@ std::unique_ptr<PluginNode> PluginNode::create(const juce::PluginDescription& d,
 bool PluginNode::configureLayout()
 {
     using CS = juce::AudioChannelSet;
+    if (layoutDone) return layoutOk; // negotiated once, before the instance is ever active
+    layoutDone = true;
     if (instance->getBusCount(true) < 1 || instance->getBusCount(false) < 1) return false;
-    for (bool wantStereo : { false, true })
+    const bool defaultStereo = instance->getMainBusNumInputChannels() == 2 && instance->getMainBusNumOutputChannels() == 2;
+    for (bool wantStereo : { defaultStereo, !defaultStereo })
     {
         auto l = instance->getBusesLayout();
         const auto cs = wantStereo ? CS::stereo() : CS::mono();
@@ -32,7 +35,7 @@ bool PluginNode::configureLayout()
         for (int i = 1; i < l.outputBuses.size(); ++i) l.outputBuses.set(i, CS::disabled());
         const int n = wantStereo ? 2 : 1;
         if (instance->setBusesLayout(l) && instance->getMainBusNumInputChannels() == n && instance->getMainBusNumOutputChannels() == n)
-        { stereo = wantStereo; return true; }
+        { stereo = wantStereo; return layoutOk = true; }
     }
     return false;
 }
@@ -62,18 +65,23 @@ bool PluginNode::setStateTree(const juce::ValueTree& t)
 
 void PluginNode::prepareToPlay(double sr, int block)
 {
-    ready = configureLayout() && block > 0;
+    ready = false; // processNode passes audio through unless everything below checks out
     maxBlock = block;
-    if (!ready) return; // processNode passes audio through
+    if (!configureLayout() || block <= 0) return;
+    if (prepared) instance->releaseResources(); // never re-prepare a live instance
     instance->setRateAndBufferSizeDetails(sr, block);
     instance->prepareToPlay(sr, block);
+    prepared = true;
+    const int n = stereo ? 2 : 1;
+    if (instance->getTotalNumInputChannels() != n || instance->getTotalNumOutputChannels() != n) return; // never feed a mismatched buffer
+    ready = true;
     scratch.setSize(2, block);
     midi.ensureSize(2048);
     // shortcut: latency is read once here; a plugin whose latency changes later is not tracked. Upgrade: poll/listen in the controller.
     setLatencySamples(instance->getLatencySamples());
 }
 
-void PluginNode::releaseResources() { instance->releaseResources(); }
+void PluginNode::releaseResources() { instance->releaseResources(); prepared = false; }
 
 void PluginNode::processNode(juce::AudioBuffer<float>& b)
 {

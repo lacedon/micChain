@@ -17,7 +17,7 @@ public:
     static std::unique_ptr<PluginNode> create(const juce::PluginDescription&, juce::AudioPluginFormatManager&, juce::String& error);
 
     juce::String getTypeId() const override { return "plugin:" + desc.createIdentifierString(); }
-    // Non-RT. Negotiates the main-bus layout (mono, else stereo; other buses disabled). False = plugin unusable (node then passes audio through).
+    // Non-RT. Negotiated once (cached; later calls never touch the instance). Prefers the plugin's default main-bus layout (stereo if default is stereo, else mono). Negotiates the main-bus layout (mono, else stereo; other buses disabled). False = plugin unusable (node then passes audio through).
     bool configureLayout();
     juce::AudioPluginInstance* plugin() noexcept { return instance.get(); }
     juce::ValueTree getStateTree() override;
@@ -32,7 +32,7 @@ private:
     juce::PluginDescription desc;
     juce::AudioBuffer<float> scratch;
     juce::MidiBuffer midi;
-    bool stereo = false, ready = false;
+    bool stereo = false, ready = false, layoutDone = false, layoutOk = false, prepared = false;
     int maxBlock = 0;
 };
 
