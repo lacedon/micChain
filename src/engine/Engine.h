@@ -3,6 +3,8 @@
 #include <atomic>
 #include <vector>
 #include <juce_audio_devices/juce_audio_devices.h>
+#include <memory>
+#include "engine/Chain.h"
 #include "engine/Routing.h"
 
 namespace micchain
@@ -14,6 +16,23 @@ public:
     // Call while the device is stopped (before addAudioCallback). Out-of-range indices are ignored safely in the callback.
     void setRouting(int inputChannel, std::vector<int> outputChannels);
     void setRouting(const Routing& r) { setRouting(r.inputChannel, r.outputChannels); }
+    // Message thread. Remembers sr/maxBlock (also called by audioDeviceAboutToStart for a real device; defaults 48000/512).
+    // Re-prepares the current chain; call while the device is stopped.
+    void prepare(double sampleRate, int maxBlock);
+
+    // Message thread. Engine prepares the chain itself (with the last prepare() values) before making it visible,
+    // so any freshly built Chain may be passed. nullptr = pass-through. The audio thread crossfades (~5 ms, linear)
+    // from the previous chain (or dry input) to this one; the old chain goes to a fixed-capacity lock-free graveyard
+    // only after the crossfade completes, and is freed solely by collectGarbage() on the message thread.
+    // Never fails: the graveyard is fixed-size, so publishChain first collects garbage; if the audio thread still
+    // can't retire a chain (graveyard full) it keeps it and defers adopting new chains until there is room.
+    void publishChain(std::unique_ptr<Chain> chain);
+    void collectGarbage();            // message thread: frees retired chains
+    int crossfadeSamples() const;     // round(0.005 * sampleRate)
+
+    Engine();
+    ~Engine() override; // device must be stopped; frees every chain
+
     long long callbackCount() const { return count.load(); }
 
     void audioDeviceAboutToStart(juce::AudioIODevice*) override;
@@ -26,5 +45,22 @@ private:
     std::atomic<int> inCh { -1 }, numOut { 0 };
     std::array<std::atomic<int>, maxOut> outCh {};
     std::atomic<long long> count { 0 };
+
+    static constexpr size_t graveyardSize = 64;
+    // Ownership: a Chain* lives in exactly one of: pending (message->audio), current/fading/stuck (audio thread only),
+    // graveyard (audio/message->message). Hand-offs are atomic exchanges, so there is never a shared owner.
+    std::atomic<Chain*> pending { nullptr };
+    std::array<std::atomic<Chain*>, graveyardSize> graveyard {};
+    Chain* current = nullptr;   // audio thread
+    Chain* fading = nullptr;    // audio thread: outgoing chain (nullptr = dry) while fadeActive
+    Chain* stuck = nullptr;     // audio thread: retired chain waiting for a free graveyard slot
+    bool fadeActive = false;
+    int fadePos = 0, xfade = 240;
+    double sr = 48000.0;
+    int maxBlock = 512;
+    std::vector<float> work, oldWork; // preallocated in prepare()
+
+    bool retire(Chain* c) noexcept;   // any thread, lock-free; false if graveyard full
+    void processChunk(const float* in, float* dst, int n) noexcept;
 };
 }

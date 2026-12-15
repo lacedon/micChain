@@ -1,0 +1,32 @@
+#include "engine/Chain.h"
+namespace micchain
+{
+Chain::Chain(std::vector<std::unique_ptr<NodeBase>> n) : nodes(std::move(n)) {}
+size_t Chain::size() const noexcept { return nodes.size(); }
+NodeBase* Chain::node(size_t i) const noexcept { return i < nodes.size() ? nodes[i].get() : nullptr; }
+
+void Chain::prepare(double sampleRate, int maxBlock)
+{
+    for (auto& n : nodes)
+    {
+        n->setPlayConfigDetails(1, 1, sampleRate, maxBlock);
+        n->prepareToPlay(sampleRate, maxBlock);
+    }
+    prepared = true;
+}
+bool Chain::isPrepared() const noexcept { return prepared; }
+
+void Chain::process(float* mono, int n) noexcept
+{
+    float* ch[1] = { mono };
+    juce::AudioBuffer<float> buf(ch, 1, n); // non-owning view: no allocation
+    for (auto& node : nodes) node->processBlock(buf, midi);
+}
+
+int Chain::totalLatencySamples() const noexcept
+{
+    int sum = 0;
+    for (auto& n : nodes) sum += n->getLatencySamples();
+    return sum;
+}
+}

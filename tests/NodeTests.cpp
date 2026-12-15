@@ -4,6 +4,7 @@
 #include "engine/Meter.h"
 #include "engine/NodeBase.h"
 #include "engine/NodeRegistry.h"
+#include "TestNodes.h"
 using namespace micchain;
 using Catch::Matchers::WithinAbs;
 
@@ -12,24 +13,7 @@ namespace
 constexpr int N = 480;
 constexpr float kPi = 3.14159265358979f;
 
-struct DoubleNode : NodeBase
-{
-    DoubleNode() : NodeBase(layout()) {}
-    static juce::AudioProcessorValueTreeState::ParameterLayout layout()
-    {
-        juce::AudioProcessorValueTreeState::ParameterLayout l;
-        l.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { "amount", 1 }, "Amount",
-                                                          juce::NormalisableRange<float>(0.f, 10.f), 1.f));
-        return l;
-    }
-    juce::String getTypeId() const override { return "test.double"; }
-    void processNode(juce::AudioBuffer<float>& b) override
-    {
-        ++calls;
-        b.applyGain(2.f);
-    }
-    int calls = 0;
-};
+using test::DoubleNode;
 
 juce::AudioBuffer<float> sine(float amp)
 {

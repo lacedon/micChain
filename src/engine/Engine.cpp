@@ -1,5 +1,6 @@
 #include "engine/Engine.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 namespace micchain
 {
@@ -12,8 +13,85 @@ void Engine::setRouting(int inputChannel, std::vector<int> outputChannels)
     inCh.store(inputChannel);
     numOut.store(n);
 }
-void Engine::audioDeviceAboutToStart(juce::AudioIODevice*) {}
+Engine::Engine() { prepare(sr, maxBlock); }
+Engine::~Engine()
+{
+    delete current; delete fading; delete stuck; delete pending.exchange(nullptr);
+    for (auto& g : graveyard) delete g.exchange(nullptr);
+}
+
+void Engine::prepare(double sampleRate, int block)
+{
+    sr = sampleRate; maxBlock = std::max(1, block);
+    xfade = std::max(1, (int) std::lround(0.005 * sr));
+    work.assign((size_t) maxBlock, 0.f);
+    oldWork.assign((size_t) maxBlock, 0.f);
+    for (Chain* c : { current, fading, pending.load() })
+        if (c != nullptr) c->prepare(sr, maxBlock);
+}
+int Engine::crossfadeSamples() const { return xfade; }
+
+bool Engine::retire(Chain* c) noexcept
+{
+    for (auto& g : graveyard)
+    {
+        Chain* expected = nullptr;
+        if (g.compare_exchange_strong(expected, c)) return true;
+    }
+    return false;
+}
+
+void Engine::collectGarbage()
+{
+    for (auto& g : graveyard) delete g.exchange(nullptr);
+}
+
+void Engine::publishChain(std::unique_ptr<Chain> chain)
+{
+    collectGarbage();
+    // nullptr -> empty chain (pass-through), since a null `pending` means "nothing new" to the audio thread.
+    if (chain == nullptr) chain = std::make_unique<Chain>(std::vector<std::unique_ptr<NodeBase>> {});
+    chain->prepare(sr, maxBlock);
+    // A chain the audio thread never adopted is superseded; the exchange guarantees exactly one side owns it.
+    // Free it here directly: the audio thread can't hold it (it only ever sees pointers it exchanged out of `pending`).
+    delete pending.exchange(chain.release());
+}
+
+void Engine::audioDeviceAboutToStart(juce::AudioIODevice* d)
+{
+    if (d != nullptr) prepare(d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples());
+}
 void Engine::audioDeviceStopped() {}
+
+// Lifetime proof: the audio thread dereferences only current/fading/stuck, which it took from `pending` via exchange
+// (so nobody else holds them) and which are cleared *before/atomically with* being pushed to the graveyard (retire()).
+// The message thread frees only pointers it exchanged out of a graveyard slot, i.e. chains the audio thread has
+// already dropped. A chain is only retired after its crossfade, so it is no longer read by then either.
+void Engine::processChunk(const float* in, float* dst, int n) noexcept
+{
+    std::memcpy(dst, in, sizeof(float) * (size_t) n);
+    if (!fadeActive)
+    {
+        if (current != nullptr) current->process(dst, n);
+        return;
+    }
+    std::memcpy(oldWork.data(), in, sizeof(float) * (size_t) n);
+    if (fading != nullptr) fading->process(oldWork.data(), n);
+    if (current != nullptr) current->process(dst, n);
+    for (int i = 0; i < n; ++i)
+    {
+        const float t = std::min(1.f, (float) (fadePos + i + 1) / (float) xfade);
+        dst[i] = oldWork[(size_t) i] * (1.f - t) + dst[i] * t;
+    }
+    fadePos += n;
+    if (fadePos >= xfade)
+    {
+        fadeActive = false;
+        if (fading != nullptr && !retire(fading)) stuck = fading;
+        fading = nullptr;
+    }
+}
+
 void Engine::audioDeviceIOCallbackWithContext(const float* const* in, int numIn, float* const* out, int numOut_,
                                               int numSamples, const juce::AudioIODeviceCallbackContext&)
 {
@@ -22,14 +100,28 @@ void Engine::audioDeviceIOCallbackWithContext(const float* const* in, int numIn,
     for (int c = 0; c < numOut_; ++c)
         if (out[c] != nullptr) std::memset(out[c], 0, sizeof(float) * (size_t) numSamples);
 
+    if (stuck != nullptr && retire(stuck)) stuck = nullptr;
+    // Adopt only between crossfades (no mid-fade click). `stuck` is only set when a fade ends, and no new fade
+    // starts until it is cleared, so it can never be overwritten.
+    if (!fadeActive && stuck == nullptr)
+        if (Chain* p = pending.exchange(nullptr))
+        {
+            fading = current; current = p; fadeActive = true; fadePos = 0;
+        }
+
     const int ic = inCh.load();
     if (in == nullptr || ic < 0 || ic >= numIn || in[ic] == nullptr) return;
     const int n = numOut.load();
-    for (int i = 0; i < n; ++i)
+    for (int start = 0; start < numSamples; start += maxBlock) // callbacks > maxBlock are chunked, never overrun scratch
     {
-        const int oc = outCh[(size_t) i].load();
-        if (oc >= 0 && oc < numOut_ && out[oc] != nullptr)
-            std::memcpy(out[oc], in[ic], sizeof(float) * (size_t) numSamples);
+        const int len = std::min(maxBlock, numSamples - start);
+        processChunk(in[ic] + start, work.data(), len);
+        for (int i = 0; i < n; ++i)
+        {
+            const int oc = outCh[(size_t) i].load();
+            if (oc >= 0 && oc < numOut_ && out[oc] != nullptr)
+                std::memcpy(out[oc] + start, work.data(), sizeof(float) * (size_t) len);
+        }
     }
 }
 }

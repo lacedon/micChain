@@ -3,7 +3,7 @@
 #include "engine/Engine.h"
 #include "engine/Latency.h"
 
-class MicChainApp : public juce::JUCEApplication
+class MicChainApp : public juce::JUCEApplication, private juce::Timer
 {
 public:
     const juce::String getApplicationName() override { return "MicChain"; }
@@ -14,14 +14,18 @@ public:
         window = std::make_unique<MainWindow>();
         window->setStatus("Starting...");
         window->setStatus(start());
+        startTimerHz(10);
     }
     void shutdown() override
     {
+        stopTimer();
         stop();
         window.reset();
     }
 
 private:
+    void timerCallback() override { engine.collectGarbage(); }
+
     juce::String start()
     {
         using namespace micchain;
