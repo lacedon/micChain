@@ -15,12 +15,13 @@ set(MICCHAIN_JUCE_DEFS
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_PLUGINHOST_AU=1 JUCE_PLUGINHOST_VST3=1)
 
-add_library(micchain_core STATIC src/core/Placeholder.cpp)
+add_library(micchain_core STATIC src/core/Placeholder.cpp src/platform/mac/AggregateDevice.mm)
 target_include_directories(micchain_core PUBLIC src)
 target_compile_definitions(micchain_core PUBLIC ${MICCHAIN_JUCE_DEFS})
 target_link_libraries(micchain_core PUBLIC
     juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_gui_extra
     PRIVATE juce::juce_recommended_config_flags)
+target_link_libraries(micchain_core PUBLIC "-framework CoreAudio" "-framework CoreFoundation")
 
 juce_add_gui_app(MicChain
     PRODUCT_NAME "MicChain"
@@ -32,7 +33,7 @@ target_compile_definitions(MicChain PRIVATE JUCE_APPLICATION_NAME_STRING="MicCha
 target_link_libraries(MicChain PRIVATE micchain_core juce::juce_recommended_warning_flags)
 
 enable_testing()
-add_executable(micchain_tests tests/SmokeTests.cpp)
+add_executable(micchain_tests tests/SmokeTests.cpp tests/AggregateDeviceTests.cpp)
 target_link_libraries(micchain_tests PRIVATE micchain_core Catch2::Catch2WithMain)
 include(Catch)
 catch_discover_tests(micchain_tests)

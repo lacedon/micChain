@@ -1,0 +1,48 @@
+#pragma once
+#include <juce_core/juce_core.h>
+#include <memory>
+#include <vector>
+
+namespace micchain::mac
+{
+struct DeviceInfo { juce::String uid, name; int numInputChannels = 0, numOutputChannels = 0; };
+
+// All CoreAudio devices (including aggregates). Devices without a UID or name are skipped.
+std::vector<DeviceInfo> listDevices();
+// UID of the first device whose name contains "BlackHole"; empty if none.
+juce::String findBlackHoleUid();
+
+struct Config { juce::String inputUid, blackHoleUid, monitorUid; /* monitorUid optional (empty = none) */ };
+
+struct SubDeviceSpec { juce::String uid; bool driftCompensation = false; };
+
+// Pure, hardware-free description of the aggregate to create.
+struct Description
+{
+    juce::String uid, name;
+    bool isPrivate = false;
+    juce::String masterUid;                 // clock master
+    std::vector<SubDeviceSpec> subDevices;  // order: input, BlackHole, [monitor]
+};
+// Generates a fresh unique uid on every call.
+Description buildDescription(const Config&);
+
+class AggregateDevice
+{
+public:
+    // Returns nullptr and sets `error` (non-empty) on failure.
+    static std::unique_ptr<AggregateDevice> create(const Config&, juce::String& error);
+    ~AggregateDevice();                     // destroys the aggregate
+    AggregateDevice(const AggregateDevice&) = delete;
+    AggregateDevice& operator=(const AggregateDevice&) = delete;
+
+    const juce::String& uid() const;
+    unsigned int audioObjectId() const;     // AudioObjectID
+    // Sub-device UIDs as reported by CoreAudio (kAudioAggregateDevicePropertyFullSubDeviceList).
+    juce::StringArray subDeviceUids() const;
+
+private:
+    AggregateDevice() = default;
+    struct Impl; std::unique_ptr<Impl> impl;
+};
+}
