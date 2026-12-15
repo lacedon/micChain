@@ -235,3 +235,25 @@ TEST_CASE("PluginScanJob: background scan updates the list, saves plugins.xml an
     CHECK(loadKnownPlugins(reloaded, xml.getFile()));
     CHECK(reloaded.getNumTypes() == 2);
 }
+
+TEST_CASE("clampEditorBounds: fits -> unchanged; larger -> clamped to the area and needs a viewport", "[plugin][ui]")
+{
+    const juce::Rectangle<int> area(0, 0, 1000, 700);
+    auto a = clampEditorBounds({ 400, 300 }, area);
+    CHECK(a.size == juce::Point<int>(400, 300)); CHECK_FALSE(a.needsViewport);
+    auto b = clampEditorBounds({ 1000, 700 }, area);
+    CHECK(b.size == juce::Point<int>(1000, 700)); CHECK_FALSE(b.needsViewport);
+    auto c = clampEditorBounds({ 400, 2000 }, area);
+    CHECK(c.size == juce::Point<int>(400, 700)); CHECK(c.needsViewport);
+    auto d = clampEditorBounds({ 3000, 2000 }, area);
+    CHECK(d.size == juce::Point<int>(1000, 700)); CHECK(d.needsViewport);
+}
+
+TEST_CASE("PluginEditorWindow: generic editor window height is sane", "[plugin][ui]")
+{
+    FakeRig f;
+    auto pid = f.c.insert(0, typeOf(f.d));
+    PluginEditorManager m(f.c, false);
+    REQUIRE(m.open(pid));
+    CHECK(m.window(pid)->getHeight() <= juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea.getHeight());
+}

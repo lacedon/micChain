@@ -28,6 +28,11 @@ public:
     void showEntry(ChainController::EntryId);    // needs setController; unknown id -> clears
     ChainController::EntryId shownEntry() const; // invalidId if none
 
+    // Param rows are one column inside a vertical Viewport (the title and EQ curve stay fixed on top).
+    int contentHeight() const { return panel.getHeight(); }
+    int visibleHeight() const { return vp.getMaximumVisibleHeight(); }
+    bool isScrollable() const { return contentHeight() > visibleHeight(); }
+
     void resized() override;
 
 private:
@@ -43,6 +48,8 @@ private:
     std::vector<std::unique_ptr<Row>> rows;
     std::unique_ptr<EqCurveEditor> eq;
     juce::Label title;
+    juce::Viewport vp;
+    juce::Component panel;
     const NodeRegistry* registry = nullptr;
     NodeBase* current = nullptr;
     ChainController* controller = nullptr;

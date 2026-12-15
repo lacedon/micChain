@@ -1,6 +1,12 @@
 #include "ui/PluginEditorWindow.h"
 namespace micchain
 {
+ClampedEditor clampEditorBounds(juce::Point<int> e, juce::Rectangle<int> a)
+{
+    const juce::Point<int> size { juce::jmin(e.x, a.getWidth()), juce::jmin(e.y, a.getHeight()) };
+    return { size, size != e };
+}
+
 PluginEditorWindow::PluginEditorWindow(const juce::String& t, PluginNode& n, std::function<void()> c)
     : juce::DocumentWindow(t, juce::Colours::black, closeButton), onClose(std::move(c))
 {
@@ -21,12 +27,28 @@ void PluginEditorWindow::bind(PluginNode& n)
     if (bound == nullptr) return;
     juce::AudioProcessorEditor* ed = bound->hasEditor() ? bound->createEditorIfNeeded() : nullptr;
     if (ed == nullptr) ed = new juce::GenericAudioProcessorEditor(*bound);
-    setResizable(ed->isResizable(), false);
-    setContentOwned(ed, true);
+    auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
+    area = area.withTrimmedTop(getTitleBarHeight()); // window frame; content must fit under the title bar
+    const auto c = clampEditorBounds({ ed->getWidth(), ed->getHeight() }, area);
+    setResizable(ed->isResizable() || c.needsViewport, false);
+    if (c.needsViewport)
+    {
+        auto* vp = new juce::Viewport();
+        vp->setViewedComponent(ed, true);
+        vp->setSize(c.size.x, c.size.y);
+        setContentOwned(vp, true);
+    }
+    else
+        setContentOwned(ed, true);
 }
 
 juce::AudioProcessor* PluginEditorWindow::boundProcessor() const { return bound; }
-juce::AudioProcessorEditor* PluginEditorWindow::editor() const { return dynamic_cast<juce::AudioProcessorEditor*>(getContentComponent()); }
+juce::AudioProcessorEditor* PluginEditorWindow::editor() const
+{
+    auto* c = getContentComponent();
+    if (auto* vp = dynamic_cast<juce::Viewport*>(c)) c = vp->getViewedComponent();
+    return dynamic_cast<juce::AudioProcessorEditor*>(c);
+}
 void PluginEditorWindow::closeButtonPressed() { auto f = onClose; if (f) f(); } // f may destroy this window
 
 PluginEditorManager::PluginEditorManager(ChainController& c, bool s) : controller(c), show(s)

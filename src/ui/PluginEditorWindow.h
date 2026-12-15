@@ -7,6 +7,10 @@
 
 namespace micchain
 {
+// Window size for an editor of editorSize: the editor size clamped to `available`; needsViewport when it had to shrink.
+struct ClampedEditor { juce::Point<int> size; bool needsViewport; };
+ClampedEditor clampEditorBounds(juce::Point<int> editorSize, juce::Rectangle<int> available);
+
 // Window showing a hosted plugin's own editor (createEditorAndMakeActive) or a GenericAudioProcessorEditor when !hasEditor().
 class PluginEditorWindow : public juce::DocumentWindow
 {

@@ -96,7 +96,7 @@ TEST_CASE("Inspector: EQ node shows an EqCurveEditor above the generic controls"
     REQUIRE(ed != nullptr);
     CHECK(ed->isVisible());
     CHECK(as<juce::Slider>(ins.control("b2_freq")) != nullptr);
-    CHECK(ed->getBottom() <= ins.control("b2_freq")->getY());
+    CHECK(ed->getBottom() <= ins.getLocalPoint(ins.control("b2_freq"), juce::Point<int>()).y); // controls live in a scroll panel
     ins.setNode(f.c.liveNode(f.c.entryId(1)));
     CHECK(ins.eqEditor() == nullptr);
 }
@@ -304,4 +304,19 @@ TEST_CASE("Inspector: shows 'Editing: <name>' title, cleared with no node")
     CHECK(ins.titleText() == "Editing: " + f.r.displayName("compressor"));
     ins.setNode(nullptr);
     CHECK(ins.titleText().isEmpty());
+}
+
+TEST_CASE("Inspector: scrolls vertically when controls do not fit, not when they do")
+{
+    Fix f; f.c.insert(0, "eq"); f.c.insert(1, "gain");
+    Inspector ins; ins.setController(&f.c); ins.setSize(600, 300);
+    ins.showEntry(f.c.entryId(0));
+    CHECK(ins.contentHeight() > ins.visibleHeight());
+    CHECK(ins.isScrollable());
+    ins.setSize(600, 1200);
+    CHECK(ins.contentHeight() <= ins.visibleHeight());
+    CHECK_FALSE(ins.isScrollable());
+    ins.setSize(600, 300);
+    ins.showEntry(f.c.entryId(1));
+    CHECK(ins.control("gain") != nullptr);
 }

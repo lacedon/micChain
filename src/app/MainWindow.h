@@ -37,7 +37,9 @@ private:
             };
             header.presetsButton.onClick = [this] { showMenu(); };
             addAndMakeVisible(header);
-            addAndMakeVisible(canvas);
+            canvasView.setViewedComponent(&canvas, false);
+            canvasView.setScrollBarsShown(false, true);
+            addAndMakeVisible(canvasView);
             addAndMakeVisible(inspector);
             inspector.setController(&c);
             inspector.setRegistry(&r);
@@ -47,7 +49,8 @@ private:
         {
             auto b = getLocalBounds();
             header.setBounds(b.removeFromTop(64));
-            canvas.setBounds(b.removeFromTop(150));
+            canvasView.setBounds(b.removeFromTop(150));
+            canvas.fitToViewport();
             inspector.setBounds(b);
         }
         void showMenu()
@@ -103,6 +106,7 @@ private:
         micchain::PresetStore& store;
         juce::String current;
         micchain::NodeCanvas canvas;
+        juce::Viewport canvasView;
         micchain::Inspector inspector;
         micchain::PluginEditorManager editors;
         micchain::PluginScanJob scanJob;

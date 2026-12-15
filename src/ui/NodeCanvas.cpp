@@ -117,6 +117,29 @@ void NodeCanvas::setSelectedEntry(ChainController::EntryId id)
 {
     selected = tileForEntry(id) != nullptr ? id : ChainController::invalidId;
     for (auto& t : tiles) t->setSelected(t->getEntryId() == selected);
+    if (selected != ChainController::invalidId) scrollTileIntoView(*tileForEntry(selected));
+}
+
+int NodeCanvas::contentWidth() const
+{
+    const int items = 2 * ((int) tiles.size() + 1) + 1; // source, sink, tiles, and size()+1 plus buttons
+    return 2 * margin + (int) tiles.size() * tileW + 2 * tileW + ((int) tiles.size() + 1) * plusW + (items - 1) * gap;
+}
+
+void NodeCanvas::fitToViewport()
+{
+    if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+        setSize(juce::jmax(contentWidth(), vp->getWidth()), juce::jmax(1, vp->getHeight() - vp->getScrollBarThickness()));
+}
+
+void NodeCanvas::scrollTileIntoView(const NodeTile& t)
+{
+    if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+    {
+        const auto area = vp->getViewArea();
+        if (t.getX() < area.getX()) vp->setViewPosition(t.getX() - margin, 0);
+        else if (t.getRight() > area.getRight()) vp->setViewPosition(t.getRight() + margin - area.getWidth(), 0);
+    }
 }
 
 void NodeCanvas::changeListenerCallback(juce::ChangeBroadcaster*) { rebuild(); }
@@ -125,6 +148,7 @@ void NodeCanvas::timerCallback() { for (auto& t : tiles) t->updateMeters(); }
 void NodeCanvas::rebuild()
 {
     std::vector<std::unique_ptr<NodeTile>> next;
+    ChainController::EntryId added = ChainController::invalidId;
     for (int i = 0; i < controller.size(); ++i)
     {
         const auto id = controller.entryId(i);
@@ -137,7 +161,16 @@ void NodeCanvas::rebuild()
             t->onBypassChanged = [this](ChainController::EntryId e, bool b) { controller.setBypassed(e, b); };
             t->onRemove = [this](ChainController::EntryId e) { controller.remove(e); };
             t->onDropped = [this](NodeTile& tile, int x) { dropTile(tile.getEntryId(), x); };
+            t->onDragMoved = [this](NodeTile&, int)
+            {
+                if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+                {
+                    const auto p = vp->getLocalPoint(nullptr, juce::Desktop::getMousePosition());
+                    vp->autoScroll(p.x, p.y, 40, 12); // edge auto-scroll while dragging; fires per mouse move
+                }
+            };
             addAndMakeVisible(*t);
+            added = id;
         }
         t->setNode(controller.liveNode(id));
         t->updateMeters();
@@ -162,8 +195,10 @@ void NodeCanvas::rebuild()
         plus.push_back(std::move(b));
     }
     plus.resize((size_t) controller.size() + 1);
+    fitToViewport();
+    resized(); // fitToViewport only lays out when the size changed
     setSelectedEntry(selected); // re-apply by id; clears if removed
-    resized();
+    if (auto* t = tileForEntry(added)) scrollTileIntoView(*t);
     repaint();
 }
 

@@ -1,19 +1,26 @@
 #include "ui/Inspector.h"
 namespace micchain
 {
-Inspector::Inspector() { title.setFont(juce::FontOptions(16.f, juce::Font::bold)); }
+Inspector::Inspector()
+{
+    title.setFont(juce::FontOptions(16.f, juce::Font::bold));
+    vp.setViewedComponent(&panel, false);
+    vp.setScrollBarsShown(true, false);
+}
 Inspector::~Inspector() { if (controller) controller->removeChangeListener(this); }
 
 void Inspector::setNode(NodeBase* n)
 {
     rows.clear(); // attachments first: they reference the old node's params
     eq.reset();
+    panel.removeAllChildren();
     removeAllChildren();
     current = n;
     if (n == nullptr) { title.setText({}, juce::dontSendNotification); return; }
     auto name = registry ? registry->displayName(n->getTypeId()) : juce::String();
     title.setText("Editing: " + (name.isEmpty() ? n->getName() : name), juce::dontSendNotification);
     addAndMakeVisible(title);
+    addAndMakeVisible(vp);
     if (n->getTypeId() == "eq") { eq = std::make_unique<EqCurveEditor>(n->apvts, n->getSampleRate() > 0 ? n->getSampleRate() : 48000.0); addAndMakeVisible(*eq); }
     for (auto* ap : n->getParameters())
     {
@@ -47,8 +54,8 @@ void Inspector::setNode(NodeBase* n)
         c->setHelpText(text);
         r->label.setComponentID({});
         r->label.setAccessible(false);
-        if (!r->ba) addAndMakeVisible(r->label); // toggle shows its own text
-        addAndMakeVisible(*c);
+        if (!r->ba) panel.addAndMakeVisible(r->label); // toggle shows its own text
+        panel.addAndMakeVisible(*c);
         rows.push_back(std::move(r));
     }
     resized();
@@ -86,12 +93,13 @@ void Inspector::resized()
     auto b = getLocalBounds().reduced(8);
     title.setBounds(b.removeFromTop(24));
     if (eq) eq->setBounds(b.removeFromTop(juce::jmin(220, b.getHeight() / 2)));
-    // Param rows flow in columns of ~12 rows so 6-band EQ (24 params) still fits.
-    const int rowH = 24, perCol = juce::jmax(1, b.getHeight() / rowH), n = (int) rows.size();
-    const int cols = juce::jmax(1, (n + perCol - 1) / perCol), colW = b.getWidth() / cols;
+    vp.setBounds(b);
+    const int rowH = 24, n = (int) rows.size();
+    const int w = b.getWidth() - vp.getScrollBarThickness();
+    panel.setSize(w, juce::jmax(n * rowH, 1));
     for (int i = 0; i < n; ++i)
     {
-        auto cell = juce::Rectangle<int>(b.getX() + (i / perCol) * colW, b.getY() + (i % perCol) * rowH, colW, rowH).reduced(2, 1);
+        auto cell = juce::Rectangle<int>(0, i * rowH, panel.getWidth(), rowH).reduced(2, 1);
         if (!rows[(size_t) i]->ba) rows[(size_t) i]->label.setBounds(cell.removeFromLeft(cell.getWidth() / 3));
         rows[(size_t) i]->ctl->setBounds(cell);
     }

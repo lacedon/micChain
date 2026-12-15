@@ -338,3 +338,60 @@ TEST_CASE("selection: click selects exactly one tile; survives move; cleared on 
     CHECK(f.canvas->selectedEntry() == ChainController::invalidId);
     for (int i = 0; i < 2; ++i) CHECK_FALSE(f.canvas->nodeTile(i)->isSelected());
 }
+
+namespace
+{
+struct ScrollFix : UiFix
+{
+    juce::Viewport vp;
+    ScrollFix(int n, int w = 800) : UiFix({})
+    {
+        for (int i = 0; i < n; ++i) c.insert(i, "gain");
+        vp.setScrollBarsShown(false, true);
+        vp.setSize(w, 150);
+        vp.setViewedComponent(canvas.get(), false);
+        canvas->fitToViewport();
+    }
+};
+}
+
+TEST_CASE("canvas scroll: content width grows with node count, exceeds the viewport, tiles keep their width")
+{
+    ScrollFix few(1), many(10);
+    CHECK(few.canvas->getWidth() == few.vp.getWidth()); // fits: no scrolling
+    CHECK(few.canvas->contentWidth() < few.vp.getWidth());
+    CHECK(many.canvas->contentWidth() > many.vp.getWidth());
+    CHECK(many.canvas->getWidth() == many.canvas->contentWidth());
+    CHECK(many.canvas->nodeTile(9)->getWidth() == many.canvas->nodeTile(0)->getWidth());
+    CHECK(many.canvas->contentWidth() > few.canvas->contentWidth());
+    CHECK(many.vp.getHorizontalScrollBar().isVisible());
+}
+
+TEST_CASE("canvas scroll: dropping with a scrolled viewport uses content coordinates")
+{
+    ScrollFix f(10);
+    f.vp.setViewPosition(f.canvas->contentWidth() - f.vp.getWidth(), 0);
+    const auto id = f.c.entryId(9);
+    f.canvas->dropTile(id, f.canvas->nodeTile(1)->getBounds().getCentreX() + 3);
+    CHECK(f.c.indexOf(id) == 1);
+    const auto id2 = f.c.entryId(0);
+    f.canvas->dropTile(id2, f.canvas->nodeTile(8)->getBounds().getCentreX());
+    CHECK(f.c.indexOf(id2) == 8);
+}
+
+TEST_CASE("canvas scroll: selecting a tile scrolls it into view")
+{
+    ScrollFix f(10);
+    f.vp.setViewPosition(0, 0);
+    f.canvas->setSelectedEntry(f.c.entryId(9));
+    CHECK(f.vp.getViewArea().contains(f.canvas->nodeTile(9)->getBounds()));
+    f.canvas->setSelectedEntry(f.c.entryId(0));
+    CHECK(f.vp.getViewArea().contains(f.canvas->nodeTile(0)->getBounds()));
+}
+
+TEST_CASE("canvas scroll: inserting a node scrolls to the new tile")
+{
+    ScrollFix f(10);
+    const auto id = f.c.insert(10, "gate");
+    CHECK(f.vp.getViewArea().contains(f.canvas->tileForEntry(id)->getBounds()));
+}

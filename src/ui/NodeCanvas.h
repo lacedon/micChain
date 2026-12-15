@@ -44,9 +44,15 @@ public:
 
     std::function<void(ChainController::EntryId)> onOpen; // forwarded from tiles
 
+    // Width needed for every slot at fixed tile width. Put the canvas in a juce::Viewport (horizontal bar only) and call
+    // fitToViewport(): the canvas is then max(contentWidth, viewport width) wide, so it scrolls instead of squashing tiles.
+    int contentWidth() const;
+    void fitToViewport();                             // no-op without a parent Viewport (also called on every rebuild)
+
     void resized() override;
 
 private:
+    void scrollTileIntoView(const NodeTile&);
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void timerCallback() override;
     void rebuild();
