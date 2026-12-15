@@ -8,7 +8,8 @@ using namespace micchain::test;
 TEST_CASE("rt-safety: alloc hook detects allocations (self-check)")
 {
     allochook::NoAlloc g;
-    auto* p = new int(1);
+    // Escape through a volatile so the optimizer can't elide the new/delete pair (allowed since C++14).
+    int* volatile p = new int(1);
     delete p;
     CHECK(g.count() == 2);
 }
