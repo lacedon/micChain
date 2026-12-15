@@ -1,0 +1,47 @@
+#include <catch2/catch_test_macros.hpp>
+#include "app/MenuBar.h"
+#include "platform/mac/LoginItem.h"
+
+using namespace micchain;
+
+static const TrayItem* find(const std::vector<TrayItem>& v, int id)
+{
+    for (auto& i : v) if (i.id == id) return &i;
+    return nullptr;
+}
+
+TEST_CASE("tray menu: layout, ticks and status")
+{
+    TrayState s; s.processing = true; s.status = "Running"; s.launchAtLogin = true;
+    s.presets = { "a", "b" }; s.currentPreset = "b";
+    auto m = buildTrayMenuModel(s);
+    REQUIRE(m.size() == 8);
+    CHECK(m[0].label == "Running");
+    CHECK_FALSE(m[0].enabled);
+    CHECK(m[1].id == 0);
+    CHECK(find(m, TrayId::processing)->ticked);
+    CHECK(find(m, TrayId::login)->ticked);
+    CHECK(find(m, TrayId::open) != nullptr);
+    CHECK(m.back().label == "Quit");
+    auto* p = find(m, TrayId::presetBase - 1);
+    REQUIRE(p != nullptr);
+    REQUIRE(p->children.size() == 2);
+    CHECK_FALSE(p->children[0].ticked);
+    CHECK(p->children[1].ticked);
+    CHECK(p->children[1].id == TrayId::presetBase + 1);
+}
+
+TEST_CASE("tray menu: no presets disables submenu; off is unticked")
+{
+    auto m = buildTrayMenuModel({});
+    CHECK_FALSE(find(m, TrayId::presetBase - 1)->enabled);
+    CHECK_FALSE(find(m, TrayId::processing)->ticked);
+}
+
+TEST_CASE("login item status mapping")
+{
+    CHECK_FALSE(mac::loginStatusIsOn(0));
+    CHECK(mac::loginStatusIsOn(1));
+    CHECK(mac::loginStatusIsOn(2));
+    CHECK_FALSE(mac::loginStatusIsOn(3));
+}

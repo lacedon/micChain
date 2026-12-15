@@ -1,4 +1,6 @@
 #include "MainWindow.h"
+#include "MenuBar.h"
+#include "platform/mac/LoginItem.h"
 #include "engine/DeviceSetup.h"
 #include "engine/ChainController.h"
 #include "engine/Engine.h"
@@ -20,6 +22,11 @@ public:
         const auto status = start();
         window->setStatus(status);
         window->setPresetsEnabled(status.startsWith("Running"));
+        running = status.startsWith("Running");
+        trayStatus = running ? "Running" : status;
+        tray = std::make_unique<micchain::MenuBar>();
+        tray->getState = [this] { return trayState(); };
+        tray->onChoice = [this](int id, const juce::String& preset) { onTrayChoice(id, preset); };
         startTimerHz(10);
     }
     void shutdown() override
@@ -28,10 +35,43 @@ public:
         if (autoSaver != nullptr) autoSaver->flush();
         autoSaver.reset();
         stop();
+        tray.reset();
         window.reset();
     }
 
 private:
+    micchain::TrayState trayState()
+    {
+        micchain::TrayState s;
+        s.processing = processing;
+        s.status = !running ? trayStatus : processing ? "Running" : "Stopped";
+        s.presets = store.presetNames();
+        s.currentPreset = currentPreset;
+        s.launchAtLogin = micchain::mac::loginItemEnabled();
+        return s;
+    }
+    void onTrayChoice(int id, const juce::String& preset)
+    {
+        using namespace micchain;
+        if (id == TrayId::quit) quit();
+        else if (id == TrayId::open) window->showWindow();
+        else if (id == TrayId::processing && running)
+        {
+            processing = !processing;
+            if (processing) deviceManager.addAudioCallback(&engine);
+            else deviceManager.removeAudioCallback(&engine);
+        }
+        else if (id == TrayId::login)
+        {
+            const auto err = mac::setLoginItemEnabled(!mac::loginItemEnabled());
+            if (err.isNotEmpty()) juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "MicChain", "Launch at login failed: " + err);
+        }
+        else if (preset.isNotEmpty() && running)
+        {
+            juce::StringArray warnings;
+            if (restore(controller, store.loadPreset(preset), warnings)) currentPreset = preset;
+        }
+    }
     void timerCallback() override { engine.collectGarbage(); }
 
     juce::String start()
@@ -69,6 +109,7 @@ private:
             || routing.inputChannel >= dev->getActiveInputChannels().countNumberOfSetBits())
         { stop(); return "Error: channel routing does not fit the opened device"; }
         engine.setRouting(routing);
+        processing = true;
         deviceManager.addAudioCallback(&engine); // device is running: prepares the engine with the real sr/block
         // Engine prepares the chain with the real sr/block
         juce::StringArray warnings;
@@ -97,6 +138,9 @@ private:
     }
 
     std::unique_ptr<MainWindow> window;
+    std::unique_ptr<micchain::MenuBar> tray; // created in initialise(): the status item needs a running NSApplication
+    bool running = false, processing = true;
+    juce::String trayStatus, currentPreset;
     juce::AudioDeviceManager deviceManager;
     micchain::PresetStore store { micchain::PresetStore::defaultBaseDir() };
     micchain::Engine engine;

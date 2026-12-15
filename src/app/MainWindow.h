@@ -12,7 +12,8 @@ public:
     MainWindow(micchain::ChainController&, const micchain::NodeRegistry&, micchain::PresetStore&);
     void setPresetsEnabled(bool e) { content.presets.setEnabled(e); }
     void setStatus(const juce::String& s) { label.setText(s, juce::dontSendNotification); }
-    void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+    void closeButtonPressed() override { setVisible(false); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
+    void showWindow() { juce::Process::setDockIconVisible(true); setVisible(true); toFront(true); }
 
 private:
     struct Content : juce::Component
