@@ -1,4 +1,5 @@
 #include "NodeRegistry.h"
+#include "nodes/BuiltInNodes.h"
 namespace micchain
 {
 void NodeRegistry::registerNode(const juce::String& id, const juce::String& name, Factory f)
@@ -23,5 +24,9 @@ std::vector<juce::String> NodeRegistry::ids() const
     for (auto& e : entries) r.push_back(e.id);
     return r;
 }
-NodeRegistry& NodeRegistry::builtIn() { static NodeRegistry r; return r; }
+NodeRegistry& NodeRegistry::builtIn()
+{
+    static NodeRegistry r = [] { NodeRegistry x; registerBuiltInNodes(x); return x; }(); // thread-safe, lazy
+    return r;
+}
 }
