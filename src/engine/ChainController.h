@@ -21,6 +21,11 @@ public:
     bool remove(EntryId);                 // false if unknown id (no publish/notify)
     bool move(EntryId, int newIndex);     // newIndex = final position, clamped to [0, size()-1]; false if unknown id
     bool setBypassed(EntryId, bool);      // sets the flag on the live node; no rebuild, no publish, no notify; false if unknown id
+    struct EntrySpec { juce::String typeId; bool bypassed = false; juce::ValueTree state; }; // state = NodeBase::getStateTree(); invalid = defaults
+    // Replaces the whole chain with ONE rebuild: one publish, one change notification. Unknown typeIds are skipped.
+    // Returns the number of entries loaded. Fresh entry ids.
+    int loadEntries(const std::vector<EntrySpec>&);
+    bool isKnownType(const juce::String& typeId) const { return registry.has(typeId); }
     void loadDefault();                   // gain, gate, eq, compressor, limiter; fresh ids
 
     int size() const;

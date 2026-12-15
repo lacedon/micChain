@@ -14,9 +14,7 @@ void ChainController::rebuild(std::vector<Entry> wanted)
         jassert(n != nullptr);
         if (e.live != nullptr)
         {
-            juce::MemoryBlock state;
-            e.live->getStateInformation(state);
-            n->setStateInformation(state.getData(), (int) state.getSize());
+            n->setStateTree(e.live->getStateTree());
             n->setBypassed(e.live->isBypassed());
         }
         e.live = n.get();
@@ -29,7 +27,7 @@ void ChainController::rebuild(std::vector<Entry> wanted)
 
 ChainController::EntryId ChainController::insert(int index, const juce::String& type)
 {
-    if (registry.create(type) == nullptr) return invalidId;
+    if (!registry.has(type)) return invalidId;
     auto wanted = entries;
     const auto id = nextId++;
     wanted.insert(wanted.begin() + juce::jlimit(0, size(), index), Entry { id, type, nullptr });
@@ -73,6 +71,25 @@ void ChainController::loadDefault()
     for (auto id : { "gain", "gate", "eq", "compressor", "limiter" })
         wanted.push_back({ nextId++, id, nullptr });
     rebuild(std::move(wanted));
+}
+
+int ChainController::loadEntries(const std::vector<EntrySpec>& specs)
+{
+    std::vector<Entry> wanted;
+    std::vector<std::unique_ptr<NodeBase>> nodes;
+    for (auto& s : specs)
+    {
+        auto n = registry.create(s.typeId);
+        if (n == nullptr) continue;
+        if (s.state.isValid()) n->setStateTree(s.state);
+        n->setBypassed(s.bypassed);
+        wanted.push_back({ nextId++, s.typeId, n.get() });
+        nodes.push_back(std::move(n));
+    }
+    entries = std::move(wanted);
+    engine.publishChain(std::make_unique<Chain>(std::move(nodes)));
+    sendSynchronousChangeMessage();
+    return size();
 }
 
 int ChainController::size() const { return (int) entries.size(); }

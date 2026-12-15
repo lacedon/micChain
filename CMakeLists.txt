@@ -19,6 +19,7 @@ add_library(micchain_core STATIC src/core/Placeholder.cpp src/platform/mac/Aggre
     src/engine/Engine.cpp src/engine/Latency.cpp src/engine/Routing.cpp src/engine/DeviceSetup.cpp src/engine/Onset.cpp
     src/engine/Meter.cpp src/engine/NodeBase.cpp src/engine/NodeRegistry.cpp src/engine/Chain.cpp src/engine/ChainController.cpp
     src/nodes/GainNode.cpp src/nodes/GateNode.cpp src/nodes/CompressorNode.cpp src/nodes/LimiterNode.cpp src/nodes/EqNode.cpp src/nodes/BuiltInNodes.cpp
+    src/persistence/ChainSerializer.cpp src/persistence/PresetStore.cpp src/persistence/AutoSaver.cpp
     src/ui/NodeTile.cpp src/ui/NodeCanvas.cpp src/ui/EqCurveEditor.cpp src/ui/Inspector.cpp)
 target_include_directories(micchain_core PUBLIC src)
 target_compile_definitions(micchain_core PUBLIC ${MICCHAIN_JUCE_DEFS})
@@ -49,7 +50,7 @@ target_link_libraries(micchain_bench PRIVATE micchain_core juce::juce_recommende
 enable_testing()
 add_executable(micchain_tests tests/SmokeTests.cpp tests/AggregateDeviceTests.cpp
     tests/LatencyTests.cpp tests/RoutingTests.cpp tests/EngineTests.cpp tests/OnsetTests.cpp tests/NodeTests.cpp
-    tests/AllocHook.cpp tests/ChainTests.cpp tests/RtSafetyTests.cpp tests/ChainSwapTests.cpp tests/GainNodeTests.cpp tests/GateNodeTests.cpp tests/CompressorNodeTests.cpp tests/LimiterNodeTests.cpp tests/EqNodeTests.cpp tests/DefaultChainTests.cpp tests/ChainControllerTests.cpp tests/NodeCanvasTests.cpp tests/InspectorTests.cpp tests/Main.cpp)
+    tests/AllocHook.cpp tests/ChainTests.cpp tests/RtSafetyTests.cpp tests/ChainSwapTests.cpp tests/GainNodeTests.cpp tests/GateNodeTests.cpp tests/CompressorNodeTests.cpp tests/LimiterNodeTests.cpp tests/EqNodeTests.cpp tests/DefaultChainTests.cpp tests/ChainControllerTests.cpp tests/NodeCanvasTests.cpp tests/InspectorTests.cpp tests/PersistenceTests.cpp tests/Main.cpp)
 target_link_libraries(micchain_tests PRIVATE micchain_core Catch2::Catch2)
 include(Catch)
 catch_discover_tests(micchain_tests)

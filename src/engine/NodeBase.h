@@ -14,6 +14,9 @@ public:
 
     virtual juce::String getTypeId() const = 0; // stable id, e.g. "gate"
 
+    juce::ValueTree getStateTree() { return apvts.copyState(); }
+    bool setStateTree(const juce::ValueTree& t) { if (!t.hasType(apvts.state.getType())) return false; apvts.replaceState(t); return true; }
+
     void setBypassed(bool b) noexcept;
     bool isBypassed() const noexcept;
 

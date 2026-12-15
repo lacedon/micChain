@@ -1,21 +1,27 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "persistence/ChainSerializer.h"
+#include "persistence/PresetStore.h"
 #include "ui/Inspector.h"
 #include "ui/NodeCanvas.h"
 
 class MainWindow : public juce::DocumentWindow
 {
 public:
-    MainWindow(micchain::ChainController&, const micchain::NodeRegistry&);
+    MainWindow(micchain::ChainController&, const micchain::NodeRegistry&, micchain::PresetStore&);
+    void setPresetsEnabled(bool e) { content.presets.setEnabled(e); }
     void setStatus(const juce::String& s) { label.setText(s, juce::dontSendNotification); }
     void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
 
 private:
     struct Content : juce::Component
     {
-        Content(micchain::ChainController& c, const micchain::NodeRegistry& r) : canvas(c, r)
+        Content(micchain::ChainController& c, const micchain::NodeRegistry& r, micchain::PresetStore& s) : controller(c), store(s), canvas(c, r)
         {
+            presets.setButtonText("Presets");
+            presets.onClick = [this] { showMenu(); };
+            addAndMakeVisible(presets);
             label.setJustificationType(juce::Justification::centred);
             addAndMakeVisible(label);
             addAndMakeVisible(canvas);
@@ -26,11 +32,65 @@ private:
         void resized() override
         {
             auto b = getLocalBounds();
-            label.setBounds(b.removeFromTop(32));
+            auto head = b.removeFromTop(32);
+            presets.setBounds(head.removeFromRight(90).reduced(2));
+            label.setBounds(head);
             canvas.setBounds(b.removeFromTop(150));
             inspector.setBounds(b);
         }
+        void showMenu()
+        {
+            juce::PopupMenu m;
+            const auto names = store.presetNames();
+            for (int i = 0; i < names.size(); ++i) m.addItem(i + 1, names[i], true, names[i] == current);
+            m.addSeparator();
+            m.addItem(1000, "Save as...");
+            m.addItem(1001, "Delete current", current.isNotEmpty());
+            m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(presets), [safe = juce::Component::SafePointer<Content>(this), names](int r)
+            {
+                if (safe == nullptr) return;
+                auto& c = *safe;
+                if (r >= 1 && r <= names.size())
+                {
+                    juce::StringArray warnings;
+                    if (restore(c.controller, c.store.loadPreset(names[r - 1]), warnings)) c.current = names[r - 1];
+                }
+                else if (r == 1001) c.confirm("Delete preset \"" + c.current + "\"?", [safe] { if (safe != nullptr && safe->store.deletePreset(safe->current)) safe->current.clear(); });
+                else if (r == 1000) c.saveAs();
+            });
+        }
+        void confirm(const juce::String& text, std::function<void()> yes)
+        {
+            juce::AlertWindow::showAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("MicChain")
+                                             .withMessage(text).withButton("Yes").withButton("Cancel"),
+                                         [yes = std::move(yes)](int r) { if (r == 1) yes(); });
+        }
+        void saveAs()
+        {
+            auto* w = new juce::AlertWindow("Save preset", "Preset name:", juce::MessageBoxIconType::NoIcon);
+            w->addTextEditor("name", current);
+            w->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
+            w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+            w->enterModalState(true, juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<Content>(this), w](int r)
+            {
+                if (r != 1 || safe == nullptr) return;
+                const auto name = micchain::PresetStore::sanitizeName(w->getTextEditorContents("name"));
+                if (name.isEmpty())
+                {
+                    juce::AlertWindow::showAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::WarningIcon).withTitle("MicChain")
+                                                     .withMessage("Illegal preset name (empty, starts with '.', or too long).").withButton("OK"), nullptr);
+                    return;
+                }
+                auto save = [safe, name] { if (safe != nullptr && safe->store.savePreset(name, toValueTree(safe->controller))) safe->current = name; };
+                if (safe->store.presetNames().contains(name, true)) safe->confirm("Overwrite preset \"" + name + "\"?", save);
+                else save();
+            }), true);
+        }
         juce::Label label;
+        juce::TextButton presets;
+        micchain::ChainController& controller;
+        micchain::PresetStore& store;
+        juce::String current;
         micchain::NodeCanvas canvas;
         micchain::Inspector inspector;
     } content;

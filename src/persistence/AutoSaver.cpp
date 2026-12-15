@@ -1,0 +1,35 @@
+#include "AutoSaver.h"
+#include "persistence/ChainSerializer.h"
+namespace micchain
+{
+AutoSaver::AutoSaver(ChainController& c, PresetStore& s, int d) : controller(c), store(s), debounceMs(d)
+{
+    savedXml = serialize();
+    startTimer(250);
+}
+AutoSaver::~AutoSaver() = default;
+void AutoSaver::setInputDeviceUid(const juce::String& u) { uid = u; }
+juce::ValueTree AutoSaver::tree() const
+{
+    auto t = toValueTree(controller);
+    if (uid.isNotEmpty()) t.setProperty("inputDeviceUid", uid, nullptr);
+    return t;
+}
+juce::String AutoSaver::serialize() const { return tree().toXmlString(); }
+
+void AutoSaver::tick(juce::int64 now)
+{
+    const auto xml = serialize();
+    if (xml == savedXml) { changing = false; return; }
+    if (!changing || xml != seenXml) { seenXml = xml; changedAt = now; changing = true; return; }
+    if (now - changedAt >= debounceMs) flush();
+}
+void AutoSaver::flush()
+{
+    const auto t = tree();
+    const auto xml = t.toXmlString();
+    changing = false;
+    if (xml != savedXml && store.saveCurrent(t)) savedXml = xml;
+}
+void AutoSaver::timerCallback() { tick((juce::int64) juce::Time::getMillisecondCounter()); }
+}

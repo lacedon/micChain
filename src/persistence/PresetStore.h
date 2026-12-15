@@ -1,0 +1,27 @@
+#pragma once
+#include <juce_data_structures/juce_data_structures.h>
+
+namespace micchain
+{
+class PresetStore
+{
+public:
+    explicit PresetStore(juce::File baseDir);
+    static juce::File defaultBaseDir(); // ~/Library/Application Support/MicChain
+    juce::File currentFile() const;     // base/current.xml
+    juce::File presetsDir() const;      // base/presets
+
+    // Name actually used on disk (illegal chars -> '_'); empty if the name is unusable (empty, leading '.', > 200 bytes).
+    // Distinct names can collide ("a?b" vs "a*b"): saving then overwrites, so callers should confirm.
+    static juce::String sanitizeName(const juce::String&);
+    bool quarantineCurrent();           // renames current.xml to current.bad-<timestamp>.xml
+    bool saveCurrent(const juce::ValueTree&);
+    juce::ValueTree loadCurrent();      // invalid tree if missing/corrupt
+    bool savePreset(const juce::String& name, const juce::ValueTree&); // false for empty/illegal names (e.g. "../x")
+    juce::ValueTree loadPreset(const juce::String& name);
+    bool deletePreset(const juce::String& name);
+    juce::StringArray presetNames() const; // sorted, without ".xml"
+private:
+    juce::File base;
+};
+}

@@ -4,6 +4,8 @@
 #include "engine/Engine.h"
 #include "engine/Latency.h"
 #include "nodes/BuiltInNodes.h"
+#include "persistence/AutoSaver.h"
+#include "persistence/ChainSerializer.h"
 
 class MicChainApp : public juce::JUCEApplication, private juce::Timer
 {
@@ -13,14 +15,18 @@ public:
 
     void initialise(const juce::String&) override
     {
-        window = std::make_unique<MainWindow>(controller, micchain::NodeRegistry::builtIn());
+        window = std::make_unique<MainWindow>(controller, micchain::NodeRegistry::builtIn(), store);
         window->setStatus("Starting...");
-        window->setStatus(start());
+        const auto status = start();
+        window->setStatus(status);
+        window->setPresetsEnabled(status.startsWith("Running"));
         startTimerHz(10);
     }
     void shutdown() override
     {
         stopTimer();
+        if (autoSaver != nullptr) autoSaver->flush();
+        autoSaver.reset();
         stop();
         window.reset();
     }
@@ -31,7 +37,13 @@ private:
     juce::String start()
     {
         using namespace micchain;
-        const auto micUid = mac::findDefaultInputUid(), bhUid = mac::findBlackHoleUid();
+        const auto saved = store.loadCurrent();
+        auto micUid = mac::findDefaultInputUid();
+        const auto bhUid = mac::findBlackHoleUid();
+        const auto savedUid = saved["inputDeviceUid"].toString();
+        if (savedUid.isNotEmpty() && savedUid != bhUid)
+            for (auto& d : mac::listDevices())
+                if (d.uid == savedUid && d.numInputChannels > 0) micUid = savedUid;
         if (micUid.isEmpty()) return "Error: no default input device";
         if (bhUid.isEmpty()) return "Error: BlackHole not found";
         if (micUid == bhUid) return "Error: default input is BlackHole; pick a real microphone";
@@ -58,7 +70,13 @@ private:
         { stop(); return "Error: channel routing does not fit the opened device"; }
         engine.setRouting(routing);
         deviceManager.addAudioCallback(&engine); // device is running: prepares the engine with the real sr/block
-        controller.loadDefault(); // Engine prepares the chain with the real sr/block
+        // Engine prepares the chain with the real sr/block
+        juce::StringArray warnings;
+        const bool restored = restore(controller, saved, warnings);
+        if (!restored && store.currentFile().existsAsFile()) store.quarantineCurrent(); // keep the unreadable file; autosave must not overwrite it
+        if (!restored || controller.size() == 0) controller.loadDefault();
+        autoSaver = std::make_unique<AutoSaver>(controller, store);
+        autoSaver->setInputDeviceUid(restored && savedUid.isNotEmpty() ? savedUid : micUid); // keep the saved device even if it is currently missing
 
         LatencyInputs l;
         l.sampleRate = dev->getCurrentSampleRate();
@@ -80,9 +98,11 @@ private:
 
     std::unique_ptr<MainWindow> window;
     juce::AudioDeviceManager deviceManager;
+    micchain::PresetStore store { micchain::PresetStore::defaultBaseDir() };
     micchain::Engine engine;
     micchain::ChainController controller { engine, micchain::NodeRegistry::builtIn() };
     std::unique_ptr<micchain::mac::AggregateDevice> aggregate;
+    std::unique_ptr<micchain::AutoSaver> autoSaver; // after controller: destroyed first
 };
 
 START_JUCE_APPLICATION(MicChainApp)

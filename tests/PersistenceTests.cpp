@@ -1,0 +1,404 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include "ChainHarness.h"
+#include "engine/ChainController.h"
+#include "nodes/BuiltInNodes.h"
+#include "persistence/AutoSaver.h"
+#include "persistence/ChainSerializer.h"
+#include "persistence/PresetStore.h"
+using namespace micchain;
+using namespace micchain::test;
+
+namespace
+{
+NodeRegistry reg() { NodeRegistry r; registerBuiltInNodes(r); return r; }
+
+struct Listener : juce::ChangeListener
+{
+    int n = 0;
+    void changeListenerCallback(juce::ChangeBroadcaster*) override { ++n; }
+};
+
+struct Fix
+{
+    NodeRegistry r = reg();
+    Rig rig { 1.f };
+    ChainController c { rig.e, r };
+    std::vector<juce::String> ids()
+    {
+        std::vector<juce::String> v;
+        for (int i = 0; i < c.size(); ++i) v.push_back(c.typeId(i));
+        return v;
+    }
+    static void setParam(NodeBase* n, const juce::String& id, float real)
+    {
+        auto* p = n->apvts.getParameter(id);
+        p->setValueNotifyingHost(p->convertTo0to1(real));
+    }
+    static float param(NodeBase* n, const juce::String& id) { return n->apvts.getRawParameterValue(id)->load(); }
+};
+
+struct TempDir
+{
+    juce::File dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("micchain_t14_" + juce::Uuid().toString());
+    TempDir() { dir.createDirectory(); }
+    ~TempDir() { dir.deleteRecursively(); }
+};
+
+juce::ValueTree sample(const juce::String& marker = "x")
+{
+    juce::ValueTree t("MicChain");
+    t.setProperty("version", 1, nullptr);
+    t.setProperty("marker", marker, nullptr);
+    return t;
+}
+}
+
+// ---------------- ChainController::loadEntries ----------------
+TEST_CASE("loadEntries: loads typeIds/bypass/state in one rebuild (one notify), skips unknown ids")
+{
+    Fix f;
+    f.c.loadDefault();
+    Listener l; f.c.addChangeListener(&l);
+    f.c.sendSynchronousChangeMessage(); l.n = 0;
+
+    std::vector<ChainController::EntrySpec> specs(3);
+    specs[0].typeId = "limiter";
+    specs[1].typeId = "nope";
+    specs[2].typeId = "gain"; specs[2].bypassed = true;
+    CHECK(f.c.loadEntries(specs) == 2);
+    CHECK(l.n == 1);
+    CHECK(f.ids() == std::vector<juce::String> { "limiter", "gain" });
+    CHECK(f.c.liveNode(f.c.entryId(1))->isBypassed());
+    CHECK_FALSE(f.c.liveNode(f.c.entryId(0))->isBypassed());
+    f.c.removeChangeListener(&l);
+}
+
+// ---------------- ChainSerializer ----------------
+TEST_CASE("serializer: round-trip keeps order, params and bypass")
+{
+    Fix a;
+    a.c.loadDefault();
+    Fix::setParam(a.c.liveNode(a.c.entryId(0)), "gain", 6.f);              // gain
+    Fix::setParam(a.c.liveNode(a.c.entryId(1)), "threshold", -40.f);       // gate
+    Fix::setParam(a.c.liveNode(a.c.entryId(4)), "ceiling", -3.f);          // limiter
+    a.c.setBypassed(a.c.entryId(3), true);                                 // compressor
+    a.c.move(a.c.entryId(4), 0);                                           // limiter first
+
+    const auto tree = toValueTree(a.c);
+    Fix b;
+    juce::StringArray warnings;
+    REQUIRE(restore(b.c, tree, warnings));
+    CHECK(warnings.isEmpty());
+    REQUIRE(b.ids() == a.ids());
+    for (int i = 0; i < a.c.size(); ++i)
+    {
+        auto* na = a.c.liveNode(a.c.entryId(i));
+        auto* nb = b.c.liveNode(b.c.entryId(i));
+        CHECK(nb->isBypassed() == na->isBypassed());
+        for (auto* p : na->getParameters())
+            if (auto* pp = dynamic_cast<juce::AudioProcessorParameterWithID*>(p))
+                CHECK(Fix::param(nb, pp->paramID) == Catch::Approx(Fix::param(na, pp->paramID)));
+    }
+    CHECK(Fix::param(b.c.liveNode(b.c.entryId(1)), "gain") == Catch::Approx(6.f));
+    CHECK(Fix::param(b.c.liveNode(b.c.entryId(0)), "ceiling") == Catch::Approx(-3.f));
+    CHECK(b.c.liveNode(b.c.entryId(4))->isBypassed());
+}
+
+TEST_CASE("serializer: tree layout (root MicChain v1, Chain > Node typeId/bypassed) and readable XML")
+{
+    Fix a;
+    a.c.loadDefault();
+    a.c.setBypassed(a.c.entryId(2), true);
+    const auto tree = toValueTree(a.c);
+    REQUIRE(tree.hasType("MicChain"));
+    CHECK((int) tree["version"] == 1);
+    auto chain = tree.getChildWithName("Chain");
+    REQUIRE(chain.isValid());
+    REQUIRE(chain.getNumChildren() == 5);
+    CHECK(chain.getChild(0).hasType("Node"));
+    CHECK(chain.getChild(0)["typeId"].toString() == "gain");
+    CHECK((bool) chain.getChild(2)["bypassed"]);
+    CHECK_FALSE((bool) chain.getChild(0)["bypassed"]);
+    const auto xml = tree.toXmlString();
+    CHECK(xml.contains("typeId=\"gate\""));
+    CHECK(xml.contains("\"gain\""));       // gain node's param id appears as plain text
+    CHECK(xml.contains("threshold"));      // gate param id
+    CHECK(xml.contains("ceiling"));        // limiter param id
+}
+
+TEST_CASE("serializer: unknown typeId is skipped with a warning, the rest loads")
+{
+    Fix a;
+    a.c.loadDefault();
+    auto tree = toValueTree(a.c);
+    juce::ValueTree bogus("Node");
+    bogus.setProperty("typeId", "vst3:Whatever", nullptr);
+    bogus.setProperty("bypassed", false, nullptr);
+    tree.getChildWithName("Chain").addChild(bogus, 2, nullptr);
+
+    Fix b;
+    juce::StringArray w;
+    REQUIRE(restore(b.c, tree, w));
+    CHECK(w.size() == 1);
+    CHECK(w[0].contains("vst3:Whatever"));
+    CHECK(b.ids() == a.ids());
+}
+
+TEST_CASE("serializer: restore replaces existing chain and notifies exactly once")
+{
+    Fix a; a.c.loadDefault();
+    const auto tree = toValueTree(a.c);
+    Fix b;
+    b.c.insert(0, "limiter");
+    Listener l; b.c.addChangeListener(&l);
+    b.c.sendSynchronousChangeMessage(); l.n = 0;
+    juce::StringArray w;
+    REQUIRE(restore(b.c, tree, w));
+    CHECK(l.n == 1);
+    CHECK(b.ids() == a.ids());
+    b.c.removeChangeListener(&l);
+}
+
+TEST_CASE("serializer: invalid or wrong-root tree returns false and leaves the chain untouched")
+{
+    Fix b; b.c.loadDefault();
+    juce::StringArray w;
+    CHECK_FALSE(restore(b.c, juce::ValueTree(), w));
+    CHECK_FALSE(restore(b.c, juce::ValueTree("Other"), w));
+    CHECK(b.c.size() == 5);
+}
+
+TEST_CASE("serializer: inputDeviceUid on the root survives (restore ignores it, tree keeps it)")
+{
+    Fix a; a.c.loadDefault();
+    auto tree = toValueTree(a.c);
+    CHECK_FALSE(tree.hasProperty("inputDeviceUid"));
+    tree.setProperty("inputDeviceUid", "AppleUSBAudio:123", nullptr);
+    Fix b; juce::StringArray w;
+    CHECK(restore(b.c, tree, w));
+    CHECK(tree["inputDeviceUid"].toString() == "AppleUSBAudio:123");
+}
+
+// ---------------- PresetStore ----------------
+TEST_CASE("store: paths")
+{
+    TempDir t; PresetStore s(t.dir);
+    CHECK(s.currentFile() == t.dir.getChildFile("current.xml"));
+    CHECK(s.presetsDir() == t.dir.getChildFile("presets"));
+    CHECK(PresetStore::defaultBaseDir() == juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("MicChain"));
+}
+
+TEST_CASE("store: current save/load round-trip creates missing dirs; file is XML")
+{
+    TempDir t; PresetStore s(t.dir.getChildFile("deep/er"));
+    CHECK_FALSE(s.loadCurrent().isValid());
+    REQUIRE(s.saveCurrent(sample("a")));
+    CHECK(s.currentFile().existsAsFile());
+    CHECK(s.currentFile().loadFileAsString().contains("<MicChain"));
+    CHECK(s.loadCurrent()["marker"].toString() == "a");
+}
+
+TEST_CASE("store: presets save/load/list sorted/delete")
+{
+    TempDir t; PresetStore s(t.dir);
+    CHECK(s.presetNames().isEmpty());
+    REQUIRE(s.savePreset("Zoom", sample("z")));
+    REQUIRE(s.savePreset("Alpha", sample("a")));
+    REQUIRE(s.savePreset("Mid", sample("m")));
+    CHECK(s.presetNames() == juce::StringArray { "Alpha", "Mid", "Zoom" });
+    CHECK(s.presetsDir().getChildFile("Alpha.xml").existsAsFile());
+    CHECK(s.loadPreset("Mid")["marker"].toString() == "m");
+    CHECK(s.deletePreset("Mid"));
+    CHECK_FALSE(s.deletePreset("Mid"));
+    CHECK(s.presetNames() == juce::StringArray { "Alpha", "Zoom" });
+    CHECK_FALSE(s.loadPreset("Mid").isValid());
+    s.savePreset("Alpha", sample("a2")); // overwrite
+    CHECK(s.loadPreset("Alpha")["marker"].toString() == "a2");
+}
+
+TEST_CASE("store: illegal names are rejected and never write outside presetsDir")
+{
+    TempDir t; PresetStore s(t.dir.getChildFile("base"));
+    for (auto bad : { "", "   ", "../x", "..", ".", ".hidden" })
+    {
+        CAPTURE(bad);
+        CHECK_FALSE(s.savePreset(bad, sample()));
+        CHECK_FALSE(s.loadPreset(bad).isValid());
+        CHECK_FALSE(s.deletePreset(bad));
+    }
+    CHECK_FALSE(t.dir.getChildFile("base/x.xml").existsAsFile());
+    CHECK_FALSE(t.dir.getChildFile("x.xml").existsAsFile());
+    CHECK(s.presetNames().isEmpty());
+    REQUIRE(s.savePreset("a/b", sample())); // '/' is replaced, so it stays inside presetsDir
+    CHECK(s.presetsDir().getChildFile("a_b.xml").existsAsFile());
+}
+
+TEST_CASE("store: awkward-but-legal names are sanitized to a loadable file")
+{
+    TempDir t; PresetStore s(t.dir);
+    REQUIRE(s.savePreset("My: preset?*", sample("q")));
+    REQUIRE(s.presetNames().size() == 1);
+    CHECK(s.loadPreset("My: preset?*")["marker"].toString() == "q");
+    for (auto& f : t.dir.findChildFiles(juce::File::findFilesAndDirectories, true))
+        CHECK(f.getFileName().containsOnly("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ._-"));
+}
+
+TEST_CASE("store: sanitize keeps Unicode, is deterministic, rejects leading dot / too long")
+{
+    CHECK(PresetStore::sanitizeName(juce::CharPointer_UTF8("  Café Микрофон 声  ")) == juce::CharPointer_UTF8("Café Микрофон 声"));
+    CHECK(PresetStore::sanitizeName("a?b") == "a_b");
+    CHECK(PresetStore::sanitizeName("a*b") == "a_b");
+    CHECK(PresetStore::sanitizeName("a?b") == PresetStore::sanitizeName("a?b"));
+    CHECK(PresetStore::sanitizeName("x\"<>|\\:y") == "x______y");
+    CHECK(PresetStore::sanitizeName(".hidden").isEmpty());
+    CHECK(PresetStore::sanitizeName(juce::String::repeatedString("a", 201)).isEmpty());
+    CHECK(PresetStore::sanitizeName(juce::String::repeatedString("a", 200)).isNotEmpty());
+    CHECK(PresetStore::sanitizeName(juce::String::repeatedString(juce::CharPointer_UTF8("声"), 70)).isEmpty()); // 210 bytes
+}
+
+TEST_CASE("store: Unicode names round-trip; colliding names overwrite; temp files are not listed")
+{
+    TempDir t; PresetStore s(t.dir);
+    const juce::String u = juce::CharPointer_UTF8("Café 声");
+    REQUIRE(s.savePreset(u, sample("u")));
+    CHECK(s.loadPreset(u)["marker"].toString() == "u");
+    CHECK(s.presetNames() == juce::StringArray { u });
+    REQUIRE(s.savePreset("a?b", sample("1")));
+    REQUIRE(s.savePreset("a*b", sample("2")));
+    CHECK(s.presetNames().size() == 2);
+    CHECK(s.loadPreset("a?b")["marker"].toString() == "2");
+    s.presetsDir().getChildFile("zzz.xml.tmp").replaceWithText("x");
+    CHECK(s.presetNames().size() == 2);
+}
+
+TEST_CASE("store: quarantineCurrent renames current.xml to current.bad-*.xml")
+{
+    TempDir t; PresetStore s(t.dir);
+    REQUIRE(s.saveCurrent(sample("keep")));
+    REQUIRE(s.quarantineCurrent());
+    CHECK_FALSE(s.currentFile().existsAsFile());
+    auto bad = t.dir.findChildFiles(juce::File::findFiles, false, "current.bad-*.xml");
+    REQUIRE(bad.size() == 1);
+    CHECK(bad[0].loadFileAsString().contains("keep"));
+    CHECK_FALSE(s.quarantineCurrent()); // nothing left to move
+}
+
+TEST_CASE("serializer: missing node state warns and loads defaults")
+{
+    Fix a; a.c.loadDefault();
+    auto tree = toValueTree(a.c);
+    auto node = tree.getChildWithName("Chain").getChild(0);
+    node.removeChild(0, nullptr);
+    Fix b; juce::StringArray w;
+    REQUIRE(restore(b.c, tree, w));
+    CHECK(w.size() == 1);
+    CHECK(b.c.size() == 5);
+}
+
+TEST_CASE("store: corrupt file yields an invalid tree, no crash")
+{
+    TempDir t; PresetStore s(t.dir);
+    s.currentFile().getParentDirectory().createDirectory();
+    s.currentFile().replaceWithText("<MicChain version=\"1\"><Chain>   <not closed");
+    CHECK_FALSE(s.loadCurrent().isValid());
+    s.presetsDir().createDirectory();
+    s.presetsDir().getChildFile("bad.xml").replaceWithText("garbage \x01\x02");
+    CHECK_FALSE(s.loadPreset("bad").isValid());
+}
+
+TEST_CASE("store: atomic write leaves no temp files and replaces content")
+{
+    TempDir t; PresetStore s(t.dir);
+    REQUIRE(s.saveCurrent(sample("1")));
+    REQUIRE(s.saveCurrent(sample("2")));
+    REQUIRE(s.savePreset("p", sample("1")));
+    REQUIRE(s.savePreset("p", sample("2")));
+    CHECK(s.loadCurrent()["marker"].toString() == "2");
+    CHECK(t.dir.findChildFiles(juce::File::findFiles, false).size() == 1);   // only current.xml
+    CHECK(s.presetsDir().findChildFiles(juce::File::findFiles, false).size() == 1); // only p.xml
+}
+
+// ---------------- AutoSaver ----------------
+namespace
+{
+struct AsFix
+{
+    Fix f; TempDir t; PresetStore store { t.dir };
+    AsFix() { f.c.loadDefault(); }
+};
+}
+
+TEST_CASE("autosaver: nothing changed -> never saves")
+{
+    AsFix a; AutoSaver s(a.f.c, a.store, 1000);
+    s.tick(0); s.tick(5000); s.tick(10000);
+    CHECK_FALSE(a.store.currentFile().existsAsFile());
+}
+
+TEST_CASE("autosaver: saves only after the debounce has elapsed since the change, then not again")
+{
+    AsFix a; AutoSaver s(a.f.c, a.store, 1000);
+    s.tick(0);
+    a.f.c.remove(a.f.c.entryId(0));              // structural change
+    s.tick(100);
+    s.tick(1099);
+    CHECK_FALSE(a.store.currentFile().existsAsFile());
+    s.tick(1100);
+    REQUIRE(a.store.currentFile().existsAsFile());
+    CHECK(a.store.loadCurrent().getChildWithName("Chain").getNumChildren() == 4);
+    a.store.currentFile().deleteFile();
+    s.tick(5000);
+    CHECK_FALSE(a.store.currentFile().existsAsFile()); // unchanged -> no re-save
+}
+
+TEST_CASE("autosaver: continued changes restart the debounce")
+{
+    AsFix a; AutoSaver s(a.f.c, a.store, 1000);
+    s.tick(0);
+    a.f.c.remove(a.f.c.entryId(0)); s.tick(100);
+    a.f.c.remove(a.f.c.entryId(0)); s.tick(900);
+    s.tick(1200);                                   // only 300 ms stable
+    CHECK_FALSE(a.store.currentFile().existsAsFile());
+    s.tick(1900);
+    REQUIRE(a.store.currentFile().existsAsFile());
+    CHECK(a.store.loadCurrent().getChildWithName("Chain").getNumChildren() == 3);
+}
+
+TEST_CASE("autosaver: a parameter-only change is saved")
+{
+    AsFix a; AutoSaver s(a.f.c, a.store, 1000);
+    s.tick(0);
+    Fix::setParam(a.f.c.liveNode(a.f.c.entryId(0)), "gain", 9.f);
+    s.tick(10); s.tick(1010);
+    REQUIRE(a.store.currentFile().existsAsFile());
+    CHECK(a.store.currentFile().loadFileAsString().contains("9"));
+    Fix b; juce::StringArray w;
+    REQUIRE(restore(b.c, a.store.loadCurrent(), w));
+    CHECK(Fix::param(b.c.liveNode(b.c.entryId(0)), "gain") == Catch::Approx(9.f));
+}
+
+TEST_CASE("autosaver: a bypass-only change is saved")
+{
+    AsFix a; AutoSaver s(a.f.c, a.store, 500);
+    s.tick(0);
+    a.f.c.setBypassed(a.f.c.entryId(1), true);
+    s.tick(10); s.tick(510);
+    REQUIRE(a.store.currentFile().existsAsFile());
+    CHECK((bool) a.store.loadCurrent().getChildWithName("Chain").getChild(1)["bypassed"]);
+}
+
+TEST_CASE("autosaver: inputDeviceUid is written to the saved root")
+{
+    AsFix a; AutoSaver s(a.f.c, a.store, 1000);
+    s.tick(0);
+    s.setInputDeviceUid("UID-42");
+    s.tick(10); s.tick(1010);
+    REQUIRE(a.store.currentFile().existsAsFile());
+    CHECK(a.store.loadCurrent()["inputDeviceUid"].toString() == "UID-42");
+    // later chain change keeps the uid
+    a.f.c.remove(a.f.c.entryId(0));
+    s.tick(2000); s.tick(3000);
+    CHECK(a.store.loadCurrent()["inputDeviceUid"].toString() == "UID-42");
+    CHECK(a.store.loadCurrent().getChildWithName("Chain").getNumChildren() == 4);
+}

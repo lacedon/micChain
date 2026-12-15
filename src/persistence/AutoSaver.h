@@ -1,0 +1,30 @@
+#pragma once
+#include <juce_events/juce_events.h>
+#include "engine/ChainController.h"
+#include "persistence/PresetStore.h"
+
+namespace micchain
+{
+// Baseline = state at construction (no save if nothing changes). Debounced autosave. Each tick serializes the chain; if the XML differs from the last saved/seen XML and has been
+// unchanged for debounceMs, writes PresetStore::saveCurrent. Preserves "inputDeviceUid" via setInputDeviceUid.
+class AutoSaver : private juce::Timer
+{
+public:
+    AutoSaver(ChainController&, PresetStore&, int debounceMs = 1000);
+    ~AutoSaver() override;
+    void setInputDeviceUid(const juce::String&); // included in the saved root; a change counts as a change
+    // Deterministic driver; the real timer calls tick(Time::getMillisecondCounter()).
+    void tick(juce::int64 nowMs);
+    void flush(); // save now if the state differs from the last save (call on quit)
+private:
+    void timerCallback() override;
+    ChainController& controller;
+    PresetStore& store;
+    int debounceMs;
+    juce::ValueTree tree() const;
+    juce::String serialize() const;
+    juce::String uid, savedXml, seenXml;
+    juce::int64 changedAt = 0;
+    bool changing = false;
+};
+}
