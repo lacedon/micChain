@@ -12,6 +12,12 @@ std::vector<DeviceInfo> listDevices();
 // UID of the first device whose name contains "BlackHole"; empty if none.
 juce::String findBlackHoleUid();
 
+// UID of the system default input device; empty if none.
+juce::String findDefaultInputUid();
+// kAudioDevicePropertyLatency (+ first stream's latency) and SafetyOffset, in samples; zeros if the device is unknown.
+struct DeviceLatency { int latency = 0, safetyOffset = 0; };
+DeviceLatency queryLatency(const juce::String& uid, bool input);
+
 struct Config { juce::String inputUid, blackHoleUid, monitorUid; /* monitorUid optional (empty = none) */ };
 
 struct SubDeviceSpec { juce::String uid; bool driftCompensation = false; };

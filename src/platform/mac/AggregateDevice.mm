@@ -92,6 +92,41 @@ std::vector<DeviceInfo> listDevices()
     return out;
 }
 
+juce::String findDefaultInputUid()
+{
+    auto a = addr(kAudioHardwarePropertyDefaultInputDevice);
+    AudioObjectID id = kAudioObjectUnknown; UInt32 sz = sizeof(id);
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, &sz, &id) != noErr || id == kAudioObjectUnknown) return {};
+    return getJuceString(id, kAudioDevicePropertyDeviceUID);
+}
+
+DeviceLatency queryLatency(const juce::String& uid, bool input)
+{
+    const auto scope = input ? kAudioObjectPropertyScopeInput : kAudioObjectPropertyScopeOutput;
+    for (auto id : allDeviceIds())
+    {
+        if (getJuceString(id, kAudioDevicePropertyDeviceUID) != uid) continue;
+        auto get = [&](AudioObjectPropertySelector sel) {
+            auto a = addr(sel, scope); UInt32 v = 0, sz = sizeof(v);
+            return AudioObjectGetPropertyData(id, &a, 0, nullptr, &sz, &v) == noErr ? (int) v : 0;
+        };
+        // Stream latency is separate from the device figure; the first stream's is included when present.
+        int streamLat = 0;
+        auto sa = addr(kAudioDevicePropertyStreams, scope); UInt32 ssz = 0;
+        if (AudioObjectGetPropertyDataSize(id, &sa, 0, nullptr, &ssz) == noErr && ssz >= sizeof(AudioObjectID))
+        {
+            std::vector<AudioObjectID> st(ssz / sizeof(AudioObjectID));
+            if (AudioObjectGetPropertyData(id, &sa, 0, nullptr, &ssz, st.data()) == noErr)
+            {
+                auto la = addr(kAudioStreamPropertyLatency); UInt32 v = 0, sz = sizeof(v);
+                if (AudioObjectGetPropertyData(st[0], &la, 0, nullptr, &sz, &v) == noErr) streamLat = (int) v;
+            }
+        }
+        return { get(kAudioDevicePropertyLatency) + streamLat, get(kAudioDevicePropertySafetyOffset) };
+    }
+    return {};
+}
+
 juce::String findBlackHoleUid()
 {
     for (auto& d : listDevices())
@@ -102,8 +137,9 @@ juce::String findBlackHoleUid()
 Description buildDescription(const Config& c)
 {
     Description d;
-    d.uid = "com.micchain.aggregate." + juce::Uuid().toString();
-    d.name = "MicChain Aggregate";
+    const auto id = juce::Uuid().toString();
+    d.uid = "com.micchain.aggregate." + id;
+    d.name = "MicChain Aggregate " + id.substring(0, 8); // unique: JUCE looks devices up by name
     d.isPrivate = true;
     d.masterUid = c.inputUid;
     d.subDevices = { { c.inputUid, false }, { c.blackHoleUid, true } };
