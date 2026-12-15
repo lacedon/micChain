@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <juce_events/juce_events.h>
 #include "engine/ChainController.h"
 #include "persistence/PresetStore.h"
@@ -12,6 +13,8 @@ class AutoSaver : private juce::Timer
 public:
     AutoSaver(ChainController&, PresetStore&, int debounceMs = 1000);
     ~AutoSaver() override;
+    void setMonitorDeviceUid(const juce::String&); // saved as root "monitorDeviceUid" (empty = omitted)
+    void setMonitorGainDb(float);                  // saved as root "monitorGainDb" once set
     void setInputDeviceUid(const juce::String&); // included in the saved root; a change counts as a change
     // Deterministic driver; the real timer calls tick(Time::getMillisecondCounter()).
     void tick(juce::int64 nowMs);
@@ -23,7 +26,8 @@ private:
     int debounceMs;
     juce::ValueTree tree() const;
     juce::String serialize() const;
-    juce::String uid, savedXml, seenXml;
+    std::optional<float> monDb;
+    juce::String monUid, uid, savedXml, seenXml;
     juce::int64 changedAt = 0;
     bool changing = false;
 };

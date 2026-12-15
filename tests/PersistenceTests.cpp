@@ -402,3 +402,47 @@ TEST_CASE("autosaver: inputDeviceUid is written to the saved root")
     CHECK(a.store.loadCurrent()["inputDeviceUid"].toString() == "UID-42");
     CHECK(a.store.loadCurrent().getChildWithName("Chain").getNumChildren() == 4);
 }
+
+TEST_CASE("autosaver: monitorDeviceUid and monitorGainDb are written to the root and round-trip")
+{
+    AsFix a;
+    {
+        AutoSaver s(a.f.c, a.store, 1000);
+        s.tick(0);
+        s.setMonitorDeviceUid("HP-1");
+        s.setMonitorGainDb(-12.5f);
+        s.tick(10); s.tick(1010);
+        REQUIRE(a.store.currentFile().existsAsFile());
+        auto t = a.store.loadCurrent();
+        CHECK(t["monitorDeviceUid"].toString() == "HP-1");
+        CHECK((float) t["monitorGainDb"] == Catch::Approx(-12.5f));
+        // later chain change keeps both, and inputDeviceUid coexists
+        s.setInputDeviceUid("IN-1");
+        a.f.c.remove(a.f.c.entryId(0));
+        s.tick(2000); s.tick(3000);
+        t = a.store.loadCurrent();
+        CHECK(t["monitorDeviceUid"].toString() == "HP-1");
+        CHECK((float) t["monitorGainDb"] == Catch::Approx(-12.5f));
+        CHECK(t["inputDeviceUid"].toString() == "IN-1");
+    }
+    // restore still accepts the extra root properties
+    Fix b; juce::StringArray w;
+    REQUIRE(restore(b.c, a.store.loadCurrent(), w));
+}
+TEST_CASE("autosaver: a monitor-gain-only change is saved")
+{
+    AsFix a; AutoSaver s(a.f.c, a.store, 500);
+    s.tick(0);
+    s.setMonitorGainDb(-6.f);
+    s.tick(10); s.tick(510);
+    REQUIRE(a.store.currentFile().existsAsFile());
+    CHECK((float) a.store.loadCurrent()["monitorGainDb"] == Catch::Approx(-6.f));
+}
+TEST_CASE("autosaver: no monitor settings -> properties absent")
+{
+    AsFix a; AutoSaver s(a.f.c, a.store, 500);
+    s.tick(0); a.f.c.remove(a.f.c.entryId(0)); s.tick(10); s.tick(510);
+    REQUIRE(a.store.currentFile().existsAsFile());
+    CHECK_FALSE(a.store.loadCurrent().hasProperty("monitorDeviceUid"));
+    CHECK_FALSE(a.store.loadCurrent().hasProperty("monitorGainDb"));
+}

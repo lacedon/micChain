@@ -8,11 +8,15 @@ AutoSaver::AutoSaver(ChainController& c, PresetStore& s, int d) : controller(c),
     startTimer(250);
 }
 AutoSaver::~AutoSaver() = default;
+void AutoSaver::setMonitorDeviceUid(const juce::String& u) { monUid = u; }
+void AutoSaver::setMonitorGainDb(float db) { monDb = db; }
 void AutoSaver::setInputDeviceUid(const juce::String& u) { uid = u; }
 juce::ValueTree AutoSaver::tree() const
 {
     auto t = toValueTree(controller);
     if (uid.isNotEmpty()) t.setProperty("inputDeviceUid", uid, nullptr);
+    if (monUid.isNotEmpty()) t.setProperty("monitorDeviceUid", monUid, nullptr);
+    if (monDb) t.setProperty("monitorGainDb", *monDb, nullptr);
     return t;
 }
 juce::String AutoSaver::serialize() const { return tree().toXmlString(); }

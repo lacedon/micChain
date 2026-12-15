@@ -49,3 +49,34 @@ TEST_CASE("decideDevices: table")
         CHECK(a.errorText == r.err);
     }
 }
+
+TEST_CASE("decideDevices: optional monitor")
+{
+    const auto hp = dev("hp", "Headphones", 0, 2);
+    const auto btHp = dev("bt", "AirPods", 1, 2);
+    struct MRow { const char* name; DeviceSnapshot now; const char* mon; Active active; Kind kind; const char* in; const char* hole; const char* monOut; };
+    const std::vector<MRow> rows {
+        { "monitor present -> rebuild includes it", { { bh, micA, hp }, "A" }, "hp", {}, Kind::Rebuild, "A", "bh", "hp" },
+        { "monitor missing -> rebuild without (not stop)", { { bh, micA }, "A" }, "hp", {}, Kind::Rebuild, "A", "bh", "" },
+        { "monitor missing while running with it -> rebuild without", { { bh, micA }, "A" }, "hp", { "A", "bh", true, "hp" }, Kind::Rebuild, "A", "bh", "" },
+        { "monitor == input device -> ignored", { { bh, micA, hp }, "A" }, "A", {}, Kind::Rebuild, "A", "bh", "" },
+        { "monitor == BlackHole -> ignored", { { bh, micA }, "A" }, "bh", {}, Kind::Rebuild, "A", "bh", "" },
+        { "monitor == fallback input -> ignored", { { bh, micB, hp }, "B" }, "B", {}, Kind::Rebuild, "B", "bh", "" },
+        { "monitor needs no inputs (output-only device ok)", { { bh, micA, hp }, "A" }, "hp", {}, Kind::Rebuild, "A", "bh", "hp" },
+        { "same incl. monitor, alive -> none", { { bh, micA, hp }, "A" }, "hp", { "A", "bh", true, "hp" }, Kind::None, "", "", "" },
+        { "monitor newly wanted while running -> rebuild", { { bh, micA, hp }, "A" }, "hp", { "A", "bh", true, "" }, Kind::Rebuild, "A", "bh", "hp" },
+        { "monitor changed -> rebuild", { { bh, micA, hp, btHp }, "A" }, "bt", { "A", "bh", true, "hp" }, Kind::Rebuild, "A", "bh", "bt" },
+        { "monitor removed from wanted -> rebuild without", { { bh, micA, hp }, "A" }, "", { "A", "bh", true, "hp" }, Kind::Rebuild, "A", "bh", "" },
+        { "ignored monitor, nothing else changed -> none", { { bh, micA }, "A" }, "bh", { "A", "bh", true, "" }, Kind::None, "", "", "" },
+        { "BlackHole missing still stops", { { micA, hp }, "A" }, "hp", {}, Kind::Stop, "", "", "" },
+    };
+    for (auto& r : rows)
+    {
+        INFO(r.name);
+        auto a = decideDevices(r.now, { "", r.mon }, r.active);
+        CHECK(a.kind == r.kind);
+        CHECK(a.inputUid == r.in);
+        CHECK(a.blackHoleUid == r.hole);
+        CHECK(a.monitorUid == r.monOut);
+    }
+}

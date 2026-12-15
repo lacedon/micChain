@@ -15,7 +15,11 @@ class Engine : public juce::AudioIODeviceCallback
 public:
     // Call while the device is stopped (before addAudioCallback). Out-of-range indices are ignored safely in the callback.
     void setRouting(int inputChannel, std::vector<int> outputChannels);
-    void setRouting(const Routing& r) { setRouting(r.inputChannel, r.outputChannels); }
+    void setRouting(const Routing& r) { setRouting(r.inputChannel, r.outputChannels, r.monitorChannels); }
+    // Monitor (headphones) outputs get processed signal x monitor gain; none = no monitor outputs written.
+    void setRouting(int inputChannel, std::vector<int> outputChannels, std::vector<int> monitorChannels);
+    // Linear gain, any thread, RT-safe; smoothed ~20 ms. Default 0 (muted). Never affects the BlackHole outputs.
+    void setMonitorGain(float linear);
     // Message thread. Remembers sr/maxBlock (also called by audioDeviceAboutToStart for a real device; defaults 48000/512).
     // Re-prepares the current chain; call while the device is stopped.
     void prepare(double sampleRate, int maxBlock);
@@ -42,7 +46,10 @@ public:
 private:
     // Fixed-size atomics so setRouting is safe while the callback runs (no allocation/locks on the audio thread).
     static constexpr size_t maxOut = 32;
-    std::atomic<int> inCh { -1 }, numOut { 0 };
+    std::atomic<int> inCh { -1 }, numOut { 0 }, numMon { 0 };
+    std::array<std::atomic<int>, 2> monCh {};
+    std::atomic<float> monGain { 0.f };
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> monSmooth; // audio thread only
     std::array<std::atomic<int>, maxOut> outCh {};
     std::atomic<long long> count { 0 };
 

@@ -128,6 +128,18 @@ DeviceLatency queryLatency(const juce::String& uid, bool input)
     return {};
 }
 
+bool isBluetooth(const juce::String& uid)
+{
+    for (auto id : allDeviceIds())
+    {
+        if (getJuceString(id, kAudioDevicePropertyDeviceUID) != uid) continue;
+        auto a = addr(kAudioDevicePropertyTransportType); UInt32 t = 0, sz = sizeof(t);
+        return AudioObjectGetPropertyData(id, &a, 0, nullptr, &sz, &t) == noErr
+            && (t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE);
+    }
+    return false;
+}
+
 juce::String findBlackHoleUid()
 {
     for (auto& d : listDevices())

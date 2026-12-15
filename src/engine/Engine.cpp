@@ -13,6 +13,15 @@ void Engine::setRouting(int inputChannel, std::vector<int> outputChannels)
     inCh.store(inputChannel);
     numOut.store(n);
 }
+void Engine::setRouting(int inputChannel, std::vector<int> outputChannels, std::vector<int> monitorChannels)
+{
+    numMon.store(0);
+    const int m = (int) std::min<size_t>(monitorChannels.size(), monCh.size());
+    for (int i = 0; i < m; ++i) monCh[(size_t) i].store(monitorChannels[(size_t) i]);
+    numMon.store(m);
+    setRouting(inputChannel, std::move(outputChannels));
+}
+void Engine::setMonitorGain(float linear) { monGain.store(linear); }
 Engine::Engine() { prepare(sr, maxBlock); }
 Engine::~Engine()
 {
@@ -26,6 +35,8 @@ void Engine::prepare(double sampleRate, int block)
     xfade = std::max(1, (int) std::lround(0.005 * sr));
     work.assign((size_t) maxBlock, 0.f);
     oldWork.assign((size_t) maxBlock, 0.f);
+    monSmooth.reset(sr, 0.02);
+    monSmooth.setCurrentAndTargetValue(monGain.load());
     for (Chain* c : { current, fading, pending.load() })
         if (c != nullptr) c->prepare(sr, maxBlock);
 }
@@ -121,6 +132,18 @@ void Engine::audioDeviceIOCallbackWithContext(const float* const* in, int numIn,
             const int oc = outCh[(size_t) i].load();
             if (oc >= 0 && oc < numOut_ && out[oc] != nullptr)
                 std::memcpy(out[oc] + start, work.data(), sizeof(float) * (size_t) len);
+        }
+        // Monitor: same processed signal x smoothed gain; the gain advances once per sample, shared by both channels.
+        monSmooth.setTargetValue(monGain.load());
+        const int nm = numMon.load();
+        for (int i = 0; i < len; ++i)
+        {
+            const float g = monSmooth.getNextValue();
+            for (int k = 0; k < nm; ++k)
+            {
+                const int oc = monCh[(size_t) k].load();
+                if (oc >= 0 && oc < numOut_ && out[oc] != nullptr) out[oc][start + i] = work[(size_t) i] * g;
+            }
         }
     }
 }

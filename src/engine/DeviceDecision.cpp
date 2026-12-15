@@ -24,8 +24,12 @@ Action decideDevices(const DeviceSnapshot& now, const Wanted& wanted, const Acti
     if (!usable(mic)) mic = find(now, now.defaultInputUid);
     if (!usable(mic)) return stop("No microphone");
 
-    if (mic->uid == active.inputUid && bh->uid == active.blackHoleUid && active.aggregateAlive) return {};
-    Action a; a.kind = Action::Kind::Rebuild; a.inputUid = mic->uid; a.blackHoleUid = bh->uid;
+    // Optional: a missing/duplicate monitor is dropped, never an error.
+    auto* mon = find(now, wanted.monitorUid);
+    const juce::String monUid = mon != nullptr && mon != mic && mon != bh ? mon->uid : juce::String();
+
+    if (mic->uid == active.inputUid && bh->uid == active.blackHoleUid && monUid == active.monitorUid && active.aggregateAlive) return {};
+    Action a; a.kind = Action::Kind::Rebuild; a.inputUid = mic->uid; a.blackHoleUid = bh->uid; a.monitorUid = monUid;
     return a;
 }
 }

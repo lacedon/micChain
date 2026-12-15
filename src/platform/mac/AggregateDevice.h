@@ -18,6 +18,9 @@ juce::String findDefaultInputUid();
 struct DeviceLatency { int latency = 0, safetyOffset = 0; };
 DeviceLatency queryLatency(const juce::String& uid, bool input);
 
+// True if the device's transport type is Bluetooth/BluetoothLE; false for unknown uids.
+bool isBluetooth(const juce::String& uid);
+
 struct Config { juce::String inputUid, blackHoleUid, monitorUid; /* monitorUid optional (empty = none) */ };
 
 struct SubDeviceSpec { juce::String uid; bool driftCompensation = false; };

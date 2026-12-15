@@ -82,6 +82,22 @@ private:
             if (restore(controller, store.loadPreset(preset), warnings)) currentPreset = preset;
         }
     }
+public:
+    // For the monitor UI (T18b). Empty uid = no monitor. Rebuilds the aggregate if the device changed.
+    void setMonitorDevice(const juce::String& uid)
+    {
+        monitorUid = uid;
+        if (autoSaver != nullptr) autoSaver->setMonitorDeviceUid(uid);
+        if (running) onDevicesChanged();
+    }
+    void setMonitorGainDb(float db)
+    {
+        monitorDb = db;
+        engine.setMonitorGain(juce::Decibels::decibelsToGain(db, -60.f)); // <= -60 dB = muted
+        if (autoSaver != nullptr) autoSaver->setMonitorGainDb(db);
+    }
+
+private:
     void timerCallback() override { engine.collectGarbage(); }
 
     void applyStatus(const juce::String& status)
@@ -99,7 +115,10 @@ private:
         using namespace micchain;
         saved = store.loadCurrent();
         preferredUid = saved["inputDeviceUid"].toString();
-        const auto action = decideDevices(snapshot(), { preferredUid }, {});
+        if (saved.hasProperty("monitorDeviceUid")) monitorUid = saved["monitorDeviceUid"].toString();
+        if (saved.hasProperty("monitorGainDb")) monitorDb = (float) (double) saved["monitorGainDb"];
+        engine.setMonitorGain(juce::Decibels::decibelsToGain(monitorDb, -60.f));
+        const auto action = decideDevices(snapshot(), { preferredUid, monitorUid }, {});
         if (action.kind == Action::Kind::Stop) return "Error: " + action.errorText;
         auto status = bringUp(action);
         if (!status.startsWith("Running")) return status;
@@ -113,29 +132,32 @@ private:
     {
         using namespace micchain;
         juce::String err;
-        aggregate = mac::AggregateDevice::create({ action.inputUid, action.blackHoleUid, {} }, err);
+        aggregate = mac::AggregateDevice::create({ action.inputUid, action.blackHoleUid, action.monitorUid }, err);
         if (aggregate == nullptr) return "Error: " + err;
 
         constexpr int bufferSize = 64;
         if (!openAggregate(deviceManager, *aggregate, 48000.0, bufferSize, err)) { stop(); return "Error: " + err; }
 
-        int micIn = 0, micOut = 0, bhOut = 0;
+        int micIn = 0, micOut = 0, bhOut = 0, monOut = 0;
         for (auto& d : mac::listDevices())
         {
             if (d.uid == action.inputUid) { micIn = d.numInputChannels; micOut = d.numOutputChannels; }
             if (d.uid == action.blackHoleUid) bhOut = d.numOutputChannels;
+            if (d.uid == action.monitorUid) monOut = d.numOutputChannels;
         }
         auto* dev = deviceManager.getCurrentAudioDevice();
-        const auto routing = computeRouting(micIn, micOut, bhOut);
+        const auto routing = computeRouting(micIn, micOut, bhOut, monOut);
         const int activeOut = dev->getActiveOutputChannels().countNumberOfSetBits();
         if (routing.inputChannel < 0 || routing.outputChannels.empty()
             || routing.outputChannels.back() >= activeOut
             || routing.inputChannel >= dev->getActiveInputChannels().countNumberOfSetBits())
         { stop(); return "Error: channel routing does not fit the opened device"; }
-        engine.setRouting(routing);
+        auto r = routing;
+        if (!r.monitorChannels.empty() && r.monitorChannels.back() >= activeOut) r.monitorChannels.clear(); // monitor didn't open: BlackHole path unaffected
+        engine.setRouting(r);
         if (processing) deviceManager.addAudioCallback(&engine); // device is running: prepares the engine with the real sr/block
-        active = { action.inputUid, action.blackHoleUid, true };
-        if (watcher != nullptr) watcher->watchSubDevices(mac::objectIdsForUids({ action.inputUid.toStdString(), action.blackHoleUid.toStdString() }));
+        active = { action.inputUid, action.blackHoleUid, true, action.monitorUid };
+        if (watcher != nullptr) watcher->watchSubDevices(mac::objectIdsForUids({ action.inputUid.toStdString(), action.blackHoleUid.toStdString(), action.monitorUid.toStdString() }));
 
         LatencyInputs l;
         l.sampleRate = dev->getCurrentSampleRate();
@@ -146,14 +168,15 @@ private:
         return "Running: mic -> BlackHole, " + juce::String(l.sampleRate / 1000.0, 1) + " kHz, buffer "
                + juce::String(l.bufferSize) + (l.bufferSize != bufferSize ? " (requested " + juce::String(bufferSize) + ")" : "")
                + " | computed >= " + juce::String(l.totalMs(), 2) + " ms (excludes aggregate drift-correction latency)"
-               + (l.overBudget() ? " (OVER 10 ms)" : "");
+               + (l.overBudget() ? " (OVER 10 ms)" : "")
+               + (action.monitorUid.isNotEmpty() && mac::isBluetooth(action.monitorUid) ? " | Bluetooth monitor adds latency to the monitor path only" : "");
     }
     void onDevicesChanged()
     {
         using namespace micchain;
         const bool woke = watcher->takeWoke(); // after sleep the aggregate may be dead even if it still reports alive
         active.aggregateAlive = aggregate != nullptr && !woke && mac::deviceIsAlive(aggregate->audioObjectId());
-        const auto action = decideDevices(snapshot(), { preferredUid }, active);
+        const auto action = decideDevices(snapshot(), { preferredUid, monitorUid }, active);
         if (action.kind == Action::Kind::None) return;
         stop();
         if (action.kind == Action::Kind::Stop) { applyStatus("Error: " + action.errorText); return; }
@@ -168,6 +191,8 @@ private:
         if (!restored && store.currentFile().existsAsFile()) store.quarantineCurrent();
         if (!restored || controller.size() == 0) controller.loadDefault();
         autoSaver = std::make_unique<micchain::AutoSaver>(controller, store);
+        autoSaver->setMonitorDeviceUid(monitorUid);
+        if (saved.hasProperty("monitorGainDb")) autoSaver->setMonitorGainDb(monitorDb);
         // Keep the saved device even if it is currently missing (fallback must not overwrite the preference).
         autoSaver->setInputDeviceUid(restored && preferredUid.isNotEmpty() ? preferredUid : action.inputUid);
     }
@@ -182,7 +207,8 @@ private:
     std::unique_ptr<MainWindow> window;
     std::unique_ptr<micchain::MenuBar> tray; // created in initialise(): the status item needs a running NSApplication
     bool running = false, processing = true;
-    juce::String trayStatus, currentPreset, preferredUid;
+    juce::String trayStatus, currentPreset, preferredUid, monitorUid;
+    float monitorDb = -100.f; // muted by default
     juce::ValueTree saved;
     micchain::Active active;
     std::unique_ptr<micchain::mac::DeviceWatcher> watcher;

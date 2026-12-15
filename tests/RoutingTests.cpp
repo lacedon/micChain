@@ -27,3 +27,29 @@ TEST_CASE("routing: mic without inputs -> inputChannel -1")
 {
     CHECK(computeRouting(0, 2, 2).inputChannel == -1);
 }
+
+TEST_CASE("routing: monitor channels follow the BlackHole outputs (input, BlackHole, monitor)")
+{
+    struct Row { int micIn, micOut, bh, mon; std::vector<int> bhCh, monCh; };
+    const std::vector<Row> rows {
+        { 1, 0, 2, 2, { 0, 1 }, { 2, 3 } },
+        { 2, 2, 2, 2, { 2, 3 }, { 4, 5 } },
+        { 1, 0, 2, 1, { 0, 1 }, { 2 } },            // mono monitor -> one channel
+        { 1, 0, 2, 8, { 0, 1 }, { 2, 3 } },         // only the first two monitor channels
+        { 1, 0, 2, 0, { 0, 1 }, {} },               // no monitor
+        { 1, 2, 16, 2, { 2, 3 }, { 18, 19 } },      // offset counts all BlackHole channels, not just the two used
+        { 1, 0, 0, 2, {}, { 0, 1 } },               // no BlackHole outputs
+    };
+    for (auto& r : rows)
+    {
+        INFO(r.micIn << "," << r.micOut << "," << r.bh << "," << r.mon);
+        auto x = computeRouting(r.micIn, r.micOut, r.bh, r.mon);
+        CHECK(x.inputChannel == 0);
+        CHECK(x.outputChannels == r.bhCh);
+        CHECK(x.monitorChannels == r.monCh);
+    }
+}
+TEST_CASE("routing: three-argument form has no monitor channels")
+{
+    CHECK(computeRouting(1, 0, 2).monitorChannels.empty());
+}

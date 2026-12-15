@@ -6,13 +6,13 @@
 namespace micchain
 {
 struct DeviceSnapshot { std::vector<mac::DeviceInfo> devices; juce::String defaultInputUid; };
-struct Wanted { juce::String preferredInputUid; };                           // saved preference; empty = none
-struct Active { juce::String inputUid, blackHoleUid; bool aggregateAlive = false; }; // empty uids = nothing running
+struct Wanted { juce::String preferredInputUid, monitorUid; };                           // saved preference; empty = none
+struct Active { juce::String inputUid, blackHoleUid; bool aggregateAlive = false; juce::String monitorUid; }; // empty uids = nothing running
 
 struct Action
 {
     enum class Kind { None, Rebuild, Stop } kind = Kind::None;
-    juce::String inputUid, blackHoleUid; // Rebuild
+    juce::String inputUid, blackHoleUid, monitorUid; // Rebuild (monitorUid empty = none)
     juce::String errorText;              // Stop
 };
 

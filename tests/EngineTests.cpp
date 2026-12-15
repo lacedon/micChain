@@ -1,4 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/catch_approx.hpp>
 #include <cmath>
 #include <cstring>
 #include <thread>
@@ -6,6 +8,8 @@
 #include <CoreAudio/CoreAudio.h>
 #include "engine/Engine.h"
 #include "engine/DeviceSetup.h"
+#include "AllocHook.h"
+#include "ChainHarness.h"
 using namespace micchain;
 
 namespace
@@ -90,6 +94,80 @@ TEST_CASE("engine: no routing configured -> all outputs zero")
     for (auto& o : b.out) for (float s : o) REQUIRE(s == 0.f);
 }
 
+namespace
+{
+// in: 1 channel DC 0.5; out: 0,1 = BlackHole, 2,3 = monitor. Chain doubles the signal so "processed" != raw input.
+struct MonRig
+{
+    Bufs b { 1, 4 }; Engine e;
+    MonRig() { std::fill(b.in[0].begin(), b.in[0].end(), 0.5f); e.setRouting(0, { 0, 1 }, { 2, 3 }); e.publishChain(test::gains({ 2.f })); }
+    void blocks(int n) { for (int i = 0; i < n; ++i) b.run(e); }
+};
+}
+TEST_CASE("engine: monitor is muted by default (exact zeros) while BlackHole carries the processed signal")
+{
+    MonRig r; r.blocks(20);
+    for (int c : { 2, 3 }) for (float s : r.b.out[c]) REQUIRE(s == 0.f);
+    for (int c : { 0, 1 }) for (float s : r.b.out[c]) REQUIRE(s == Catch::Approx(1.f));
+}
+TEST_CASE("engine: monitor channels = processed signal x gain after the ramp; BlackHole unchanged")
+{
+    MonRig r; r.blocks(20);
+    r.e.setMonitorGain(0.25f);
+    r.blocks(60); // 3840 samples >> 20 ms
+    for (int c : { 2, 3 }) for (float s : r.b.out[c]) REQUIRE(s == Catch::Approx(0.25f).margin(1e-5));
+    for (int c : { 0, 1 }) for (float s : r.b.out[c]) REQUIRE(s == Catch::Approx(1.f));
+}
+TEST_CASE("engine: monitor gain is smoothed, not a step")
+{
+    MonRig r; r.blocks(20);
+    r.e.setMonitorGain(1.f);
+    r.b.run(r.e);
+    CHECK(r.b.out[2][0] < 0.5f);                 // first sample far below the target (1.0)
+    CHECK(r.b.out[2][N - 1] > r.b.out[2][0]);    // rising
+    CHECK(r.b.out[2][N - 1] < 1.f);              // 64 samples (1.3 ms) are nowhere near the target of 1.0
+    r.blocks(60);
+    CHECK(r.b.out[2][N - 1] == Catch::Approx(1.f).margin(1e-5));
+}
+TEST_CASE("engine: BlackHole channels are identical whatever the monitor gain")
+{
+    MonRig a, b; a.e.setMonitorGain(0.f); b.e.setMonitorGain(3.f);
+    a.blocks(10); b.blocks(10); // past the 5 ms chain crossfade
+    for (int i = 0; i < 40; ++i)
+    {
+        a.blocks(1); b.blocks(1);
+        for (int c : { 0, 1 }) REQUIRE(a.b.out[c] == b.b.out[c]);
+        REQUIRE(a.b.out[0][N - 1] == Catch::Approx(1.f)); // not vacuous: BlackHole really carries the processed signal
+    }
+}
+TEST_CASE("engine: routing without monitor channels leaves those outputs silent even with gain set")
+{
+    Bufs b(1, 4); std::fill(b.in[0].begin(), b.in[0].end(), 0.5f);
+    Engine e; e.setRouting(0, { 0, 1 }, {}); e.setMonitorGain(1.f);
+    for (int i = 0; i < 40; ++i) b.run(e);
+    for (int c : { 2, 3 }) for (float s : b.out[c]) REQUIRE(s == 0.f);
+    CHECK(b.out[0] == b.in[0]);
+}
+TEST_CASE("engine: Routing struct with monitor channels is honoured; mono monitor writes one channel")
+{
+    Bufs b(1, 4); std::fill(b.in[0].begin(), b.in[0].end(), 0.5f);
+    Engine e; e.setRouting(computeRouting(1, 0, 2, 1)); e.setMonitorGain(1.f);
+    for (int i = 0; i < 40; ++i) b.run(e);
+    for (float s : b.out[2]) REQUIRE(s == Catch::Approx(0.5f).margin(1e-5));
+    for (float s : b.out[3]) REQUIRE(s == 0.f);
+}
+TEST_CASE("engine: monitor path makes no allocations (incl. gain changes while running)")
+{
+    MonRig r; r.blocks(5);
+    allochook::NoAlloc g;
+    r.e.setMonitorGain(0.5f); r.blocks(5);
+    r.e.setMonitorGain(0.f); r.blocks(5);
+    CHECK(g.count() == 0);
+    r.e.setMonitorGain(1.f); r.blocks(80);
+    CHECK(g.count() == 0);
+    CHECK(r.b.out[2][0] == Catch::Approx(1.f).margin(1e-5)); // actually produced monitor audio
+}
+
 TEST_CASE("[hardware] aggregate opens via AudioDeviceManager and Engine callbacks run", "[hardware]")
 {
     auto bh = mac::findBlackHoleUid();
@@ -121,4 +199,12 @@ TEST_CASE("queryLatency: unknown device gives zeros")
 {
     auto l = mac::queryLatency("no-such-uid", true);
     CHECK(l.latency == 0); CHECK(l.safetyOffset == 0);
+}
+
+TEST_CASE("isBluetooth: BlackHole and unknown uids are not Bluetooth")
+{
+    CHECK_FALSE(mac::isBluetooth("no-such-uid"));
+    CHECK_FALSE(mac::isBluetooth(""));
+    auto bh = mac::findBlackHoleUid();
+    if (bh.isNotEmpty()) CHECK_FALSE(mac::isBluetooth(bh));
 }
