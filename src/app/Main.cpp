@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 #include "MenuBar.h"
+#include "platform/mac/StatusItem.h"
 #include "platform/mac/LoginItem.h"
 #include "platform/mac/DeviceWatcher.h"
 #include "engine/DeviceDecision.h"
@@ -32,9 +33,8 @@ public:
         applyStatus(start());
         watcher = std::make_unique<micchain::mac::DeviceWatcher>([this] { onDevicesChanged(); });
         if (aggregate != nullptr) watcher->watchSubDevices(micchain::mac::objectIdsForUids({ active.inputUid.toStdString(), active.blackHoleUid.toStdString() }));
-        tray = std::make_unique<micchain::MenuBar>();
-        tray->getState = [this] { return trayState(); };
-        tray->onChoice = [this](int id, const juce::String& preset) { onTrayChoice(id, preset); };
+        tray = std::make_unique<micchain::mac::StatusItem>([this] { return trayState(); },
+                                                           [this](int id, juce::String preset) { onTrayChoice(id, preset); });
         startTimerHz(10);
     }
     void shutdown() override
@@ -243,7 +243,7 @@ private:
     }
 
     std::unique_ptr<MainWindow> window;
-    std::unique_ptr<micchain::MenuBar> tray; // created in initialise(): the status item needs a running NSApplication
+    std::unique_ptr<micchain::mac::StatusItem> tray; // created in initialise(): the status item needs a running NSApplication
     bool running = false, processing = true;
     juce::String trayStatus, currentPreset, preferredUid, monitorUid;
     int bufferSize = 64;

@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "app/MenuBar.h"
 #include "platform/mac/LoginItem.h"
+#include "platform/mac/StatusItem.h"
 
 using namespace micchain;
 
@@ -46,32 +47,18 @@ TEST_CASE("login item status mapping")
     CHECK_FALSE(mac::loginStatusIsOn(3));
 }
 
-TEST_CASE("tray popup menu: items, ticks and actions call the handler")
+TEST_CASE("tray NSMenu built from the model")
 {
     TrayState s; s.processing = true; s.status = "Running"; s.presets = { "a", "b" }; s.currentPreset = "b";
-    int gotId = 0; juce::String gotPreset;
-    auto pm = buildTrayPopupMenu(buildTrayMenuModel(s), [&](int id, const juce::String& p) { gotId = id; gotPreset = p; });
+    auto d = mac::describeTrayMenu(buildTrayMenuModel(s));
+    const juce::StringArray expected { "Running [disabled]", "-", "Processing On [on]", "Presets", "  a", "  b [on]",
+                                       "Open MicChain", "Launch at Login", "-", "Quit" };
+    CHECK(d == expected);
+}
 
-    std::vector<juce::PopupMenu::Item> top;
-    for (juce::PopupMenu::MenuItemIterator it(pm); it.next();) top.push_back(it.getItem());
-    REQUIRE(top.size() == 8);
-    CHECK(top[2].text == "Processing On");
-    CHECK(top[2].isTicked);
-    CHECK_FALSE(top[0].isEnabled);
-    CHECK(top[0].action == nullptr); // status line is inert
-
-    top[2].action();
-    CHECK(gotId == TrayId::processing);
-    CHECK(gotPreset.isEmpty());
-    top.back().action();
-    CHECK(gotId == TrayId::quit);
-
-    REQUIRE(top[3].subMenu != nullptr);
-    std::vector<juce::PopupMenu::Item> presets;
-    for (juce::PopupMenu::MenuItemIterator it(*top[3].subMenu); it.next();) presets.push_back(it.getItem());
-    REQUIRE(presets.size() == 2);
-    CHECK(presets[1].isTicked);
-    presets[1].action();
-    CHECK(gotId == TrayId::presetBase + 1);
-    CHECK(gotPreset == "b");
+TEST_CASE("tray NSMenu: no presets greys out the submenu")
+{
+    auto d = mac::describeTrayMenu(buildTrayMenuModel({}));
+    CHECK(d.contains("Presets [disabled]"));
+    CHECK_FALSE(d.contains("Processing On [on]"));
 }
