@@ -1,0 +1,50 @@
+#pragma once
+#include <atomic>
+#include <juce_audio_processors/juce_audio_processors.h>
+#include "Meter.h"
+
+namespace micchain
+{
+// Mono-in/mono-out processor node. Subclasses pass their parameter layout to the ctor and implement
+// processNode() (RT-safe, in place) and getTypeId().
+class NodeBase : public juce::AudioProcessor
+{
+public:
+    explicit NodeBase(juce::AudioProcessorValueTreeState::ParameterLayout layout);
+
+    virtual juce::String getTypeId() const = 0; // stable id, e.g. "gate"
+
+    void setBypassed(bool b) noexcept;
+    bool isBypassed() const noexcept;
+
+    // Final: meter input -> processNode (unless bypassed) -> meter output. Meters channel 0.
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) final;
+
+    juce::AudioProcessorValueTreeState apvts;
+    Meter inputMeter, outputMeter, gainReductionMeter;
+
+    // AudioProcessor defaults
+    const juce::String getName() const override;
+    void prepareToPlay(double, int) override {}
+    void releaseResources() override {}
+    bool isBusesLayoutSupported(const BusesLayout&) const override; // mono in + mono out only
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.0; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 0; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock&) override;
+    void setStateInformation(const void*, int) override;
+
+protected:
+    virtual void processNode(juce::AudioBuffer<float>&) = 0;
+
+private:
+    std::atomic<bool> bypassed { false };
+};
+}
