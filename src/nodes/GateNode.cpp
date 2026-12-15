@@ -1,4 +1,5 @@
 #include "GateNode.h"
+#include "ParamUnits.h"
 namespace micchain
 {
 static float param(juce::AudioProcessorValueTreeState& a, const char* id) { return a.getRawParameterValue(id)->load(); }
@@ -8,12 +9,12 @@ static juce::AudioProcessorValueTreeState::ParameterLayout layout()
     using P = juce::AudioParameterFloat;
     using R = juce::NormalisableRange<float>;
     juce::AudioProcessorValueTreeState::ParameterLayout l;
-    l.add(std::make_unique<P>(juce::ParameterID { "threshold", 1 }, "Threshold", R(-80.f, 0.f), -50.f));
-    l.add(std::make_unique<P>(juce::ParameterID { "range", 1 }, "Range", R(0.f, 80.f), 40.f));
-    l.add(std::make_unique<P>(juce::ParameterID { "attack", 1 }, "Attack", R(0.1f, 50.f), 1.f));
-    l.add(std::make_unique<P>(juce::ParameterID { "hold", 1 }, "Hold", R(0.f, 500.f), 50.f));
-    l.add(std::make_unique<P>(juce::ParameterID { "release", 1 }, "Release", R(5.f, 1000.f), 100.f));
-    l.add(std::make_unique<P>(juce::ParameterID { "hysteresis", 1 }, "Hysteresis", R(0.f, 12.f), 4.f));
+    l.add(std::make_unique<P>(juce::ParameterID { "threshold", 1 }, "Threshold", R(-80.f, 0.f), -50.f, units("dB")));
+    l.add(std::make_unique<P>(juce::ParameterID { "range", 1 }, "Range", R(0.f, 80.f), 40.f, units("dB")));
+    l.add(std::make_unique<P>(juce::ParameterID { "attack", 1 }, "Attack", R(0.1f, 50.f), 1.f, units("ms")));
+    l.add(std::make_unique<P>(juce::ParameterID { "hold", 1 }, "Hold", R(0.f, 500.f), 50.f, units("ms")));
+    l.add(std::make_unique<P>(juce::ParameterID { "release", 1 }, "Release", R(5.f, 1000.f), 100.f, units("ms")));
+    l.add(std::make_unique<P>(juce::ParameterID { "hysteresis", 1 }, "Hysteresis", R(0.f, 12.f), 4.f, units("dB")));
     return l;
 }
 

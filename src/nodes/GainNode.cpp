@@ -1,11 +1,12 @@
 #include "GainNode.h"
+#include "ParamUnits.h"
 namespace micchain
 {
 static juce::AudioProcessorValueTreeState::ParameterLayout layout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout l;
     l.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { "gain", 1 }, "Gain",
-                                                      juce::NormalisableRange<float>(-24.f, 24.f), 0.f));
+                                                      juce::NormalisableRange<float>(-24.f, 24.f), 0.f, units("dB")));
     l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { "invert", 1 }, "Invert", false));
     return l;
 }

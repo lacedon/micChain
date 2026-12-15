@@ -1,4 +1,5 @@
 #include "LimiterNode.h"
+#include "ParamUnits.h"
 namespace micchain
 {
 static juce::AudioProcessorValueTreeState::ParameterLayout layout()
@@ -6,9 +7,9 @@ static juce::AudioProcessorValueTreeState::ParameterLayout layout()
     using P = juce::AudioParameterFloat;
     using R = juce::NormalisableRange<float>;
     juce::AudioProcessorValueTreeState::ParameterLayout l;
-    l.add(std::make_unique<P>(juce::ParameterID { "ceiling", 1 }, "Ceiling", R(-24.f, 0.f), -1.f));
-    l.add(std::make_unique<P>(juce::ParameterID { "release", 1 }, "Release", R(1.f, 1000.f), 50.f));
-    l.add(std::make_unique<P>(juce::ParameterID { "lookahead", 1 }, "Lookahead", R(0.f, 3.f), 0.f));
+    l.add(std::make_unique<P>(juce::ParameterID { "ceiling", 1 }, "Ceiling", R(-24.f, 0.f), -1.f, units("dB")));
+    l.add(std::make_unique<P>(juce::ParameterID { "release", 1 }, "Release", R(1.f, 1000.f), 50.f, units("ms")));
+    l.add(std::make_unique<P>(juce::ParameterID { "lookahead", 1 }, "Lookahead", R(0.f, 3.f), 0.f, units("ms")));
     return l;
 }
 LimiterNode::LimiterNode() : NodeBase(layout()) {}

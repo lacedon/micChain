@@ -1,5 +1,6 @@
 #include "EqNode.h"
 #include <complex>
+#include "ParamUnits.h"
 namespace micchain
 {
 static juce::AudioProcessorValueTreeState::ParameterLayout layout()
@@ -14,10 +15,10 @@ static juce::AudioProcessorValueTreeState::ParameterLayout layout()
         const auto& d = defs[(size_t) i];
         l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { "b" + n + "_on", 1 }, "Band " + n + " On", d.on));
         l.add(std::make_unique<P>(juce::ParameterID { "b" + n + "_freq", 1 }, "Band " + n + " Freq",
-                                  R(20.f, i == 0 ? 500.f : 20000.f, 0.f, 0.3f), (float) d.freq));
+                                  R(20.f, i == 0 ? 500.f : 20000.f, 0.f, 0.3f), (float) d.freq, units("Hz")));
         if (i != 0)
-            l.add(std::make_unique<P>(juce::ParameterID { "b" + n + "_gain", 1 }, "Band " + n + " Gain", R(-18.f, 18.f), 0.f));
-        l.add(std::make_unique<P>(juce::ParameterID { "b" + n + "_q", 1 }, "Band " + n + " Q", R(0.1f, 10.f, 0.f, 0.4f), (float) d.q));
+            l.add(std::make_unique<P>(juce::ParameterID { "b" + n + "_gain", 1 }, "Band " + n + " Gain", R(-18.f, 18.f), 0.f, units("dB")));
+        l.add(std::make_unique<P>(juce::ParameterID { "b" + n + "_q", 1 }, "Band " + n + " Q", R(0.1f, 10.f, 0.f, 0.4f), (float) d.q, units("")));
     }
     return l;
 }

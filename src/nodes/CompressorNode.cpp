@@ -1,4 +1,5 @@
 #include "CompressorNode.h"
+#include "ParamUnits.h"
 namespace micchain
 {
 static juce::AudioProcessorValueTreeState::ParameterLayout layout()
@@ -6,12 +7,12 @@ static juce::AudioProcessorValueTreeState::ParameterLayout layout()
     using P = juce::AudioParameterFloat;
     using R = juce::NormalisableRange<float>;
     juce::AudioProcessorValueTreeState::ParameterLayout l;
-    l.add(std::make_unique<P>(juce::ParameterID { "threshold", 1 }, "Threshold", R(-60.f, 0.f), -20.f));
-    l.add(std::make_unique<P>(juce::ParameterID { "ratio", 1 }, "Ratio", R(1.f, 20.f), 4.f));
-    l.add(std::make_unique<P>(juce::ParameterID { "knee", 1 }, "Knee", R(0.f, 24.f), 6.f));
-    l.add(std::make_unique<P>(juce::ParameterID { "attack", 1 }, "Attack", R(0.1f, 200.f), 10.f));
-    l.add(std::make_unique<P>(juce::ParameterID { "release", 1 }, "Release", R(5.f, 2000.f), 100.f));
-    l.add(std::make_unique<P>(juce::ParameterID { "makeup", 1 }, "Makeup", R(0.f, 24.f), 0.f));
+    l.add(std::make_unique<P>(juce::ParameterID { "threshold", 1 }, "Threshold", R(-60.f, 0.f), -20.f, units("dB")));
+    l.add(std::make_unique<P>(juce::ParameterID { "ratio", 1 }, "Ratio", R(1.f, 20.f), 4.f, units("")));
+    l.add(std::make_unique<P>(juce::ParameterID { "knee", 1 }, "Knee", R(0.f, 24.f), 6.f, units("dB")));
+    l.add(std::make_unique<P>(juce::ParameterID { "attack", 1 }, "Attack", R(0.1f, 200.f), 10.f, units("ms")));
+    l.add(std::make_unique<P>(juce::ParameterID { "release", 1 }, "Release", R(5.f, 2000.f), 100.f, units("ms")));
+    l.add(std::make_unique<P>(juce::ParameterID { "makeup", 1 }, "Makeup", R(0.f, 24.f), 0.f, units("dB")));
     l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID { "detector", 1 }, "Detector",
                                                        juce::StringArray { "Peak", "RMS" }, 0));
     return l;

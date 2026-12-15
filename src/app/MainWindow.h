@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "ui/Inspector.h"
 #include "ui/NodeCanvas.h"
 
 class MainWindow : public juce::DocumentWindow
@@ -18,11 +19,20 @@ private:
             label.setJustificationType(juce::Justification::centred);
             addAndMakeVisible(label);
             addAndMakeVisible(canvas);
-            canvas.onOpen = [](int id) { DBG("open " << id); }; // Inspector: T13
+            addAndMakeVisible(inspector);
+            inspector.setController(&c);
+            canvas.onOpen = [this](int id) { inspector.showEntry(id); };
         }
-        void resized() override { auto b = getLocalBounds(); label.setBounds(b.removeFromTop(32)); canvas.setBounds(b); }
+        void resized() override
+        {
+            auto b = getLocalBounds();
+            label.setBounds(b.removeFromTop(32));
+            canvas.setBounds(b.removeFromTop(150));
+            inspector.setBounds(b);
+        }
         juce::Label label;
         micchain::NodeCanvas canvas;
+        micchain::Inspector inspector;
     } content;
     juce::Label& label = content.label;
 };
