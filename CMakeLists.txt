@@ -18,7 +18,7 @@ set(MICCHAIN_JUCE_DEFS
 add_library(micchain_core STATIC src/core/Placeholder.cpp src/platform/mac/AggregateDevice.mm
     src/engine/Engine.cpp src/engine/Latency.cpp src/engine/Routing.cpp src/engine/DeviceSetup.cpp src/engine/Onset.cpp
     src/engine/Meter.cpp src/engine/NodeBase.cpp src/engine/NodeRegistry.cpp src/engine/Chain.cpp
-    src/nodes/GainNode.cpp src/nodes/BuiltInNodes.cpp)
+    src/nodes/GainNode.cpp src/nodes/GateNode.cpp src/nodes/BuiltInNodes.cpp)
 target_include_directories(micchain_core PUBLIC src)
 target_compile_definitions(micchain_core PUBLIC ${MICCHAIN_JUCE_DEFS})
 target_link_libraries(micchain_core PUBLIC
@@ -43,7 +43,7 @@ target_link_libraries(micchain_latency PRIVATE micchain_core juce::juce_recommen
 enable_testing()
 add_executable(micchain_tests tests/SmokeTests.cpp tests/AggregateDeviceTests.cpp
     tests/LatencyTests.cpp tests/RoutingTests.cpp tests/EngineTests.cpp tests/OnsetTests.cpp tests/NodeTests.cpp
-    tests/AllocHook.cpp tests/ChainTests.cpp tests/RtSafetyTests.cpp tests/ChainSwapTests.cpp tests/GainNodeTests.cpp tests/Main.cpp)
+    tests/AllocHook.cpp tests/ChainTests.cpp tests/RtSafetyTests.cpp tests/ChainSwapTests.cpp tests/GainNodeTests.cpp tests/GateNodeTests.cpp tests/Main.cpp)
 target_link_libraries(micchain_tests PRIVATE micchain_core Catch2::Catch2)
 include(Catch)
 catch_discover_tests(micchain_tests)
