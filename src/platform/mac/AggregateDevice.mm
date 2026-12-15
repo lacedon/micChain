@@ -1,6 +1,7 @@
 #include "AggregateDevice.h"
 #import <CoreAudio/CoreAudio.h>
 #import <CoreFoundation/CoreFoundation.h>
+#include <algorithm>
 #include <chrono>
 #include <thread>
 
@@ -147,6 +148,18 @@ Description buildDescription(const Config& c)
     return d;
 }
 
+// HAL device-list updates lag create/destroy; poll (bounded) until `uid` is present with channels, or absent.
+void waitForListing(const juce::String& uid, bool present)
+{
+    for (int i = 0; i < 100; ++i)
+    {
+        const auto devs = listDevices();
+        const auto it = std::find_if(devs.begin(), devs.end(), [&](auto& d) { return d.uid == uid; });
+        if (present ? (it != devs.end() && it->numInputChannels > 0 && it->numOutputChannels > 0) : it == devs.end()) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
 struct AggregateDevice::Impl
 {
     AudioObjectID id = kAudioObjectUnknown;
@@ -212,6 +225,7 @@ std::unique_ptr<AggregateDevice> AggregateDevice::create(const Config& c, juce::
         error = "Aggregate device created but sub-devices did not appear";
         return nullptr; // destructor destroys it
     }
+    waitForListing(desc.uid, true);
     return dev;
 }
 
@@ -221,6 +235,7 @@ AggregateDevice::~AggregateDevice()
     {
         [[maybe_unused]] auto st = AudioHardwareDestroyAggregateDevice(impl->id);
         jassert(st == noErr);
+        waitForListing(impl->uid, false);
     }
 }
 
