@@ -18,7 +18,22 @@ juce::ValueTree read(const juce::File& f)
 }
 
 PresetStore::PresetStore(juce::File b) : base(std::move(b)) {}
-juce::File PresetStore::defaultBaseDir() { return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("MicChain"); }
+juce::File PresetStore::defaultBaseDir() { return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Application Support/MicChain"); }
+bool PresetStore::migrateLegacyDir(const juce::File& legacy, const juce::File& target)
+{
+    if (!legacy.isDirectory() || legacy == target) return false;
+    if (target.exists() && (!target.isDirectory() || target.getNumberOfChildFiles(juce::File::findFilesAndDirectories) > 0)) return false;
+    if (!target.getParentDirectory().createDirectory()) return false;
+    if (target.isDirectory()) target.deleteFile(); // empty dir only, so the move can take its place
+    if (legacy.moveFileTo(target)) return true;
+    // Fallback (e.g. cross-volume): delete legacy only after a verified copy.
+    if (legacy.copyDirectoryTo(target)
+        && legacy.getNumberOfChildFiles(juce::File::findFiles) == target.getNumberOfChildFiles(juce::File::findFiles)
+        && legacy.getNumberOfChildFiles(juce::File::findDirectories) == target.getNumberOfChildFiles(juce::File::findDirectories))
+        return legacy.deleteRecursively();
+    target.deleteRecursively();
+    return false;
+}
 juce::File PresetStore::currentFile() const { return base.getChildFile("current.xml"); }
 juce::File PresetStore::presetsDir() const { return base.getChildFile("presets"); }
 

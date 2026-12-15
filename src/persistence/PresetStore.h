@@ -6,6 +6,8 @@ namespace micchain
 class PresetStore
 {
 public:
+    // Moves legacy to target unless target already has data. Never overwrites; legacy is kept if the move/copy fails.
+    static bool migrateLegacyDir(const juce::File& legacy, const juce::File& target);
     explicit PresetStore(juce::File baseDir);
     static juce::File defaultBaseDir(); // ~/Library/Application Support/MicChain
     juce::File currentFile() const;     // base/current.xml

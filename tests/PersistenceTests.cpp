@@ -186,7 +186,44 @@ TEST_CASE("store: paths")
     TempDir t; PresetStore s(t.dir);
     CHECK(s.currentFile() == t.dir.getChildFile("current.xml"));
     CHECK(s.presetsDir() == t.dir.getChildFile("presets"));
-    CHECK(PresetStore::defaultBaseDir() == juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("MicChain"));
+    CHECK(PresetStore::defaultBaseDir() == juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Application Support/MicChain"));
+}
+
+TEST_CASE("migrateLegacyDir: moves legacy incl. presets/ when target missing")
+{
+    TempDir t; auto legacy = t.dir.getChildFile("MicChain"), target = t.dir.getChildFile("Application Support/MicChain");
+    legacy.getChildFile("presets").createDirectory();
+    legacy.getChildFile("current.xml").replaceWithText("<a/>");
+    legacy.getChildFile("presets/p.xml").replaceWithText("<p/>");
+    CHECK(PresetStore::migrateLegacyDir(legacy, target));
+    CHECK_FALSE(legacy.exists());
+    CHECK(target.getChildFile("current.xml").loadFileAsString() == "<a/>");
+    CHECK(target.getChildFile("presets/p.xml").loadFileAsString() == "<p/>");
+}
+
+TEST_CASE("migrateLegacyDir: moves into an existing empty target")
+{
+    TempDir t; auto legacy = t.dir.getChildFile("L"), target = t.dir.getChildFile("T");
+    legacy.createDirectory(); legacy.getChildFile("x.xml").replaceWithText("<x/>"); target.createDirectory();
+    CHECK(PresetStore::migrateLegacyDir(legacy, target));
+    CHECK(target.getChildFile("x.xml").existsAsFile());
+}
+
+TEST_CASE("migrateLegacyDir: no-op when target has data; legacy intact")
+{
+    TempDir t; auto legacy = t.dir.getChildFile("L"), target = t.dir.getChildFile("T");
+    legacy.createDirectory(); legacy.getChildFile("x.xml").replaceWithText("<old/>");
+    target.createDirectory(); target.getChildFile("x.xml").replaceWithText("<new/>");
+    CHECK_FALSE(PresetStore::migrateLegacyDir(legacy, target));
+    CHECK(legacy.getChildFile("x.xml").loadFileAsString() == "<old/>");
+    CHECK(target.getChildFile("x.xml").loadFileAsString() == "<new/>");
+}
+
+TEST_CASE("migrateLegacyDir: no-op when legacy missing")
+{
+    TempDir t; auto target = t.dir.getChildFile("T");
+    CHECK_FALSE(PresetStore::migrateLegacyDir(t.dir.getChildFile("L"), target));
+    CHECK_FALSE(target.exists());
 }
 
 TEST_CASE("store: current save/load round-trip creates missing dirs; file is XML")

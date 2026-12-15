@@ -254,7 +254,13 @@ private:
     micchain::Active active;
     std::unique_ptr<micchain::mac::DeviceWatcher> watcher;
     juce::AudioDeviceManager deviceManager;
-    micchain::PresetStore store { micchain::PresetStore::defaultBaseDir() };
+    static juce::File migratedBaseDir()
+    {
+        micchain::PresetStore::migrateLegacyDir(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("MicChain"),
+                                                micchain::PresetStore::defaultBaseDir());
+        return micchain::PresetStore::defaultBaseDir();
+    }
+    micchain::PresetStore store { migratedBaseDir() };
     micchain::Engine engine;
     juce::AudioPluginFormatManager formats;
     juce::KnownPluginList knownPlugins;
