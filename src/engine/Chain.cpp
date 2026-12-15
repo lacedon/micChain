@@ -26,7 +26,7 @@ void Chain::process(float* mono, int n) noexcept
 int Chain::totalLatencySamples() const noexcept
 {
     int sum = 0;
-    for (auto& n : nodes) sum += n->getLatencySamples();
+    for (auto& n : nodes) if (!n->isBypassed()) sum += n->getLatencySamples(); // bypass = no delay (toggling jumps the output in time: a click, accepted)
     return sum;
 }
 }

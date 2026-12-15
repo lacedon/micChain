@@ -230,3 +230,17 @@ TEST_CASE("controller: audio passes through the published chain (DC through +6 d
     f.rig.e.collectGarbage();
     CHECK(f.rig.out1.back() == Catch::Approx(std::pow(10.f, 6.f / 20.f)).margin(0.02));
 }
+
+TEST_CASE("controller: bypassed nodes contribute no latency")
+{
+    Fix f;
+    auto id = f.c.insert(0, "limiter");
+    auto* n = f.c.liveNode(id);
+    n->apvts.getParameter("lookahead")->setValueNotifyingHost(1.f); // 3 ms
+    n->prepareToPlay(kSr, kBlock);
+    CHECK(f.c.totalLatencySamples() == 144);
+    f.c.setBypassed(id, true);
+    CHECK(f.c.totalLatencySamples() == 0);
+    f.c.setBypassed(id, false);
+    CHECK(f.c.totalLatencySamples() == 144);
+}

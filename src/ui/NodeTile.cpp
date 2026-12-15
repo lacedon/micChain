@@ -16,7 +16,7 @@ NodeTile::NodeTile(ChainController::EntryId id, const juce::String& n, NodeBase*
     bypass.setComponentID("bypass");
     bypass.setButtonText("Bypass");
     bypass.setTitle("Bypass " + n);
-    bypass.setTooltip("Bypass " + n);
+    bypass.setTooltip("Disable this node (no processing, no latency)");
     bypass.onClick = [this] { if (onBypassChanged) onBypassChanged(entryId, bypass.getToggleState()); };
     remove.setComponentID("remove");
     remove.setButtonText(juce::String::fromUTF8("\xc3\x97"));

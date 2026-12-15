@@ -114,7 +114,7 @@ NodeBase* ChainController::liveNode(EntryId id) const
 int ChainController::totalLatencySamples() const
 {
     int n = 0;
-    for (auto& e : entries) n += e.live->getLatencySamples();
+    for (auto& e : entries) if (!e.live->isBypassed()) n += e.live->getLatencySamples();
     return n;
 }
 }

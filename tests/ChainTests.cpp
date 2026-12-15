@@ -212,3 +212,12 @@ TEST_CASE("engine: prepare again (device restart) re-prepares live and pending c
     CHECK(node->preparedBlock == 128);
     CHECK(r.e.crossfadeSamples() == 221);
 }
+
+TEST_CASE("chain: totalLatencySamples skips bypassed nodes")
+{
+    std::vector<std::unique_ptr<NodeBase>> v;
+    for (int l : { 10, 20 }) { auto n = std::make_unique<GainNode>(1.f); n->setLatencySamples(l); v.push_back(std::move(n)); }
+    v[1]->setBypassed(true);
+    Chain c(std::move(v));
+    CHECK(c.totalLatencySamples() == 10);
+}

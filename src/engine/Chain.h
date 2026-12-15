@@ -21,7 +21,7 @@ public:
     // RT-safe, in place, nodes in order. Requires prepare(); n <= maxBlock. Empty chain = untouched.
     void process(float* mono, int n) noexcept;
 
-    int totalLatencySamples() const noexcept; // sum of node getLatencySamples()
+    int totalLatencySamples() const noexcept; // sum of non-bypassed nodes' getLatencySamples()
 private:
     std::vector<std::unique_ptr<NodeBase>> nodes;
     bool prepared = false;

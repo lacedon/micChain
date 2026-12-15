@@ -290,3 +290,14 @@ TEST_CASE("registry: builtIn creates limiter with display name Limiter")
     CHECK(n->getTypeId() == "limiter");
     CHECK(n->getLatencySamples() == 0);
 }
+TEST_CASE("limiter: bypassed with lookahead passes audio with zero delay")
+{
+    Rig r;
+    r.setLookahead(3.f);
+    REQUIRE(r.n.getLatencySamples() > 0);
+    r.n.setBypassed(true);
+    std::vector<float> in(kBlock * 20, 0.f);
+    in[500] = 0.1f;
+    auto o = r.run(in);
+    CHECK(o[500] == 0.1f);
+}

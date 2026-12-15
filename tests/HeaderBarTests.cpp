@@ -139,3 +139,23 @@ TEST_CASE("chain controller: totalLatencySamples reflects limiter lookahead afte
     rig.e.prepare(test::kSr, test::kBlock);
     CHECK(c.totalLatencySamples() == 144);
 }
+TEST_CASE("header: latency readout drops when the limiter is bypassed (poll path)")
+{
+    NodeRegistry r; registerBuiltInNodes(r);
+    test::Rig rig { 1.f };
+    ChainController c { rig.e, r };
+    const auto id = c.insert(0, "limiter");
+    for (auto* p : c.liveNode(id)->getParameters())
+        if (p->getName(64) == "Lookahead") p->setValueNotifyingHost(1.f);
+    rig.e.prepare(test::kSr, test::kBlock);
+    Fix f; f.bar.setModel(f.m);
+    f.bar.pollModel = [&] { auto m = f.m; m.latency.nodeLatencySamples = c.totalLatencySamples(); return m; };
+    f.bar.refresh();
+    const auto before = f.bar.latencyLabel.getText();
+    c.setBypassed(id, true);
+    f.bar.refresh();
+    CHECK(f.bar.latencyLabel.getText() != before);
+    c.setBypassed(id, false);
+    f.bar.refresh();
+    CHECK(f.bar.latencyLabel.getText() == before);
+}

@@ -36,7 +36,7 @@ public:
     int indexOf(EntryId) const;           // -1 if unknown
     // Node in the most recently published chain; valid until the next structural change. nullptr if unknown id.
     NodeBase* liveNode(EntryId) const;
-    int totalLatencySamples() const;      // sum of the live nodes' getLatencySamples() (as of the last prepare)
+    int totalLatencySamples() const;      // sum of the non-bypassed live nodes' getLatencySamples() (as of the last prepare)
 
 private:
     Engine& engine;
