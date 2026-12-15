@@ -446,3 +446,27 @@ TEST_CASE("autosaver: no monitor settings -> properties absent")
     CHECK_FALSE(a.store.loadCurrent().hasProperty("monitorDeviceUid"));
     CHECK_FALSE(a.store.loadCurrent().hasProperty("monitorGainDb"));
 }
+
+TEST_CASE("autosaver: bufferSize is written to the root and round-trips; omitted until set")
+{
+    {
+        AsFix a; AutoSaver s(a.f.c, a.store, 500);
+        s.tick(0); s.setMonitorGainDb(-6.f); s.tick(10); s.tick(600);
+        REQUIRE(a.store.currentFile().existsAsFile());
+        CHECK_FALSE(a.store.loadCurrent().hasProperty("bufferSize"));
+    }
+    AsFix a;
+    {
+        AutoSaver s(a.f.c, a.store, 500);
+        s.tick(0);
+        s.setBufferSize(128);
+        s.tick(10); s.tick(600);
+        REQUIRE(a.store.currentFile().existsAsFile());
+        CHECK((int) a.store.loadCurrent()["bufferSize"] == 128);
+        a.f.c.remove(a.f.c.entryId(0)); // later chain change keeps it
+        s.tick(1000); s.tick(1600);
+        CHECK((int) a.store.loadCurrent()["bufferSize"] == 128);
+    }
+    Fix b; juce::StringArray w;
+    CHECK(restore(b.c, a.store.loadCurrent(), w)); // extra root property is accepted
+}

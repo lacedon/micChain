@@ -1,0 +1,55 @@
+#pragma once
+#include <algorithm>
+#include <functional>
+#include <vector>
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "engine/Latency.h"
+#include "platform/mac/AggregateDevice.h"
+
+namespace micchain
+{
+struct LatencyText { juce::String text; bool overBudget = false; };
+// "Latency 5.8 ms" (1 decimal); overBudget = in.overBudget(). `in.nodeLatencySamples` must already hold the live chain's latency.
+LatencyText formatLatency(const LatencyInputs& in);
+// "CPU 0.3 %": cpu is the AudioDeviceManager::getCpuUsage() fraction (0..1) x 100, 1 decimal.
+juce::String formatCpu(double cpuFraction);
+
+// Header bar. Pure view: all app state comes in via Model, all user actions leave via callbacks.
+// setModel() / refresh() update the controls WITHOUT firing any callback; only user changes fire them.
+class HeaderBar : public juce::Component, private juce::Timer
+{
+public:
+    struct Model
+    {
+        std::vector<mac::DeviceInfo> devices;       // all devices; the bar filters
+        std::vector<juce::String> bluetoothUids;
+        juce::String micUid, monitorUid;            // monitorUid empty = None
+        float monitorGainDb = -60.f;                // -60 = muted .. 0
+        int bufferSize = 64;                        // 64 or 128
+        LatencyInputs latency;                      // incl. nodeLatencySamples = live chain total
+        double cpu = 0.0;                           // fraction
+        juce::String status;
+    };
+    HeaderBar();
+    ~HeaderBar() override;
+    void setModel(const Model&);
+    void refresh();                                 // calls pollModel (if set) then setModel; also called by the ~4 Hz timer
+
+    std::function<Model()> pollModel;
+    std::function<void(juce::String)> onMicChanged, onMonitorChanged; // UID; monitor "" = None
+    std::function<void(float)> onMonitorGainChanged;                  // dB
+    std::function<void(int)> onBufferSizeChanged;
+
+    // Mic: input-capable, not BlackHole, in device order. Monitor: "None" first, then output-capable, not BlackHole, not the mic;
+    // Bluetooth ones get " (Bluetooth)". Buffer: items "64", "128". Latency tooltip = breakdown.
+    juce::ComboBox micPicker, monitorPicker, bufferPicker;
+    juce::Slider monitorSlider;                     // -60..0 dB
+    juce::Label latencyLabel, cpuLabel, statusLabel;
+    juce::TextButton presetsButton { "Presets" }, scanButton { "Scan Plugins" };
+
+private:
+    void timerCallback() override { refresh(); }
+    void resized() override;
+    juce::StringArray micUids, monitorUids; // UIDs behind the picker items, by index
+};
+}

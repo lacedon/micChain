@@ -111,4 +111,10 @@ NodeBase* ChainController::liveNode(EntryId id) const
     const auto i = indexOf(id);
     return i < 0 ? nullptr : entries[(size_t) i].live;
 }
+int ChainController::totalLatencySamples() const
+{
+    int n = 0;
+    for (auto& e : entries) n += e.live->getLatencySamples();
+    return n;
+}
 }

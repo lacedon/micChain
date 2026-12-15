@@ -15,6 +15,7 @@ public:
     ~AutoSaver() override;
     void setMonitorDeviceUid(const juce::String&); // saved as root "monitorDeviceUid" (empty = omitted)
     void setMonitorGainDb(float);                  // saved as root "monitorGainDb" once set
+    void setBufferSize(int);                       // saved as root "bufferSize" once set
     void setInputDeviceUid(const juce::String&); // included in the saved root; a change counts as a change
     // Deterministic driver; the real timer calls tick(Time::getMillisecondCounter()).
     void tick(juce::int64 nowMs);
@@ -27,6 +28,7 @@ private:
     juce::ValueTree tree() const;
     juce::String serialize() const;
     std::optional<float> monDb;
+    int bufSize = 0;
     juce::String monUid, uid, savedXml, seenXml;
     juce::int64 changedAt = 0;
     bool changing = false;

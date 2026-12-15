@@ -27,7 +27,8 @@ public:
         registry = micchain::NodeRegistry::builtIn(); // copy: the shared built-in registry stays plugin-free
         registry.setFallback(micchain::makePluginFallback(knownPlugins, formats));
         window = std::make_unique<MainWindow>(controller, registry, store, knownPlugins, scanner, pluginsFile());
-        window->setStatus("Starting...");
+        statusText = "Starting...";
+        setupHeader();
         applyStatus(start());
         watcher = std::make_unique<micchain::mac::DeviceWatcher>([this] { onDevicesChanged(); });
         if (aggregate != nullptr) watcher->watchSubDevices(micchain::mac::objectIdsForUids({ active.inputUid.toStdString(), active.blackHoleUid.toStdString() }));
@@ -103,9 +104,44 @@ private:
     void applyStatus(const juce::String& status)
     {
         running = status.startsWith("Running");
-        window->setStatus(status);
+        statusText = status;
         window->setPresetsEnabled(running);
         trayStatus = running ? "Running" : status;
+    }
+
+    void setupHeader()
+    {
+        auto& h = window->header();
+        h.pollModel = [this]
+        {
+            micchain::HeaderBar::Model m;
+            m.devices = micchain::mac::listDevices();
+            for (auto& d : m.devices) if (micchain::mac::isBluetooth(d.uid)) m.bluetoothUids.push_back(d.uid);
+            m.micUid = preferredUid.isNotEmpty() ? preferredUid : active.inputUid;
+            m.monitorUid = monitorUid;
+            m.monitorGainDb = juce::jmax(-60.f, monitorDb);
+            m.bufferSize = bufferSize;
+            m.latency = lat;
+            m.latency.nodeLatencySamples = controller.totalLatencySamples();
+            m.cpu = deviceManager.getCpuUsage();
+            m.status = statusText;
+            return m;
+        };
+        h.onMicChanged = [this](juce::String uid)
+        {
+            preferredUid = uid;
+            if (autoSaver != nullptr) autoSaver->setInputDeviceUid(uid);
+            if (running) onDevicesChanged();
+        };
+        h.onMonitorChanged = [this](juce::String uid) { setMonitorDevice(uid); };
+        h.onMonitorGainChanged = [this](float db) { setMonitorGainDb(db); };
+        h.onBufferSizeChanged = [this](int n)
+        {
+            bufferSize = n;
+            if (autoSaver != nullptr) autoSaver->setBufferSize(n);
+            if (running) { stop(); onDevicesChanged(); } // stop() clears `active`, so the decision path rebuilds with the new size
+        };
+        h.refresh();
     }
 
     micchain::DeviceSnapshot snapshot() { return { micchain::mac::listDevices(), micchain::mac::findDefaultInputUid() }; }
@@ -116,6 +152,7 @@ private:
         saved = store.loadCurrent();
         preferredUid = saved["inputDeviceUid"].toString();
         if (saved.hasProperty("monitorDeviceUid")) monitorUid = saved["monitorDeviceUid"].toString();
+        if (saved.hasProperty("bufferSize")) bufferSize = (int) saved["bufferSize"] == 128 ? 128 : 64;
         if (saved.hasProperty("monitorGainDb")) monitorDb = (float) (double) saved["monitorGainDb"];
         engine.setMonitorGain(juce::Decibels::decibelsToGain(monitorDb, -60.f));
         const auto action = decideDevices(snapshot(), { preferredUid, monitorUid }, {});
@@ -135,7 +172,6 @@ private:
         aggregate = mac::AggregateDevice::create({ action.inputUid, action.blackHoleUid, action.monitorUid }, err);
         if (aggregate == nullptr) return "Error: " + err;
 
-        constexpr int bufferSize = 64;
         if (!openAggregate(deviceManager, *aggregate, 48000.0, bufferSize, err)) { stop(); return "Error: " + err; }
 
         int micIn = 0, micOut = 0, bhOut = 0, monOut = 0;
@@ -159,7 +195,8 @@ private:
         active = { action.inputUid, action.blackHoleUid, true, action.monitorUid };
         if (watcher != nullptr) watcher->watchSubDevices(mac::objectIdsForUids({ action.inputUid.toStdString(), action.blackHoleUid.toStdString(), action.monitorUid.toStdString() }));
 
-        LatencyInputs l;
+        LatencyInputs& l = lat;
+        l = {};
         l.sampleRate = dev->getCurrentSampleRate();
         l.bufferSize = dev->getCurrentBufferSizeSamples();
         auto in = mac::queryLatency(action.inputUid, true), out = mac::queryLatency(action.blackHoleUid, false);
@@ -192,6 +229,7 @@ private:
         if (!restored || controller.size() == 0) controller.loadDefault();
         autoSaver = std::make_unique<micchain::AutoSaver>(controller, store);
         autoSaver->setMonitorDeviceUid(monitorUid);
+        if (saved.hasProperty("bufferSize")) autoSaver->setBufferSize(bufferSize);
         if (saved.hasProperty("monitorGainDb")) autoSaver->setMonitorGainDb(monitorDb);
         // Keep the saved device even if it is currently missing (fallback must not overwrite the preference).
         autoSaver->setInputDeviceUid(restored && preferredUid.isNotEmpty() ? preferredUid : action.inputUid);
@@ -208,6 +246,9 @@ private:
     std::unique_ptr<micchain::MenuBar> tray; // created in initialise(): the status item needs a running NSApplication
     bool running = false, processing = true;
     juce::String trayStatus, currentPreset, preferredUid, monitorUid;
+    int bufferSize = 64;
+    micchain::LatencyInputs lat;
+    juce::String statusText;
     float monitorDb = -100.f; // muted by default
     juce::ValueTree saved;
     micchain::Active active;

@@ -3,6 +3,7 @@
 
 #include "persistence/ChainSerializer.h"
 #include "persistence/PresetStore.h"
+#include "ui/HeaderBar.h"
 #include "ui/Inspector.h"
 #include "ui/NodeCanvas.h"
 #include "ui/PluginEditorWindow.h"
@@ -13,8 +14,8 @@ class MainWindow : public juce::DocumentWindow
 public:
     MainWindow(micchain::ChainController&, const micchain::NodeRegistry&, micchain::PresetStore&,
                juce::KnownPluginList&, micchain::PluginScanner&, juce::File pluginsXml);
-    void setPresetsEnabled(bool e) { content.presets.setEnabled(e); }
-    void setStatus(const juce::String& s) { label.setText(s, juce::dontSendNotification); }
+    void setPresetsEnabled(bool e) { content.header.presetsButton.setEnabled(e); }
+    micchain::HeaderBar& header() { return content.header; }
     void closeButtonPressed() override { setVisible(false); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
     void showWindow() { juce::Process::setDockIconVisible(true); setVisible(true); toFront(true); }
 
@@ -26,20 +27,16 @@ private:
             : controller(c), store(s), canvas(c, r), editors(c), scanJob(k, sc, xml)
         {
             canvas.setKnownPlugins(&k);
-            scan.setButtonText("Scan Plugins");
-            scan.onClick = [this] { scanJob.start(); };
+            header.scanButton.onClick = [this] { scanJob.start(); };
             scanJob.onStatus = [this](const juce::String& t)
             {
+                auto& scan = header.scanButton;
                 scan.setButtonText(scanJob.isScanning() ? t : "Scan Plugins");
                 scan.setEnabled(!scanJob.isScanning());
                 if (!scanJob.isScanning()) scan.setTooltip(t);
             };
-            addAndMakeVisible(scan);
-            presets.setButtonText("Presets");
-            presets.onClick = [this] { showMenu(); };
-            addAndMakeVisible(presets);
-            label.setJustificationType(juce::Justification::centred);
-            addAndMakeVisible(label);
+            header.presetsButton.onClick = [this] { showMenu(); };
+            addAndMakeVisible(header);
             addAndMakeVisible(canvas);
             addAndMakeVisible(inspector);
             inspector.setController(&c);
@@ -48,10 +45,7 @@ private:
         void resized() override
         {
             auto b = getLocalBounds();
-            auto head = b.removeFromTop(32);
-            presets.setBounds(head.removeFromRight(90).reduced(2));
-            scan.setBounds(head.removeFromRight(150).reduced(2));
-            label.setBounds(head);
+            header.setBounds(b.removeFromTop(64));
             canvas.setBounds(b.removeFromTop(150));
             inspector.setBounds(b);
         }
@@ -63,7 +57,7 @@ private:
             m.addSeparator();
             m.addItem(1000, "Save as...");
             m.addItem(1001, "Delete current", current.isNotEmpty());
-            m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(presets), [safe = juce::Component::SafePointer<Content>(this), names](int r)
+            m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(header.presetsButton), [safe = juce::Component::SafePointer<Content>(this), names](int r)
             {
                 if (safe == nullptr) return;
                 auto& c = *safe;
@@ -103,8 +97,7 @@ private:
                 else save();
             }), true);
         }
-        juce::Label label;
-        juce::TextButton presets, scan;
+        micchain::HeaderBar header;
         micchain::ChainController& controller;
         micchain::PresetStore& store;
         juce::String current;
@@ -113,5 +106,4 @@ private:
         micchain::PluginEditorManager editors;
         micchain::PluginScanJob scanJob;
     } content;
-    juce::Label& label = content.label;
 };
