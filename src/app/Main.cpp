@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 #include "engine/DeviceSetup.h"
+#include "engine/ChainController.h"
 #include "engine/Engine.h"
 #include "engine/Latency.h"
 #include "nodes/BuiltInNodes.h"
@@ -57,7 +58,7 @@ private:
         { stop(); return "Error: channel routing does not fit the opened device"; }
         engine.setRouting(routing);
         deviceManager.addAudioCallback(&engine); // device is running: prepares the engine with the real sr/block
-        engine.publishChain(makeDefaultChain(NodeRegistry::builtIn())); // Engine prepares it with those values
+        controller.loadDefault(); // Engine prepares the chain with the real sr/block
 
         LatencyInputs l;
         l.sampleRate = dev->getCurrentSampleRate();
@@ -80,6 +81,7 @@ private:
     std::unique_ptr<MainWindow> window;
     juce::AudioDeviceManager deviceManager;
     micchain::Engine engine;
+    micchain::ChainController controller { engine, micchain::NodeRegistry::builtIn() };
     std::unique_ptr<micchain::mac::AggregateDevice> aggregate;
 };
 

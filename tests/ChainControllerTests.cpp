@@ -1,0 +1,232 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cmath>
+#include "ChainHarness.h"
+#include "engine/ChainController.h"
+#include "nodes/BuiltInNodes.h"
+using namespace micchain;
+using namespace micchain::test;
+
+namespace
+{
+NodeRegistry reg() { NodeRegistry r; registerBuiltInNodes(r); return r; }
+
+struct Listener : juce::ChangeListener
+{
+    int n = 0;
+    void changeListenerCallback(juce::ChangeBroadcaster*) override { ++n; }
+};
+
+struct Fix
+{
+    NodeRegistry r = reg();
+    Rig rig { 1.f };
+    ChainController c { rig.e, r };
+    std::vector<juce::String> ids()
+    {
+        std::vector<juce::String> v;
+        for (int i = 0; i < c.size(); ++i) v.push_back(c.typeId(i));
+        return v;
+    }
+    static void setGainDb(NodeBase* n, float db)
+    {
+        auto* p = n->apvts.getParameter("gain");
+        p->setValueNotifyingHost(p->convertTo0to1(db));
+    }
+    static float gainDb(NodeBase* n) { return n->apvts.getRawParameterValue("gain")->load(); }
+};
+using V = std::vector<juce::String>;
+}
+
+TEST_CASE("controller: starts empty")
+{
+    Fix f;
+    CHECK(f.c.size() == 0);
+    CHECK(f.c.entryId(0) == ChainController::invalidId);
+    CHECK(f.c.liveNode(42) == nullptr);
+}
+TEST_CASE("controller: insert places typeIds at the requested index, ids are unique")
+{
+    Fix f;
+    auto a = f.c.insert(0, "gain");
+    auto b = f.c.insert(1, "limiter");
+    auto m = f.c.insert(1, "gate");
+    REQUIRE(a != ChainController::invalidId); REQUIRE(b != ChainController::invalidId); REQUIRE(m != ChainController::invalidId);
+    CHECK(a != b); CHECK(a != m); CHECK(b != m);
+    CHECK(f.ids() == V { "gain", "gate", "limiter" });
+    CHECK(f.c.entryId(1) == m);
+    CHECK(f.c.indexOf(b) == 2);
+    CHECK(f.c.liveNode(m)->getTypeId() == "gate");
+}
+TEST_CASE("controller: insert with out-of-range index clamps")
+{
+    Fix f;
+    f.c.insert(99, "gain");
+    f.c.insert(-5, "gate");
+    CHECK(f.ids() == V { "gate", "gain" });
+}
+TEST_CASE("controller: unknown typeId rejected, nothing changes or notifies")
+{
+    Fix f;
+    f.c.insert(0, "gain");
+    Listener l; f.c.addChangeListener(&l);
+    auto* before = f.c.liveNode(f.c.entryId(0));
+    CHECK(f.c.insert(0, "nope") == ChainController::invalidId);
+    CHECK(f.c.size() == 1);
+    CHECK(f.c.liveNode(f.c.entryId(0)) == before);
+    CHECK(l.n == 0);
+    f.c.removeChangeListener(&l);
+}
+TEST_CASE("controller: remove drops the entry; unknown id returns false")
+{
+    Fix f;
+    f.c.loadDefault();
+    REQUIRE(f.c.size() == 5);
+    auto eq = f.c.entryId(2);
+    CHECK(f.c.remove(eq));
+    CHECK(f.ids() == V { "gain", "gate", "compressor", "limiter" });
+    CHECK(f.c.liveNode(eq) == nullptr);
+    CHECK_FALSE(f.c.remove(eq));
+    CHECK(f.c.size() == 4);
+}
+TEST_CASE("controller: move reorders, keeps the entry id, clamps")
+{
+    Fix f;
+    f.c.loadDefault();
+    REQUIRE(f.c.size() == 5);
+    auto g = f.c.entryId(0);
+    CHECK(f.c.move(g, 2));
+    CHECK(f.ids() == V { "gate", "eq", "gain", "compressor", "limiter" });
+    CHECK(f.c.entryId(2) == g);
+    CHECK(f.c.move(g, 0));
+    CHECK(f.ids() == V { "gain", "gate", "eq", "compressor", "limiter" });
+    CHECK(f.c.move(g, 100));
+    CHECK(f.ids() == V { "gate", "eq", "compressor", "limiter", "gain" });
+    CHECK_FALSE(f.c.move(12345, 0));
+}
+TEST_CASE("controller: loadDefault gives gain, gate, eq, compressor, limiter and replaces existing")
+{
+    Fix f;
+    f.c.insert(0, "limiter");
+    f.c.loadDefault();
+    CHECK(f.ids() == V { "gain", "gate", "eq", "compressor", "limiter" });
+    for (int i = 0; i < 5; ++i) CHECK(f.c.liveNode(f.c.entryId(i)) != nullptr);
+}
+TEST_CASE("controller: parameter value survives move, insert and remove of another node")
+{
+    Fix f;
+    f.c.loadDefault();
+    REQUIRE(f.c.size() == 5);
+    auto g = f.c.entryId(0);
+    REQUIRE(f.c.liveNode(g) != nullptr);
+    Fix::setGainDb(f.c.liveNode(g), 6.f);
+    f.c.move(g, 3);
+    CHECK(Fix::gainDb(f.c.liveNode(g)) == Catch::Approx(6.f).margin(0.01));
+    f.c.insert(0, "gate");
+    CHECK(Fix::gainDb(f.c.liveNode(g)) == Catch::Approx(6.f).margin(0.01));
+    f.c.remove(f.c.entryId(0));
+    CHECK(Fix::gainDb(f.c.liveNode(g)) == Catch::Approx(6.f).margin(0.01));
+}
+TEST_CASE("controller: bypass survives move and insert")
+{
+    Fix f;
+    f.c.loadDefault();
+    REQUIRE(f.c.size() == 5);
+    auto gate = f.c.entryId(1);
+    REQUIRE(f.c.setBypassed(gate, true));
+    f.c.move(gate, 4);
+    CHECK(f.c.liveNode(gate)->isBypassed());
+    f.c.insert(0, "gain");
+    CHECK(f.c.liveNode(gate)->isBypassed());
+    CHECK_FALSE(f.c.liveNode(f.c.entryId(0))->isBypassed());
+    CHECK_FALSE(f.c.setBypassed(9999, true));
+}
+TEST_CASE("controller: setBypassed toggles the live node without rebuilding or notifying")
+{
+    Fix f;
+    f.c.loadDefault();
+    REQUIRE(f.c.size() == 5);
+    auto g = f.c.entryId(0);
+    auto* before = f.c.liveNode(g);
+    Listener l; f.c.addChangeListener(&l);
+    f.c.setBypassed(g, true);
+    CHECK(f.c.liveNode(g) == before);
+    CHECK(before->isBypassed());
+    f.c.setBypassed(g, false);
+    CHECK(f.c.liveNode(g) == before);
+    CHECK_FALSE(before->isBypassed());
+    CHECK(l.n == 0);
+    f.c.removeChangeListener(&l);
+}
+TEST_CASE("controller: structural ops create new node instances, never reuse the previous chain's")
+{
+    Fix f;
+    f.c.loadDefault();
+    REQUIRE(f.c.size() == 5);
+    auto g = f.c.entryId(0), gate = f.c.entryId(1);
+    auto *g0 = f.c.liveNode(g), *gate0 = f.c.liveNode(gate);
+    f.c.move(g, 1);
+    CHECK(f.c.liveNode(g) != g0);
+    CHECK(f.c.liveNode(gate) != gate0);
+    auto *g1 = f.c.liveNode(g);
+    f.c.insert(0, "gain");
+    CHECK(f.c.liveNode(g) != g1);
+    auto *g2 = f.c.liveNode(g);
+    f.c.remove(f.c.entryId(0));
+    CHECK(f.c.liveNode(g) != g2);
+}
+TEST_CASE("controller: ids stay stable across rebuilds")
+{
+    Fix f;
+    f.c.loadDefault();
+    REQUIRE(f.c.size() == 5);
+    int before[5];
+    for (int i = 0; i < 5; ++i) before[i] = f.c.entryId(i);
+    f.c.insert(5, "gain");
+    CHECK(f.c.size() == 6);
+    for (int i = 0; i < 5; ++i) CHECK(f.c.entryId(i) == before[i]);
+}
+TEST_CASE("controller: change notification fires once per structural op")
+{
+    Fix f;
+    Listener l; f.c.addChangeListener(&l);
+    auto a = f.c.insert(0, "gain");
+    CHECK(l.n == 1);
+    f.c.insert(1, "gate");
+    CHECK(l.n == 2);
+    f.c.move(a, 1);
+    CHECK(l.n == 3);
+    f.c.remove(a);
+    CHECK(l.n == 4);
+    f.c.loadDefault();
+    CHECK(l.n == 5);
+    f.c.removeChangeListener(&l);
+}
+TEST_CASE("controller: listener sees the new structure when notified")
+{
+    struct L : juce::ChangeListener
+    {
+        ChainController* c; int seen = -1;
+        void changeListenerCallback(juce::ChangeBroadcaster*) override { seen = c->size(); }
+    } l;
+    Fix f;
+    l.c = &f.c;
+    f.c.addChangeListener(&l);
+    f.c.loadDefault();
+    CHECK(l.seen == 5);
+    f.c.removeChangeListener(&l);
+}
+TEST_CASE("controller: audio passes through the published chain (DC through +6 dB gain after a move)")
+{
+    Fix f;
+    f.c.insert(0, "gain");
+    auto g = f.c.entryId(0);
+    REQUIRE(f.c.liveNode(g) != nullptr);
+    f.c.insert(1, "gate");
+    Fix::setGainDb(f.c.liveNode(g), 6.f);
+    f.c.setBypassed(f.c.entryId(1), true);
+    f.c.move(g, 1);
+    f.rig.blocks(40); // > 5 ms crossfade + gain smoothing
+    f.rig.e.collectGarbage();
+    CHECK(f.rig.out1.back() == Catch::Approx(std::pow(10.f, 6.f / 20.f)).margin(0.02));
+}
