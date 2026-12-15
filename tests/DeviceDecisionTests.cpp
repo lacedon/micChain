@@ -1,0 +1,51 @@
+#include <catch2/catch_test_macros.hpp>
+#include "engine/DeviceDecision.h"
+
+using namespace micchain;
+using Kind = Action::Kind;
+
+static mac::DeviceInfo dev(const char* uid, const char* name, int in = 2, int out = 0) { return { uid, name, in, out }; }
+
+namespace
+{
+const auto bh = dev("bh", "BlackHole 2ch", 2, 2);
+const auto micA = dev("A", "Mic A");
+const auto micB = dev("B", "Mic B");
+const auto spk = dev("spk", "Speakers", 0, 2);
+
+struct Row { const char* name; DeviceSnapshot now; const char* preferred; Active active; Kind kind; const char* in; const char* hole; const char* err; };
+}
+
+TEST_CASE("decideDevices: table")
+{
+    const Active none {};
+    const Active onA { "A", "bh", true }, onB { "B", "bh", true }, deadA { "A", "bh", false };
+    const std::vector<Row> rows {
+        { "preferred present, nothing running -> rebuild", { { bh, micA, micB }, "B" }, "A", none, Kind::Rebuild, "A", "bh", "" },
+        { "preferred wins over default", { { bh, micA, micB }, "B" }, "A", onB, Kind::Rebuild, "A", "bh", "" },
+        { "preferred missing -> fallback default", { { bh, micB }, "B" }, "A", none, Kind::Rebuild, "B", "bh", "" },
+        { "no preference -> default", { { bh, micA }, "A" }, "", none, Kind::Rebuild, "A", "bh", "" },
+        { "preferred is BlackHole is not usable -> default", { { bh, micB }, "B" }, "bh", none, Kind::Rebuild, "B", "bh", "" },
+        { "default is BlackHole -> no fallback", { { bh, micA }, "bh" }, "", none, Kind::Stop, "", "", "No microphone" },
+        { "default has no inputs -> no fallback", { { bh, spk }, "spk" }, "", none, Kind::Stop, "", "", "No microphone" },
+        { "no default, preferred gone -> no mic", { { bh, spk }, "" }, "A", none, Kind::Stop, "", "", "No microphone" },
+        { "BlackHole missing -> stop", { { micA }, "A" }, "A", onA, Kind::Stop, "", "", "BlackHole not found" },
+        { "BlackHole missing wins over no mic", { { spk }, "spk" }, "A", none, Kind::Stop, "", "", "BlackHole not found" },
+        { "same pair, alive -> none", { { bh, micA }, "A" }, "A", onA, Kind::None, "", "", "" },
+        { "same pair, aggregate dead -> rebuild", { { bh, micA }, "A" }, "A", deadA, Kind::Rebuild, "A", "bh", "" },
+        { "on fallback, still fallback -> none", { { bh, micB }, "B" }, "A", onB, Kind::None, "", "", "" },
+        { "preferred returns while on fallback -> rebuild to preferred", { { bh, micA, micB }, "B" }, "A", onB, Kind::Rebuild, "A", "bh", "" },
+        { "active mic unplugged -> rebuild to default", { { bh, micB }, "B" }, "", onA, Kind::Rebuild, "B", "bh", "" },
+        { "BlackHole uid changed -> rebuild", { { dev("bh2", "BlackHole 16ch", 16, 16), micA }, "A" }, "A", onA, Kind::Rebuild, "A", "bh2", "" },
+        { "empty device list -> BlackHole not found", { {}, "" }, "A", none, Kind::Stop, "", "", "BlackHole not found" },
+    };
+    for (auto& r : rows)
+    {
+        INFO(r.name);
+        auto a = decideDevices(r.now, { r.preferred }, r.active);
+        CHECK(a.kind == r.kind);
+        CHECK(a.inputUid == r.in);
+        CHECK(a.blackHoleUid == r.hole);
+        CHECK(a.errorText == r.err);
+    }
+}

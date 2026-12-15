@@ -1,6 +1,8 @@
 #include "MainWindow.h"
 #include "MenuBar.h"
 #include "platform/mac/LoginItem.h"
+#include "platform/mac/DeviceWatcher.h"
+#include "engine/DeviceDecision.h"
 #include "engine/DeviceSetup.h"
 #include "engine/ChainController.h"
 #include "engine/Engine.h"
@@ -19,11 +21,9 @@ public:
     {
         window = std::make_unique<MainWindow>(controller, micchain::NodeRegistry::builtIn(), store);
         window->setStatus("Starting...");
-        const auto status = start();
-        window->setStatus(status);
-        window->setPresetsEnabled(status.startsWith("Running"));
-        running = status.startsWith("Running");
-        trayStatus = running ? "Running" : status;
+        applyStatus(start());
+        watcher = std::make_unique<micchain::mac::DeviceWatcher>([this] { onDevicesChanged(); });
+        if (aggregate != nullptr) watcher->watchSubDevices(micchain::mac::objectIdsForUids({ active.inputUid.toStdString(), active.blackHoleUid.toStdString() }));
         tray = std::make_unique<micchain::MenuBar>();
         tray->getState = [this] { return trayState(); };
         tray->onChoice = [this](int id, const juce::String& preset) { onTrayChoice(id, preset); };
@@ -32,6 +32,7 @@ public:
     void shutdown() override
     {
         stopTimer();
+        watcher.reset();
         if (autoSaver != nullptr) autoSaver->flush();
         autoSaver.reset();
         stop();
@@ -74,22 +75,36 @@ private:
     }
     void timerCallback() override { engine.collectGarbage(); }
 
+    void applyStatus(const juce::String& status)
+    {
+        running = status.startsWith("Running");
+        window->setStatus(status);
+        window->setPresetsEnabled(running);
+        trayStatus = running ? "Running" : status;
+    }
+
+    micchain::DeviceSnapshot snapshot() { return { micchain::mac::listDevices(), micchain::mac::findDefaultInputUid() }; }
+
     juce::String start()
     {
         using namespace micchain;
-        const auto saved = store.loadCurrent();
-        auto micUid = mac::findDefaultInputUid();
-        const auto bhUid = mac::findBlackHoleUid();
-        const auto savedUid = saved["inputDeviceUid"].toString();
-        if (savedUid.isNotEmpty() && savedUid != bhUid)
-            for (auto& d : mac::listDevices())
-                if (d.uid == savedUid && d.numInputChannels > 0) micUid = savedUid;
-        if (micUid.isEmpty()) return "Error: no default input device";
-        if (bhUid.isEmpty()) return "Error: BlackHole not found";
-        if (micUid == bhUid) return "Error: default input is BlackHole; pick a real microphone";
+        saved = store.loadCurrent();
+        preferredUid = saved["inputDeviceUid"].toString();
+        const auto action = decideDevices(snapshot(), { preferredUid }, {});
+        if (action.kind == Action::Kind::Stop) return "Error: " + action.errorText;
+        auto status = bringUp(action);
+        if (!status.startsWith("Running")) return status;
 
+        initChain(action);
+        return status;
+    }
+
+    // Creates the aggregate, opens it and (if Processing is on) starts the engine. The chain/engine stay the same objects.
+    juce::String bringUp(const micchain::Action& action)
+    {
+        using namespace micchain;
         juce::String err;
-        aggregate = mac::AggregateDevice::create({ micUid, bhUid, {} }, err);
+        aggregate = mac::AggregateDevice::create({ action.inputUid, action.blackHoleUid, {} }, err);
         if (aggregate == nullptr) return "Error: " + err;
 
         constexpr int bufferSize = 64;
@@ -98,8 +113,8 @@ private:
         int micIn = 0, micOut = 0, bhOut = 0;
         for (auto& d : mac::listDevices())
         {
-            if (d.uid == micUid) { micIn = d.numInputChannels; micOut = d.numOutputChannels; }
-            if (d.uid == bhUid) bhOut = d.numOutputChannels;
+            if (d.uid == action.inputUid) { micIn = d.numInputChannels; micOut = d.numOutputChannels; }
+            if (d.uid == action.blackHoleUid) bhOut = d.numOutputChannels;
         }
         auto* dev = deviceManager.getCurrentAudioDevice();
         const auto routing = computeRouting(micIn, micOut, bhOut);
@@ -109,20 +124,14 @@ private:
             || routing.inputChannel >= dev->getActiveInputChannels().countNumberOfSetBits())
         { stop(); return "Error: channel routing does not fit the opened device"; }
         engine.setRouting(routing);
-        processing = true;
-        deviceManager.addAudioCallback(&engine); // device is running: prepares the engine with the real sr/block
-        // Engine prepares the chain with the real sr/block
-        juce::StringArray warnings;
-        const bool restored = restore(controller, saved, warnings);
-        if (!restored && store.currentFile().existsAsFile()) store.quarantineCurrent(); // keep the unreadable file; autosave must not overwrite it
-        if (!restored || controller.size() == 0) controller.loadDefault();
-        autoSaver = std::make_unique<AutoSaver>(controller, store);
-        autoSaver->setInputDeviceUid(restored && savedUid.isNotEmpty() ? savedUid : micUid); // keep the saved device even if it is currently missing
+        if (processing) deviceManager.addAudioCallback(&engine); // device is running: prepares the engine with the real sr/block
+        active = { action.inputUid, action.blackHoleUid, true };
+        if (watcher != nullptr) watcher->watchSubDevices(mac::objectIdsForUids({ action.inputUid.toStdString(), action.blackHoleUid.toStdString() }));
 
         LatencyInputs l;
         l.sampleRate = dev->getCurrentSampleRate();
         l.bufferSize = dev->getCurrentBufferSizeSamples();
-        auto in = mac::queryLatency(micUid, true), out = mac::queryLatency(bhUid, false);
+        auto in = mac::queryLatency(action.inputUid, true), out = mac::queryLatency(action.blackHoleUid, false);
         l.inputDeviceLatency = in.latency; l.inputSafetyOffset = in.safetyOffset;
         l.outputDeviceLatency = out.latency; l.outputSafetyOffset = out.safetyOffset;
         return "Running: mic -> BlackHole, " + juce::String(l.sampleRate / 1000.0, 1) + " kHz, buffer "
@@ -130,17 +139,44 @@ private:
                + " | computed >= " + juce::String(l.totalMs(), 2) + " ms (excludes aggregate drift-correction latency)"
                + (l.overBudget() ? " (OVER 10 ms)" : "");
     }
+    void onDevicesChanged()
+    {
+        using namespace micchain;
+        const bool woke = watcher->takeWoke(); // after sleep the aggregate may be dead even if it still reports alive
+        active.aggregateAlive = aggregate != nullptr && !woke && mac::deviceIsAlive(aggregate->audioObjectId());
+        const auto action = decideDevices(snapshot(), { preferredUid }, active);
+        if (action.kind == Action::Kind::None) return;
+        stop();
+        if (action.kind == Action::Kind::Stop) { applyStatus("Error: " + action.errorText); return; }
+        const auto status = bringUp(action);
+        applyStatus(status);
+        if (status.startsWith("Running") && autoSaver == nullptr) initChain(action);
+    }
+    void initChain(const micchain::Action& action)
+    {
+        juce::StringArray warnings;
+        const bool restored = restore(controller, saved, warnings);
+        if (!restored && store.currentFile().existsAsFile()) store.quarantineCurrent();
+        if (!restored || controller.size() == 0) controller.loadDefault();
+        autoSaver = std::make_unique<micchain::AutoSaver>(controller, store);
+        // Keep the saved device even if it is currently missing (fallback must not overwrite the preference).
+        autoSaver->setInputDeviceUid(restored && preferredUid.isNotEmpty() ? preferredUid : action.inputUid);
+    }
     void stop()
     {
         deviceManager.removeAudioCallback(&engine); // no-op if not added
         deviceManager.closeAudioDevice();
         aggregate.reset(); // destroys the aggregate; safe to call repeatedly
+        active = {};
     }
 
     std::unique_ptr<MainWindow> window;
     std::unique_ptr<micchain::MenuBar> tray; // created in initialise(): the status item needs a running NSApplication
     bool running = false, processing = true;
-    juce::String trayStatus, currentPreset;
+    juce::String trayStatus, currentPreset, preferredUid;
+    juce::ValueTree saved;
+    micchain::Active active;
+    std::unique_ptr<micchain::mac::DeviceWatcher> watcher;
     juce::AudioDeviceManager deviceManager;
     micchain::PresetStore store { micchain::PresetStore::defaultBaseDir() };
     micchain::Engine engine;
