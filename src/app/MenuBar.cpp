@@ -19,7 +19,8 @@ std::vector<TrayItem> buildTrayMenuModel(const TrayState& s)
     };
 }
 
-static void fill(juce::PopupMenu& m, const std::vector<TrayItem>& items)
+// Native NSMenu dropdowns ignore item ids and only run Item::action, so every item carries one.
+static void fill(juce::PopupMenu& m, const std::vector<TrayItem>& items, const ChoiceFn& choose)
 {
     for (auto& i : items)
     {
@@ -27,11 +28,28 @@ static void fill(juce::PopupMenu& m, const std::vector<TrayItem>& items)
         else if (!i.children.empty() || i.label == "Presets")
         {
             juce::PopupMenu sub;
-            fill(sub, i.children);
+            fill(sub, i.children, choose);
             m.addSubMenu(i.label, sub, i.enabled);
         }
-        else m.addItem(i.id, i.label, i.enabled, i.ticked);
+        else
+        {
+            juce::PopupMenu::Item item(i.label);
+            item.itemID = i.id;
+            item.isEnabled = i.enabled;
+            item.isTicked = i.ticked;
+            const int id = i.id;
+            const juce::String name = i.label;
+            if (id > 0) item.action = [choose, id, name] { choose(id, id >= TrayId::presetBase ? name : juce::String()); };
+            m.addItem(item);
+        }
     }
+}
+
+juce::PopupMenu buildTrayPopupMenu(const std::vector<TrayItem>& model, const ChoiceFn& choose)
+{
+    juce::PopupMenu m;
+    fill(m, model, choose);
+    return m;
 }
 
 MenuBar::MenuBar()
@@ -50,16 +68,12 @@ MenuBar::MenuBar()
 
 void MenuBar::mouseDown(const juce::MouseEvent&)
 {
+    // JUCE synthesises mouseUp right after mouseDown, which dismisses an async PopupMenu instantly;
+    // the native status-item dropdown is modal and avoids that.
     if (!getState) return;
-    const auto model = buildTrayMenuModel(getState());
-    juce::PopupMenu m;
-    fill(m, model);
-    const auto presets = getState().presets;
-    m.showMenuAsync({}, [this, presets](int id)
+    showDropdownMenu(buildTrayPopupMenu(buildTrayMenuModel(getState()), [this](int id, const juce::String& preset)
     {
-        if (id <= 0 || !onChoice) return;
-        const int i = id - TrayId::presetBase;
-        onChoice(id, i >= 0 && i < presets.size() ? presets[i] : juce::String());
-    });
+        if (onChoice) onChoice(id, preset);
+    }));
 }
 }
