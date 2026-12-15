@@ -1,0 +1,38 @@
+cmake_minimum_required(VERSION 3.22)
+set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "")
+set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "")
+project(MicChain VERSION 0.1.0 LANGUAGES C CXX OBJCXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_OBJCXX_STANDARD 20)
+
+include(FetchContent)
+FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.9 GIT_SHALLOW ON)
+FetchContent_Declare(Catch2 GIT_REPOSITORY https://github.com/catchorg/Catch2.git GIT_TAG v3.9.1 GIT_SHALLOW ON)
+FetchContent_MakeAvailable(JUCE Catch2)
+
+set(MICCHAIN_JUCE_DEFS
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_PLUGINHOST_AU=1 JUCE_PLUGINHOST_VST3=1)
+
+add_library(micchain_core STATIC src/core/Placeholder.cpp)
+target_include_directories(micchain_core PUBLIC src)
+target_compile_definitions(micchain_core PUBLIC ${MICCHAIN_JUCE_DEFS})
+target_link_libraries(micchain_core PUBLIC
+    juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_gui_extra
+    PRIVATE juce::juce_recommended_config_flags)
+
+juce_add_gui_app(MicChain
+    PRODUCT_NAME "MicChain"
+    BUNDLE_ID com.micchain.app
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "MicChain processes your microphone signal in real time.")
+target_sources(MicChain PRIVATE src/app/Main.cpp src/app/MainWindow.cpp)
+target_compile_definitions(MicChain PRIVATE JUCE_APPLICATION_NAME_STRING="MicChain" JUCE_APPLICATION_VERSION_STRING="0.1.0")
+target_link_libraries(MicChain PRIVATE micchain_core juce::juce_recommended_warning_flags)
+
+enable_testing()
+add_executable(micchain_tests tests/SmokeTests.cpp)
+target_link_libraries(micchain_tests PRIVATE micchain_core Catch2::Catch2WithMain)
+include(Catch)
+catch_discover_tests(micchain_tests)
