@@ -22,6 +22,8 @@ public:
     juce::Component* control(const juce::String& paramId) const; // child with componentID == paramId, else nullptr
     EqCurveEditor* eqEditor() const;             // non-null only while showing an "eq" node
 
+    void setRegistry(const NodeRegistry* r) { registry = r; } // optional: display names for the title
+    juce::String titleText() const { return title.getText(); } // "Editing: <name>", empty with no node
     void setController(ChainController*);        // nullptr detaches (does not clear)
     void showEntry(ChainController::EntryId);    // needs setController; unknown id -> clears
     ChainController::EntryId shownEntry() const; // invalidId if none
@@ -40,6 +42,8 @@ private:
     };
     std::vector<std::unique_ptr<Row>> rows;
     std::unique_ptr<EqCurveEditor> eq;
+    juce::Label title;
+    const NodeRegistry* registry = nullptr;
     NodeBase* current = nullptr;
     ChainController* controller = nullptr;
     ChainController::EntryId entry = ChainController::invalidId;

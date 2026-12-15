@@ -19,6 +19,8 @@ public:
     void setNode(NodeBase* n); // live node changes on every rebuild
     // True for a PlaceholderNode (plugin that could not be loaded): name is "Missing: <plugin name>", greyed/red look, tooltip = reason().
     bool isMissing() const;
+    void setSelected(bool);
+    bool isSelected() const { return selected; }
     bool isFixed() const { return entryId == ChainController::invalidId; }
 
     juce::ToggleButton& bypassButton() { return bypass; }  // componentID "bypass"; syncs its toggle state from the node
@@ -48,6 +50,7 @@ private:
     NodeBase* node;
     juce::ToggleButton bypass;
     juce::TextButton remove;
+    bool selected = false;
     int dragStartX = 0;
     float inLevel = 0.f, outLevel = 0.f, grLevel = 0.f;
 };

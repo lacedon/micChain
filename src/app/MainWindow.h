@@ -40,6 +40,7 @@ private:
             addAndMakeVisible(canvas);
             addAndMakeVisible(inspector);
             inspector.setController(&c);
+            inspector.setRegistry(&r);
             canvas.onOpen = [this](int id) { if (!editors.open(id)) inspector.showEntry(id); };
         }
         void resized() override

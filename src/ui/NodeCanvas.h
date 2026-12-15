@@ -39,6 +39,9 @@ public:
     void insertFromMenu(int slot, int menuResult);    // menuResult 0 (dismissed) / out of range: no-op; else controller.insert(slot, ids()[menuResult-1])
     void dropTile(ChainController::EntryId, int xInCanvas); // controller.move(id, dropIndexForX(...)) if index differs
 
+    void setSelectedEntry(ChainController::EntryId); // invalidId clears; unknown id clears
+    ChainController::EntryId selectedEntry() const { return selected; }
+
     std::function<void(ChainController::EntryId)> onOpen; // forwarded from tiles
 
     void resized() override;
@@ -51,6 +54,7 @@ private:
     ChainController& controller;
     const NodeRegistry& registry;
     const juce::KnownPluginList* known = nullptr;
+    ChainController::EntryId selected = ChainController::invalidId;
     std::unique_ptr<NodeTile> source, sink;
     std::vector<std::unique_ptr<NodeTile>> tiles;
     std::vector<std::unique_ptr<juce::TextButton>> plus;

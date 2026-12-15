@@ -1,7 +1,7 @@
 #include "ui/Inspector.h"
 namespace micchain
 {
-Inspector::Inspector() = default;
+Inspector::Inspector() { title.setFont(juce::FontOptions(16.f, juce::Font::bold)); }
 Inspector::~Inspector() { if (controller) controller->removeChangeListener(this); }
 
 void Inspector::setNode(NodeBase* n)
@@ -10,7 +10,10 @@ void Inspector::setNode(NodeBase* n)
     eq.reset();
     removeAllChildren();
     current = n;
-    if (n == nullptr) return;
+    if (n == nullptr) { title.setText({}, juce::dontSendNotification); return; }
+    auto name = registry ? registry->displayName(n->getTypeId()) : juce::String();
+    title.setText("Editing: " + (name.isEmpty() ? n->getName() : name), juce::dontSendNotification);
+    addAndMakeVisible(title);
     if (n->getTypeId() == "eq") { eq = std::make_unique<EqCurveEditor>(n->apvts, n->getSampleRate() > 0 ? n->getSampleRate() : 48000.0); addAndMakeVisible(*eq); }
     for (auto* ap : n->getParameters())
     {
@@ -81,6 +84,7 @@ void Inspector::changeListenerCallback(juce::ChangeBroadcaster*) { if (entry != 
 void Inspector::resized()
 {
     auto b = getLocalBounds().reduced(8);
+    title.setBounds(b.removeFromTop(24));
     if (eq) eq->setBounds(b.removeFromTop(juce::jmin(220, b.getHeight() / 2)));
     // Param rows flow in columns of ~12 rows so 6-band EQ (24 params) still fits.
     const int rowH = 24, perCol = juce::jmax(1, b.getHeight() / rowH), n = (int) rows.size();

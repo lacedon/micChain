@@ -30,6 +30,14 @@ NodeTile::NodeTile(ChainController::EntryId id, const juce::String& n, NodeBase*
 
 bool NodeTile::isMissing() const { return dynamic_cast<PlaceholderNode*>(node) != nullptr; }
 
+void NodeTile::setSelected(bool s)
+{
+    if (selected == s) return;
+    selected = s;
+    setTitle(selected ? name + " (selected)" : name); // screen readers
+    repaint();
+}
+
 void NodeTile::setNode(NodeBase* n)
 {
     node = n;
@@ -66,10 +74,10 @@ void NodeTile::mouseUp(const juce::MouseEvent& e)
 void NodeTile::paint(juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat().reduced(1.f);
-    g.setColour(juce::Colour(0xff2b2f36));
+    g.setColour(juce::Colour(selected ? 0xff3a4150 : 0xff2b2f36));
     g.fillRoundedRectangle(r, 6.f);
-    g.setColour(juce::Colour(0xff4a505a));
-    g.drawRoundedRectangle(r, 6.f, 1.f);
+    g.setColour(selected ? juce::Colour(0xff4aa3ff) : juce::Colour(0xff4a505a));
+    g.drawRoundedRectangle(r, 6.f, selected ? 2.f : 1.f);
     g.setColour(isMissing() ? juce::Colours::indianred : isFixed() || !node || !node->isBypassed() ? juce::Colours::white : juce::Colours::grey);
     g.setFont(15.f);
     g.drawText(name, getLocalBounds().reduced(8, 0).withTrimmedTop(32).removeFromTop(24), juce::Justification::centredLeft, true);

@@ -316,3 +316,25 @@ TEST_CASE("tile: fixed tiles have no node and updateMeters is harmless")
     m->updateMeters();
     CHECK(m->inputLevel() == Approx(0.f));
 }
+
+TEST_CASE("selection: click selects exactly one tile; survives move; cleared on remove")
+{
+    UiFix f;
+    auto o = std::vector<int> { f.c.entryId(0), f.c.entryId(1), f.c.entryId(2) };
+    CHECK(f.canvas->selectedEntry() == ChainController::invalidId);
+    for (int i = 0; i < 3; ++i) CHECK_FALSE(f.canvas->nodeTile(i)->isSelected());
+    auto* t = f.canvas->tileForEntry(o[1]);
+    t->mouseUp(mouseEvent(*t, { 10.f, 10.f }, false));
+    CHECK(f.canvas->selectedEntry() == o[1]);
+    CHECK(t->isSelected());
+    auto* t2 = f.canvas->tileForEntry(o[2]);
+    t2->mouseUp(mouseEvent(*t2, { 10.f, 10.f }, false));
+    CHECK(t2->isSelected());
+    CHECK_FALSE(f.canvas->tileForEntry(o[1])->isSelected());
+    f.c.move(o[2], 0);
+    CHECK(f.canvas->selectedEntry() == o[2]);
+    CHECK(f.canvas->tileForEntry(o[2])->isSelected());
+    f.c.remove(o[2]);
+    CHECK(f.canvas->selectedEntry() == ChainController::invalidId);
+    for (int i = 0; i < 2; ++i) CHECK_FALSE(f.canvas->nodeTile(i)->isSelected());
+}

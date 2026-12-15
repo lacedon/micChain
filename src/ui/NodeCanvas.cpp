@@ -113,6 +113,12 @@ void NodeCanvas::dropTile(ChainController::EntryId id, int x)
     if (to != controller.indexOf(id)) controller.move(id, to); // broadcasts -> rebuild
 }
 
+void NodeCanvas::setSelectedEntry(ChainController::EntryId id)
+{
+    selected = tileForEntry(id) != nullptr ? id : ChainController::invalidId;
+    for (auto& t : tiles) t->setSelected(t->getEntryId() == selected);
+}
+
 void NodeCanvas::changeListenerCallback(juce::ChangeBroadcaster*) { rebuild(); }
 void NodeCanvas::timerCallback() { for (auto& t : tiles) t->updateMeters(); }
 
@@ -127,7 +133,7 @@ void NodeCanvas::rebuild()
         if (t == nullptr)
         {
             t = std::make_unique<NodeTile>(id, tileName(registry, controller.typeId(i), controller.liveNode(id)), controller.liveNode(id));
-            t->onOpen = [this](ChainController::EntryId e) { if (onOpen) onOpen(e); };
+            t->onOpen = [this](ChainController::EntryId e) { setSelectedEntry(e); if (onOpen) onOpen(e); };
             t->onBypassChanged = [this](ChainController::EntryId e, bool b) { controller.setBypassed(e, b); };
             t->onRemove = [this](ChainController::EntryId e) { controller.remove(e); };
             t->onDropped = [this](NodeTile& tile, int x) { dropTile(tile.getEntryId(), x); };
@@ -156,6 +162,7 @@ void NodeCanvas::rebuild()
         plus.push_back(std::move(b));
     }
     plus.resize((size_t) controller.size() + 1);
+    setSelectedEntry(selected); // re-apply by id; clears if removed
     resized();
     repaint();
 }

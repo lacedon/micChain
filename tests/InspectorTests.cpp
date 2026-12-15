@@ -294,3 +294,14 @@ TEST_CASE("EqCurveEditor: paints (curve + handles) without crashing")
     f.ed.paint(g);
     SUCCEED();
 }
+
+TEST_CASE("Inspector: shows 'Editing: <name>' title, cleared with no node")
+{
+    Fix f; f.c.insert(0, "compressor");
+    Inspector ins; ins.setSize(400, 400); ins.setController(&f.c); ins.setRegistry(&f.r);
+    CHECK(ins.titleText().isEmpty());
+    ins.showEntry(f.c.entryId(0));
+    CHECK(ins.titleText() == "Editing: " + f.r.displayName("compressor"));
+    ins.setNode(nullptr);
+    CHECK(ins.titleText().isEmpty());
+}
