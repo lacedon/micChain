@@ -16,7 +16,7 @@ set(MICCHAIN_JUCE_DEFS
     JUCE_PLUGINHOST_AU=1 JUCE_PLUGINHOST_VST3=1)
 
 add_library(micchain_core STATIC src/core/Placeholder.cpp src/platform/mac/AggregateDevice.mm
-    src/engine/Engine.cpp src/engine/Latency.cpp src/engine/Routing.cpp src/engine/DeviceSetup.cpp)
+    src/engine/Engine.cpp src/engine/Latency.cpp src/engine/Routing.cpp src/engine/DeviceSetup.cpp src/engine/Onset.cpp)
 target_include_directories(micchain_core PUBLIC src)
 target_compile_definitions(micchain_core PUBLIC ${MICCHAIN_JUCE_DEFS})
 target_link_libraries(micchain_core PUBLIC
@@ -33,9 +33,14 @@ target_sources(MicChain PRIVATE src/app/Main.cpp src/app/MainWindow.cpp)
 target_compile_definitions(MicChain PRIVATE JUCE_APPLICATION_NAME_STRING="MicChain" JUCE_APPLICATION_VERSION_STRING="0.1.0")
 target_link_libraries(MicChain PRIVATE micchain_core juce::juce_recommended_warning_flags)
 
+juce_add_console_app(micchain_latency PRODUCT_NAME "micchain_latency")
+target_sources(micchain_latency PRIVATE tools/latency/main.cpp)
+target_compile_definitions(micchain_latency PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+target_link_libraries(micchain_latency PRIVATE micchain_core juce::juce_recommended_warning_flags)
+
 enable_testing()
 add_executable(micchain_tests tests/SmokeTests.cpp tests/AggregateDeviceTests.cpp
-    tests/LatencyTests.cpp tests/RoutingTests.cpp tests/EngineTests.cpp)
+    tests/LatencyTests.cpp tests/RoutingTests.cpp tests/EngineTests.cpp tests/OnsetTests.cpp)
 target_link_libraries(micchain_tests PRIVATE micchain_core Catch2::Catch2WithMain)
 include(Catch)
 catch_discover_tests(micchain_tests)
