@@ -106,11 +106,11 @@ void NodeCanvas::insertFromMenu(int slot, int result)
 
 void NodeCanvas::dropTile(ChainController::EntryId id, int x)
 {
+    resized(); // snap tiles to their slots: the dragged tile's own bounds sit at x and would always be "closest"
     std::vector<juce::Rectangle<int>> b;
     for (auto& t : tiles) b.push_back(t->getBounds());
     const int to = dropIndexForX(x, b);
     if (to != controller.indexOf(id)) controller.move(id, to); // broadcasts -> rebuild
-    else resized();                                            // snap the dragged tile back
 }
 
 void NodeCanvas::changeListenerCallback(juce::ChangeBroadcaster*) { rebuild(); }

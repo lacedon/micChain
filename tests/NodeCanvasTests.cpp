@@ -228,6 +228,39 @@ TEST_CASE("canvas: dropping a tile at x reorders via controller.move")
     CHECK(f.c.indexOf(id) == 0);
 }
 
+namespace
+{
+// Real mouse path: down on the tile, drag by dx screen pixels (positions relative to the tile, which moves while dragged), up.
+void dragTile(NodeTile& t, int dx)
+{
+    const juce::Point<float> down { 50.f, 50.f };
+    const int startX = t.getX();
+    auto ev = [&](bool dragged)
+    {
+        auto src = juce::Desktop::getInstance().getMainMouseSource();
+        const juce::Point<float> pos { down.x + (float) (startX + dx - t.getX()) , down.y };
+        return juce::MouseEvent(src, pos, juce::ModifierKeys(), 0.f, 0.f, 0.f, 0.f, 0.f, &t, &t, juce::Time::getCurrentTime(),
+                                down, juce::Time::getCurrentTime(), 1, dragged);
+    };
+    t.mouseDown(ev(false));
+    t.mouseDrag(ev(true));
+    t.mouseUp(ev(true));
+}
+std::vector<int> order(UiFix& f) { std::vector<int> v; for (int i = 0; i < f.c.size(); ++i) v.push_back(f.c.entryId(i)); return v; }
+}
+
+TEST_CASE("canvas: dragging a tile with the mouse and releasing moves it in the controller")
+{
+    constexpr int pitch = 152; // tileW + plusW + 2*gap
+    UiFix f;
+    const auto o = order(f);
+    SECTION("right past one") { dragTile(*f.canvas->tileForEntry(o[0]), pitch); CHECK(order(f) == std::vector<int> { o[1], o[0], o[2] }); }
+    SECTION("right past two") { dragTile(*f.canvas->tileForEntry(o[0]), 2 * pitch); CHECK(order(f) == std::vector<int> { o[1], o[2], o[0] }); }
+    SECTION("left past one") { dragTile(*f.canvas->tileForEntry(o[2]), -pitch); CHECK(order(f) == std::vector<int> { o[0], o[2], o[1] }); }
+    SECTION("left to first") { dragTile(*f.canvas->tileForEntry(o[2]), -2 * pitch); CHECK(order(f) == std::vector<int> { o[2], o[0], o[1] }); }
+    SECTION("small drag snaps back") { dragTile(*f.canvas->tileForEntry(o[1]), 20); CHECK(order(f) == o); }
+}
+
 TEST_CASE("tile: click without drag fires onOpen with the entry id; drag does not")
 {
     UiFix f;
