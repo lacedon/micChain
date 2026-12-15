@@ -118,3 +118,18 @@ TEST_CASE("full real scan timing", "[.scan]") // manual: micchain_tests "[.scan]
     scanner.scan(list, failed, [] { return false; });
     printf("scanned %zu candidates -> %d types, %d failed, %u ms\n", PluginScanner::defaultCandidates().size(), list.getNumTypes(), failed.size(), juce::Time::getMillisecondCounter() - t);
 }
+
+TEST_CASE("cancel kills a hanging helper promptly and does not blacklist it", "[plugin][scanner]")
+{
+    juce::TemporaryFile sh(".sh");
+    sh.getFile().replaceWithText("#!/bin/sh\nsleep 30\n", false, false, "\n");
+    sh.getFile().setExecutePermission(true);
+    PluginScanner s(sh.getFile(), 30000);
+    s.setCandidateProvider([] { return std::vector<ScanCandidate>{ { "AudioUnit", "x" } }; });
+    juce::KnownPluginList l; juce::StringArray failed;
+    const auto t0 = juce::Time::getMillisecondCounter();
+    s.scan(l, failed, [t0] { return juce::Time::getMillisecondCounter() - t0 > 300; });
+    CHECK(juce::Time::getMillisecondCounter() - t0 < 5000);
+    CHECK(failed.isEmpty());
+    CHECK(l.getBlacklistedFiles().isEmpty());
+}

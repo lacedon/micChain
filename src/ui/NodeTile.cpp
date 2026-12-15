@@ -1,4 +1,5 @@
 #include "ui/NodeTile.h"
+#include "engine/PlaceholderNode.h"
 
 namespace micchain
 {
@@ -23,7 +24,16 @@ NodeTile::NodeTile(ChainController::EntryId id, const juce::String& n, NodeBase*
     remove.setTooltip("Remove " + n);
     remove.onClick = [this] { if (onRemove) onRemove(entryId); };
     if (!isFixed()) { addAndMakeVisible(bypass); addAndMakeVisible(remove); }
+    setNode(nd);
     updateMeters();
+}
+
+bool NodeTile::isMissing() const { return dynamic_cast<PlaceholderNode*>(node) != nullptr; }
+
+void NodeTile::setNode(NodeBase* n)
+{
+    node = n;
+    if (auto* p = dynamic_cast<PlaceholderNode*>(n)) setTooltip(p->reason());
 }
 
 void NodeTile::updateMeters()
@@ -60,7 +70,7 @@ void NodeTile::paint(juce::Graphics& g)
     g.fillRoundedRectangle(r, 6.f);
     g.setColour(juce::Colour(0xff4a505a));
     g.drawRoundedRectangle(r, 6.f, 1.f);
-    g.setColour(isFixed() || !node || !node->isBypassed() ? juce::Colours::white : juce::Colours::grey);
+    g.setColour(isMissing() ? juce::Colours::indianred : isFixed() || !node || !node->isBypassed() ? juce::Colours::white : juce::Colours::grey);
     g.setFont(15.f);
     g.drawText(name, getLocalBounds().reduced(8, 0).withTrimmedTop(32).removeFromTop(24), juce::Justification::centredLeft, true);
     if (node == nullptr) return;

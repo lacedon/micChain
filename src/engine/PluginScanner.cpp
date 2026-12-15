@@ -23,7 +23,14 @@ ScanResult PluginScanner::runHelper(const juce::String& format, const juce::Stri
     juce::ChildProcess p;
     if (!p.start(juce::StringArray{exe.getFullPathName(), "--format", format, "--id", id, "--out", out.getFullPathName()}))
         return r;
-    if (!p.waitForProcessToFinish(timeout)) { p.kill(); r.status = ScanResult::Status::TimedOut; return r; }
+    // Wait in short slices so a cancel (app quit) kills the child promptly instead of waiting out the full timeout.
+    const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) timeout;
+    while (p.isRunning())
+    {
+        if (cancelFn && cancelFn()) { p.kill(); out.deleteFile(); return r; }
+        if (juce::Time::getMillisecondCounter() >= deadline) { p.kill(); out.deleteFile(); r.status = ScanResult::Status::TimedOut; return r; }
+        p.waitForProcessToFinish(50);
+    }
     if (p.getExitCode() == 0)
         if (auto xml = juce::XmlDocument::parse(out))
         {
@@ -34,16 +41,22 @@ ScanResult PluginScanner::runHelper(const juce::String& format, const juce::Stri
     return r;
 }
 
-void PluginScanner::scan(juce::KnownPluginList& list, juce::StringArray& failed, std::function<bool()> shouldCancel)
+void PluginScanner::scan(juce::KnownPluginList& list, juce::StringArray& failed, std::function<bool()> shouldCancel, std::function<void(int, int)> progress)
 {
     auto cands = provider ? provider() : defaultCandidates();
+    cancelFn = shouldCancel;
+    int done = 0;
     for (auto& c : cands)
     {
         if (shouldCancel && shouldCancel()) return;
-        if (list.getBlacklistedFiles().contains(c.id)) continue;
-        auto r = runner ? runner(c.format, c.id) : runHelper(c.format, c.id);
-        if (r.status == ScanResult::Status::Ok) { for (auto& t : r.types) if (isUsableEffect(t)) list.addType(t); }
-        else { failed.add(c.id); list.addToBlacklist(c.id); }
+        if (!list.getBlacklistedFiles().contains(c.id))
+        {
+            auto r = runner ? runner(c.format, c.id) : runHelper(c.format, c.id);
+            if (shouldCancel && shouldCancel()) return; // a cancelled run is not a crash: don't blacklist
+            if (r.status == ScanResult::Status::Ok) { for (auto& t : r.types) if (isUsableEffect(t)) list.addType(t); }
+            else { failed.add(c.id); list.addToBlacklist(c.id); }
+        }
+        if (progress) progress(++done, (int) cands.size());
     }
 }
 

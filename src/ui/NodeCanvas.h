@@ -1,6 +1,7 @@
 #pragma once
 #include <memory>
 #include <vector>
+#include "engine/PluginNode.h"
 #include "ui/NodeTile.h"
 
 namespace micchain
@@ -8,6 +9,12 @@ namespace micchain
 // Target (final) index when a dragged tile is dropped at x: index of the tile whose centre is closest to x
 // (so before-first -> 0, after-last -> size-1; empty -> 0). tileBounds = node tiles in chain order, dragged tile included.
 int dropIndexForX(int x, const std::vector<juce::Rectangle<int>>& tileBounds);
+
+// "Plugins" submenu model: usable effects (isUsableEffect) grouped by manufacturer (groups sorted by manufacturer, empty -> "Unknown",
+// entries sorted by name). typeId = "plugin:" + createIdentifierString().
+struct PluginMenuEntry { juce::String label, typeId; };
+struct PluginMenuGroup { juce::String manufacturer; std::vector<PluginMenuEntry> entries; };
+std::vector<PluginMenuGroup> buildPluginMenuModel(const juce::KnownPluginList&);
 
 // Row: [Mic] [+] tile [+] tile ... [+] [BlackHole]. Always size()+1 plus buttons (slot i inserts at index i).
 class NodeCanvas : public juce::Component, private juce::ChangeListener, private juce::Timer
@@ -24,6 +31,10 @@ public:
     int numPlusButtons() const;
     juce::Button* plusButton(int slot) const;         // clicking it shows buildAddMenu() and calls insertFromMenu
 
+    // Menu id of plugin item k (k = index in the flattened buildPluginMenuModel order) is pluginMenuBase + k.
+    static constexpr int pluginMenuBase = 1000;
+    void setKnownPlugins(const juce::KnownPluginList* l) { known = l; } // nullptr = no Plugins submenu
+    // Built-ins as before + (when known list has usable effects) a "Plugins" submenu > manufacturer submenu > plugin items.
     juce::PopupMenu buildAddMenu() const;             // item i (result id i+1) = registry.displayName(ids()[i])
     void insertFromMenu(int slot, int menuResult);    // menuResult 0 (dismissed) / out of range: no-op; else controller.insert(slot, ids()[menuResult-1])
     void dropTile(ChainController::EntryId, int xInCanvas); // controller.move(id, dropIndexForX(...)) if index differs
@@ -39,6 +50,7 @@ private:
 
     ChainController& controller;
     const NodeRegistry& registry;
+    const juce::KnownPluginList* known = nullptr;
     std::unique_ptr<NodeTile> source, sink;
     std::vector<std::unique_ptr<NodeTile>> tiles;
     std::vector<std::unique_ptr<juce::TextButton>> plus;

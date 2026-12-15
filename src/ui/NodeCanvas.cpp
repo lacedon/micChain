@@ -1,4 +1,6 @@
 #include "ui/NodeCanvas.h"
+#include <map>
+#include "engine/PlaceholderNode.h"
 
 namespace micchain
 {
@@ -10,6 +12,37 @@ int dropIndexForX(int x, const std::vector<juce::Rectangle<int>>& b)
     for (int i = 0; i < (int) b.size(); ++i)
         if (const int d = std::abs(x - b[(size_t) i].getCentreX()); d < bestD) { bestD = d; best = i; }
     return best;
+}
+
+std::vector<PluginMenuGroup> buildPluginMenuModel(const juce::KnownPluginList& l)
+{
+    std::map<juce::String, std::vector<PluginMenuEntry>> by;
+    for (auto& d : l.getTypes())
+        if (isUsableEffect(d))
+            by[d.manufacturerName.isEmpty() ? "Unknown" : d.manufacturerName].push_back({ d.name, "plugin:" + d.createIdentifierString() });
+    std::vector<PluginMenuGroup> out;
+    for (auto& [m, e] : by)
+    {
+        std::sort(e.begin(), e.end(), [](auto& a, auto& b) { return a.label.compareNatural(b.label) < 0; });
+        out.push_back({ m, std::move(e) });
+    }
+    return out;
+}
+
+namespace
+{
+// Plugin tiles show the plugin's own name; placeholders "Missing: <name from saved description>".
+juce::String tileName(const NodeRegistry& r, const juce::String& typeId, NodeBase* n)
+{
+    if (auto* p = dynamic_cast<PluginNode*>(n); p != nullptr && p->plugin() != nullptr) return p->plugin()->getName();
+    if (auto* ph = dynamic_cast<PlaceholderNode*>(n))
+    {
+        juce::String name = typeId;
+        if (auto xml = juce::XmlDocument::parse(ph->getStateTree()["description"].toString())) name = xml->getStringAttribute("name", name);
+        return "Missing: " + name;
+    }
+    return r.displayName(typeId);
+}
 }
 
 NodeCanvas::NodeCanvas(ChainController& c, const NodeRegistry& r) : controller(c), registry(r)
@@ -42,11 +75,31 @@ juce::PopupMenu NodeCanvas::buildAddMenu() const
     juce::PopupMenu m;
     int i = 1;
     for (auto& id : registry.ids()) m.addItem(i++, registry.displayName(id));
+    if (known != nullptr)
+    {
+        juce::PopupMenu plugins;
+        int k = pluginMenuBase;
+        for (auto& g : buildPluginMenuModel(*known))
+        {
+            juce::PopupMenu sub;
+            for (auto& e : g.entries) sub.addItem(k++, e.label);
+            plugins.addSubMenu(g.manufacturer, sub);
+        }
+        if (k > pluginMenuBase) m.addSubMenu("Plugins", plugins);
+    }
     return m;
 }
 
 void NodeCanvas::insertFromMenu(int slot, int result)
 {
+    if (result >= pluginMenuBase)
+    {
+        int k = pluginMenuBase;
+        if (known != nullptr)
+            for (auto& g : buildPluginMenuModel(*known))
+                for (auto& e : g.entries) if (k++ == result) { controller.insert(slot, e.typeId); return; }
+        return;
+    }
     const auto ids = registry.ids();
     if (result >= 1 && result <= (int) ids.size()) controller.insert(slot, ids[(size_t) result - 1]);
 }
@@ -73,7 +126,7 @@ void NodeCanvas::rebuild()
         for (auto& o : tiles) if (o && o->getEntryId() == id) t = std::move(o);
         if (t == nullptr)
         {
-            t = std::make_unique<NodeTile>(id, registry.displayName(controller.typeId(i)), controller.liveNode(id));
+            t = std::make_unique<NodeTile>(id, tileName(registry, controller.typeId(i), controller.liveNode(id)), controller.liveNode(id));
             t->onOpen = [this](ChainController::EntryId e) { if (onOpen) onOpen(e); };
             t->onBypassChanged = [this](ChainController::EntryId e, bool b) { controller.setBypassed(e, b); };
             t->onRemove = [this](ChainController::EntryId e) { controller.remove(e); };

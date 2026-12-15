@@ -9,14 +9,16 @@ namespace micchain
 float meterLevelToProportion(float linearPeak);
 
 // One tile in the chain row. Fixed tiles (Mic / BlackHole) have entryId == invalidId, no node, and hide bypass/remove.
-class NodeTile : public juce::Component
+class NodeTile : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     NodeTile(ChainController::EntryId id, const juce::String& displayName, NodeBase* node);
 
     ChainController::EntryId getEntryId() const { return entryId; }
     const juce::String& getDisplayName() const { return name; }
-    void setNode(NodeBase* n) { node = n; } // live node changes on every rebuild
+    void setNode(NodeBase* n); // live node changes on every rebuild
+    // True for a PlaceholderNode (plugin that could not be loaded): name is "Missing: <plugin name>", greyed/red look, tooltip = reason().
+    bool isMissing() const;
     bool isFixed() const { return entryId == ChainController::invalidId; }
 
     juce::ToggleButton& bypassButton() { return bypass; }  // componentID "bypass"; syncs its toggle state from the node

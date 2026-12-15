@@ -25,12 +25,13 @@ public:
     void setRunner(Runner);                      // default: runs the helper via juce::ChildProcess
     void setCandidateProvider(CandidateProvider); // default: AU + VST3 default locations
     // Merges successes into `list`; crash/timeout/non-zero ids go to `failed` and list's blacklist (skipped next time).
-    void scan(juce::KnownPluginList& list, juce::StringArray& failed, std::function<bool()> shouldCancel);
+    void scan(juce::KnownPluginList& list, juce::StringArray& failed, std::function<bool()> shouldCancel,
+              std::function<void(int done, int total)> progress = {}); // progress after each candidate (done 1..total); called on the scanning thread
 
     static std::vector<ScanCandidate> defaultCandidates();
     ScanResult runHelper(const juce::String& format, const juce::String& id) const;
 private:
-    juce::File exe; int timeout; Runner runner; CandidateProvider provider;
+    juce::File exe; int timeout; Runner runner; CandidateProvider provider; std::function<bool()> cancelFn;
 };
 
 bool saveKnownPlugins(const juce::KnownPluginList&, const juce::File&);

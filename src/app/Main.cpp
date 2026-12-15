@@ -23,10 +23,10 @@ public:
     {
         formats.addFormat(new juce::AudioUnitPluginFormat());
         formats.addFormat(new juce::VST3PluginFormat());
-        micchain::loadKnownPlugins(knownPlugins, store.currentFile().getParentDirectory().getChildFile("plugins.xml"));
+        micchain::loadKnownPlugins(knownPlugins, pluginsFile());
         registry = micchain::NodeRegistry::builtIn(); // copy: the shared built-in registry stays plugin-free
         registry.setFallback(micchain::makePluginFallback(knownPlugins, formats));
-        window = std::make_unique<MainWindow>(controller, registry, store);
+        window = std::make_unique<MainWindow>(controller, registry, store, knownPlugins, scanner, pluginsFile());
         window->setStatus("Starting...");
         applyStatus(start());
         watcher = std::make_unique<micchain::mac::DeviceWatcher>([this] { onDevicesChanged(); });
@@ -39,6 +39,7 @@ public:
     void shutdown() override
     {
         stopTimer();
+        window.reset(); // closes plugin editors and cancels any scan before the plugin instances / engine go away
         watcher.reset();
         if (autoSaver != nullptr) autoSaver->flush();
         autoSaver.reset();
@@ -48,6 +49,7 @@ public:
     }
 
 private:
+    juce::File pluginsFile() const { return store.currentFile().getParentDirectory().getChildFile("plugins.xml"); }
     micchain::TrayState trayState()
     {
         micchain::TrayState s;
@@ -189,6 +191,7 @@ private:
     micchain::Engine engine;
     juce::AudioPluginFormatManager formats;
     juce::KnownPluginList knownPlugins;
+    micchain::PluginScanner scanner { juce::File::getSpecialLocation(juce::File::currentExecutableFile).getSiblingFile("micchain_scanner"), 30000 };
     micchain::NodeRegistry registry;
     micchain::ChainController controller { engine, registry };
     std::unique_ptr<micchain::mac::AggregateDevice> aggregate;

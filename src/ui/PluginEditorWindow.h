@@ -1,0 +1,46 @@
+#pragma once
+#include <functional>
+#include <map>
+#include "engine/ChainController.h"
+#include "engine/PluginNode.h"
+#include <juce_gui_basics/juce_gui_basics.h>
+
+namespace micchain
+{
+// Window showing a hosted plugin's own editor (createEditorAndMakeActive) or a GenericAudioProcessorEditor when !hasEditor().
+class PluginEditorWindow : public juce::DocumentWindow
+{
+public:
+    PluginEditorWindow(const juce::String& title, PluginNode&, std::function<void()> onClose);
+    ~PluginEditorWindow() override;
+    void release();                               // destroy the editor now (before its plugin dies)
+    void bind(PluginNode&);                       // drop the old editor, build a new one for this node
+    juce::AudioProcessor* boundProcessor() const; // plugin() of the bound node, nullptr if none
+    juce::AudioProcessorEditor* editor() const;   // current content editor
+    void closeButtonPressed() override;           // calls onClose
+private:
+    std::function<void()> onClose;
+    juce::AudioProcessor* bound = nullptr;
+};
+
+// One window per chain entry id. Re-binds to the new live PluginNode on every controller change; closes windows of removed entries.
+class PluginEditorManager : private juce::ChangeListener
+{
+public:
+    // showWindows=false: windows are created but never made visible/added to the desktop (tests).
+    explicit PluginEditorManager(ChainController&, bool showWindows = true);
+    ~PluginEditorManager() override;
+    // True if the entry is a live PluginNode (window created or brought to front); false for built-ins / placeholders / unknown ids (no window).
+    bool open(ChainController::EntryId);
+    bool isOpen(ChainController::EntryId) const;
+    PluginEditorWindow* window(ChainController::EntryId) const;
+    int numOpen() const;
+    void close(ChainController::EntryId);
+    void closeAll();
+private:
+    void changeListenerCallback(juce::ChangeBroadcaster*) override;
+    ChainController& controller;
+    bool show;
+    std::map<ChainController::EntryId, std::unique_ptr<PluginEditorWindow>> windows;
+};
+}

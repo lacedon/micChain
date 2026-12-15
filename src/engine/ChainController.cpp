@@ -25,6 +25,7 @@ void ChainController::rebuild(std::vector<Entry> wanted)
         kept.push_back(e);
     }
     entries = std::move(kept);
+    if (beforeChange) beforeChange();
     engine.publishChain(std::make_unique<Chain>(std::move(nodes)));
     sendSynchronousChangeMessage();
 }
@@ -91,6 +92,7 @@ int ChainController::loadEntries(const std::vector<EntrySpec>& specs)
         nodes.push_back(std::move(n));
     }
     entries = std::move(wanted);
+    if (beforeChange) beforeChange();
     engine.publishChain(std::make_unique<Chain>(std::move(nodes)));
     sendSynchronousChangeMessage();
     return size();
