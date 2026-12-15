@@ -1,0 +1,123 @@
+#include "EqNode.h"
+#include <complex>
+namespace micchain
+{
+static juce::AudioProcessorValueTreeState::ParameterLayout layout()
+{
+    using P = juce::AudioParameterFloat;
+    using R = juce::NormalisableRange<float>;
+    juce::AudioProcessorValueTreeState::ParameterLayout l;
+    const auto defs = EqNode::defaultSpecs();
+    for (int i = 0; i < EqNode::kNumBands; ++i)
+    {
+        const auto n = juce::String(i + 1);
+        const auto& d = defs[(size_t) i];
+        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { "b" + n + "_on", 1 }, "Band " + n + " On", d.on));
+        l.add(std::make_unique<P>(juce::ParameterID { "b" + n + "_freq", 1 }, "Band " + n + " Freq",
+                                  R(20.f, i == 0 ? 500.f : 20000.f, 0.f, 0.3f), (float) d.freq));
+        if (i != 0)
+            l.add(std::make_unique<P>(juce::ParameterID { "b" + n + "_gain", 1 }, "Band " + n + " Gain", R(-18.f, 18.f), 0.f));
+        l.add(std::make_unique<P>(juce::ParameterID { "b" + n + "_q", 1 }, "Band " + n + " Q", R(0.1f, 10.f, 0.f, 0.4f), (float) d.q));
+    }
+    return l;
+}
+EqNode::EqNode() : NodeBase(layout())
+{
+    for (int i = 0; i < kNumBands; ++i)
+        for (int k = 0; k < 4; ++k)
+        {
+            static const char* const suffix[] = { "_on", "_freq", "_gain", "_q" };
+            auto* p = apvts.getRawParameterValue("b" + juce::String(i + 1) + suffix[k]);
+            params[(size_t) i][(size_t) k] = p; // null for band1 gain
+        }
+    prepareToPlay(sampleRate, 0);
+}
+void EqNode::prepareToPlay(double sr, int)
+{
+    sampleRate = sr;
+    state = {};
+    for (auto& a : applied) a.freq = -1.0; // force recompute on next block
+    for (auto& c : coeffs) c = {};
+}
+std::array<EqNode::BandSpec, EqNode::kNumBands> EqNode::defaultSpecs()
+{
+    return { { { BandType::LowCut, 80, 0, 0.707, false }, { BandType::LowShelf, 120, 0, 0.707, true },
+               { BandType::Bell, 400, 0, 1, true },       { BandType::Bell, 1000, 0, 1, true },
+               { BandType::Bell, 3500, 0, 1, true },      { BandType::HighShelf, 8000, 0, 0.707, true } } };
+}
+EqNode::Coeffs EqNode::makeCoeffs(const BandSpec& s, double sr)
+{
+    if (!s.on) return {};
+    const double w0 = juce::MathConstants<double>::twoPi * std::min(s.freq, 0.49 * sr) / sr;
+    const double cs = std::cos(w0), alpha = std::sin(w0) / (2.0 * s.q);
+    const double A = std::pow(10.0, s.gainDb / 40.0), sA2 = 2.0 * std::sqrt(A) * alpha;
+    double b0, b1, b2, a0, a1, a2;
+    switch (s.type)
+    {
+        case BandType::LowCut:
+            b0 = b2 = (1 + cs) / 2; b1 = -(1 + cs);
+            a0 = 1 + alpha; a1 = -2 * cs; a2 = 1 - alpha;
+            break;
+        case BandType::LowShelf:
+            b0 = A * ((A + 1) - (A - 1) * cs + sA2); b1 = 2 * A * ((A - 1) - (A + 1) * cs); b2 = A * ((A + 1) - (A - 1) * cs - sA2);
+            a0 = (A + 1) + (A - 1) * cs + sA2; a1 = -2 * ((A - 1) + (A + 1) * cs); a2 = (A + 1) + (A - 1) * cs - sA2;
+            break;
+        case BandType::HighShelf:
+            b0 = A * ((A + 1) + (A - 1) * cs + sA2); b1 = -2 * A * ((A - 1) + (A + 1) * cs); b2 = A * ((A + 1) + (A - 1) * cs - sA2);
+            a0 = (A + 1) - (A - 1) * cs + sA2; a1 = 2 * ((A - 1) - (A + 1) * cs); a2 = (A + 1) - (A - 1) * cs - sA2;
+            break;
+        default: // Bell
+            b0 = 1 + alpha * A; b1 = -2 * cs; b2 = 1 - alpha * A;
+            a0 = 1 + alpha / A; a1 = -2 * cs; a2 = 1 - alpha / A;
+    }
+    return { b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0 };
+}
+
+double EqNode::magnitudeDb(const std::array<BandSpec, kNumBands>& specs, double f, double sr)
+{
+    const auto z1 = std::polar(1.0, -juce::MathConstants<double>::twoPi * f / sr), z2 = z1 * z1;
+    double db = 0;
+    for (const auto& s : specs)
+    {
+        if (!s.on) continue;
+        const auto c = makeCoeffs(s, sr);
+        db += 20.0 * std::log10(std::abs((c.b0 + c.b1 * z1 + c.b2 * z2) / (1.0 + c.a1 * z1 + c.a2 * z2)));
+    }
+    return db;
+}
+
+void EqNode::processNode(juce::AudioBuffer<float>& b)
+{
+    juce::ScopedNoDenormals noDenormals;
+    auto* x = b.getWritePointer(0);
+    const int n = b.getNumSamples();
+    const auto defs = defaultSpecs();
+    for (int i = 0; i < kNumBands; ++i)
+    {
+        const auto& p = params[(size_t) i];
+        auto spec = defs[(size_t) i];
+        spec.on = p[0]->load() > 0.5f;
+        spec.freq = p[1]->load();
+        spec.gainDb = p[2] != nullptr ? p[2]->load() : 0.0;
+        spec.q = p[3]->load();
+        auto& a = applied[(size_t) i];
+        if (spec.on != a.on || spec.freq != a.freq || spec.gainDb != a.gainDb || spec.q != a.q)
+        {
+            a = spec;
+            coeffs[(size_t) i] = makeCoeffs(spec, sampleRate);
+        }
+        if (!spec.on) { state[(size_t) i] = {}; continue; }
+
+        const auto c = coeffs[(size_t) i];
+        double s1 = state[(size_t) i][0], s2 = state[(size_t) i][1];
+        for (int k = 0; k < n; ++k) // transposed direct form II
+        {
+            const double in = x[k], out = c.b0 * in + s1;
+            s1 = c.b1 * in - c.a1 * out + s2;
+            s2 = c.b2 * in - c.a2 * out;
+            x[k] = (float) out;
+        }
+        state[(size_t) i] = { s1, s2 };
+    }
+}
+}
