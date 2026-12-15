@@ -19,14 +19,14 @@ add_library(micchain_core STATIC src/core/Placeholder.cpp src/platform/mac/Aggre
     src/engine/Engine.cpp src/engine/Latency.cpp src/engine/Routing.cpp src/engine/DeviceSetup.cpp src/engine/Onset.cpp
     src/engine/Meter.cpp src/engine/NodeBase.cpp src/engine/NodeRegistry.cpp src/engine/Chain.cpp src/engine/ChainController.cpp
     src/nodes/GainNode.cpp src/nodes/GateNode.cpp src/nodes/CompressorNode.cpp src/nodes/LimiterNode.cpp src/nodes/EqNode.cpp src/nodes/BuiltInNodes.cpp
-    src/persistence/ChainSerializer.cpp src/persistence/PresetStore.cpp src/persistence/AutoSaver.cpp
+    src/engine/PluginScanner.cpp src/persistence/ChainSerializer.cpp src/persistence/PresetStore.cpp src/persistence/AutoSaver.cpp
     src/ui/NodeTile.cpp src/ui/NodeCanvas.cpp src/ui/EqCurveEditor.cpp src/ui/Inspector.cpp)
 target_include_directories(micchain_core PUBLIC src)
 target_compile_definitions(micchain_core PUBLIC ${MICCHAIN_JUCE_DEFS})
 target_link_libraries(micchain_core PUBLIC
     juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_gui_extra
     PRIVATE juce::juce_recommended_config_flags)
-target_link_libraries(micchain_core PUBLIC "-framework CoreAudio" "-framework CoreFoundation" "-framework ServiceManagement" "-framework AppKit")
+target_link_libraries(micchain_core PUBLIC "-framework CoreAudio" "-framework CoreFoundation" "-framework ServiceManagement" "-framework AppKit" "-framework CoreAudioKit")
 
 juce_add_gui_app(MicChain
     PRODUCT_NAME "MicChain"
@@ -47,10 +47,17 @@ target_sources(micchain_bench PRIVATE tools/bench/main.cpp)
 target_compile_definitions(micchain_bench PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
 target_link_libraries(micchain_bench PRIVATE micchain_core juce::juce_recommended_warning_flags)
 
+juce_add_console_app(micchain_scanner PRODUCT_NAME "micchain_scanner")
+target_sources(micchain_scanner PRIVATE tools/scanner/main.cpp)
+target_compile_definitions(micchain_scanner PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 ${MICCHAIN_JUCE_DEFS})
+target_link_libraries(micchain_scanner PRIVATE "-framework CoreAudioKit" juce::juce_audio_processors juce::juce_recommended_warning_flags)
+
 enable_testing()
 add_executable(micchain_tests tests/SmokeTests.cpp tests/AggregateDeviceTests.cpp
     tests/LatencyTests.cpp tests/RoutingTests.cpp tests/EngineTests.cpp tests/OnsetTests.cpp tests/NodeTests.cpp
-    tests/AllocHook.cpp tests/ChainTests.cpp tests/RtSafetyTests.cpp tests/ChainSwapTests.cpp tests/GainNodeTests.cpp tests/GateNodeTests.cpp tests/CompressorNodeTests.cpp tests/LimiterNodeTests.cpp tests/EqNodeTests.cpp tests/DefaultChainTests.cpp tests/ChainControllerTests.cpp tests/NodeCanvasTests.cpp tests/InspectorTests.cpp tests/PersistenceTests.cpp tests/MenuBarTests.cpp tests/DeviceDecisionTests.cpp tests/DeviceWatcherTests.cpp tests/Main.cpp)
+    tests/AllocHook.cpp tests/ChainTests.cpp tests/RtSafetyTests.cpp tests/ChainSwapTests.cpp tests/GainNodeTests.cpp tests/GateNodeTests.cpp tests/CompressorNodeTests.cpp tests/LimiterNodeTests.cpp tests/EqNodeTests.cpp tests/DefaultChainTests.cpp tests/ChainControllerTests.cpp tests/NodeCanvasTests.cpp tests/InspectorTests.cpp tests/PersistenceTests.cpp tests/MenuBarTests.cpp tests/DeviceDecisionTests.cpp tests/DeviceWatcherTests.cpp tests/PluginScannerTests.cpp tests/Main.cpp)
 target_link_libraries(micchain_tests PRIVATE micchain_core Catch2::Catch2)
+add_dependencies(micchain_tests micchain_scanner)
+target_compile_definitions(micchain_tests PRIVATE MICCHAIN_SCANNER_PATH="$<TARGET_FILE:micchain_scanner>")
 include(Catch)
 catch_discover_tests(micchain_tests)

@@ -1,0 +1,120 @@
+#include <catch2/catch_test_macros.hpp>
+#include "engine/PluginScanner.h"
+using namespace micchain;
+
+namespace
+{
+juce::PluginDescription desc(const juce::String& id, const juce::String& name = "P", const juce::String& fmt = "AudioUnit")
+{
+    juce::PluginDescription d;
+    d.fileOrIdentifier = id; d.name = name; d.pluginFormatName = fmt; d.manufacturerName = "Acme";
+    d.uniqueId = d.deprecatedUid = id.hashCode(); d.numInputChannels = d.numOutputChannels = 2;
+    return d;
+}
+
+struct Fx
+{
+    PluginScanner scanner{juce::File("/nonexistent"), 1000};
+    juce::KnownPluginList list;
+    juce::StringArray failed;
+    std::vector<juce::String> ran;
+    Fx(std::vector<juce::String> ids, std::function<ScanResult(const juce::String&)> behave)
+    {
+        scanner.setCandidateProvider([ids] { std::vector<ScanCandidate> c; for (auto& i : ids) c.push_back({"AudioUnit", i}); return c; });
+        scanner.setRunner([this, behave](const juce::String&, const juce::String& id) { ran.push_back(id); return behave(id); });
+    }
+};
+ScanResult ok(const juce::String& id) { return {ScanResult::Status::Ok, {desc(id, "N" + id)}}; }
+}
+
+TEST_CASE("scan merges successful types into the list", "[plugin][scanner]")
+{
+    Fx f({"a", "b"}, ok);
+    f.scanner.scan(f.list, f.failed, [] { return false; });
+    REQUIRE(f.list.getNumTypes() == 2);
+    REQUIRE(f.failed.isEmpty());
+}
+
+TEST_CASE("crash and timeout go to failed and the blacklist, others still scan", "[plugin][scanner]")
+{
+    Fx f({"good", "crash", "slow"}, [](const juce::String& id) {
+        if (id == "crash") return ScanResult{ScanResult::Status::Crashed, {}};
+        if (id == "slow") return ScanResult{ScanResult::Status::TimedOut, {}};
+        return ok(id); });
+    f.scanner.scan(f.list, f.failed, [] { return false; });
+    REQUIRE(f.list.getNumTypes() == 1);
+    REQUIRE(f.failed.contains("crash"));
+    REQUIRE(f.failed.contains("slow"));
+    REQUIRE(f.list.getBlacklistedFiles().contains("crash"));
+    REQUIRE(f.list.getBlacklistedFiles().contains("slow"));
+    REQUIRE_FALSE(f.list.getBlacklistedFiles().contains("good"));
+}
+
+TEST_CASE("blacklisted ids are skipped on the next scan", "[plugin][scanner]")
+{
+    Fx f({"good", "crash"}, [](const juce::String& id) {
+        return id == "crash" ? ScanResult{ScanResult::Status::Crashed, {}} : ok(id); });
+    f.scanner.scan(f.list, f.failed, [] { return false; });
+    REQUIRE(f.ran.size() == 2);
+    f.ran.clear(); f.failed.clear();
+    f.scanner.scan(f.list, f.failed, [] { return false; });
+    REQUIRE(std::find(f.ran.begin(), f.ran.end(), "crash") == f.ran.end());
+    REQUIRE(f.failed.isEmpty());
+}
+
+TEST_CASE("cancel stops the scan early", "[plugin][scanner]")
+{
+    Fx f({"a", "b", "c", "d"}, ok);
+    int polls = 0;
+    f.scanner.scan(f.list, f.failed, [&] { return ++polls > 2; });
+    REQUIRE(f.ran.size() >= 1);
+    REQUIRE(f.ran.size() < 4);
+    REQUIRE(f.list.getNumTypes() == (int) f.ran.size());
+}
+
+TEST_CASE("KnownPluginList save/load round-trips incl. blacklist", "[plugin][scanner]")
+{
+    juce::KnownPluginList a;
+    a.addType(desc("x", "Foo")); a.addType(desc("y", "Bar"));
+    a.addToBlacklist("bad");
+    auto f = juce::File::createTempFile(".xml");
+    REQUIRE(saveKnownPlugins(a, f));
+    juce::KnownPluginList b;
+    REQUIRE(loadKnownPlugins(b, f));
+    REQUIRE(b.getNumTypes() == 2);
+    REQUIRE(b.getBlacklistedFiles().contains("bad"));
+    REQUIRE(b.getTypes()[0].name == a.getTypes()[0].name);
+    f.deleteFile();
+    juce::KnownPluginList c;
+    REQUIRE_FALSE(loadKnownPlugins(c, f)); // missing file
+}
+
+TEST_CASE("real helper scans a built-in Apple AU", "[plugin][scanner][integration]")
+{
+    juce::AudioUnitPluginFormat au;
+    juce::String id;
+    for (auto& s : au.searchPathsForPlugins(juce::FileSearchPath(), true, true))
+        if (s.endsWith(",appl")) { id = s; break; } // AU ids carry the 4-char manufacturer code, not "Apple"
+    REQUIRE(id.isNotEmpty());
+
+    PluginScanner scanner(juce::File(MICCHAIN_SCANNER_PATH), 30000);
+    auto r = scanner.runHelper("AudioUnit", id);
+    REQUIRE(r.status == ScanResult::Status::Ok);
+    REQUIRE_FALSE(r.types.empty());
+    REQUIRE(r.types[0].manufacturerName.containsIgnoreCase("Apple"));
+
+    juce::KnownPluginList list; juce::StringArray failed;
+    scanner.setCandidateProvider([id] { return std::vector<ScanCandidate>{{"AudioUnit", id}}; });
+    scanner.scan(list, failed, [] { return false; });
+    REQUIRE(list.getNumTypes() >= 1);
+    REQUIRE(failed.isEmpty());
+}
+
+TEST_CASE("full real scan timing", "[.scan]") // manual: micchain_tests "[.scan]"
+{
+    PluginScanner scanner(juce::File(MICCHAIN_SCANNER_PATH), 30000);
+    juce::KnownPluginList list; juce::StringArray failed;
+    auto t = juce::Time::getMillisecondCounter();
+    scanner.scan(list, failed, [] { return false; });
+    printf("scanned %zu candidates -> %d types, %d failed, %u ms\n", PluginScanner::defaultCandidates().size(), list.getNumTypes(), failed.size(), juce::Time::getMillisecondCounter() - t);
+}
