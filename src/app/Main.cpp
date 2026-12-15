@@ -7,6 +7,8 @@
 #include "engine/ChainController.h"
 #include "engine/Engine.h"
 #include "engine/Latency.h"
+#include "engine/PluginNode.h"
+#include "engine/PluginScanner.h"
 #include "nodes/BuiltInNodes.h"
 #include "persistence/AutoSaver.h"
 #include "persistence/ChainSerializer.h"
@@ -19,7 +21,12 @@ public:
 
     void initialise(const juce::String&) override
     {
-        window = std::make_unique<MainWindow>(controller, micchain::NodeRegistry::builtIn(), store);
+        formats.addFormat(new juce::AudioUnitPluginFormat());
+        formats.addFormat(new juce::VST3PluginFormat());
+        micchain::loadKnownPlugins(knownPlugins, store.currentFile().getParentDirectory().getChildFile("plugins.xml"));
+        registry = micchain::NodeRegistry::builtIn(); // copy: the shared built-in registry stays plugin-free
+        registry.setFallback(micchain::makePluginFallback(knownPlugins, formats));
+        window = std::make_unique<MainWindow>(controller, registry, store);
         window->setStatus("Starting...");
         applyStatus(start());
         watcher = std::make_unique<micchain::mac::DeviceWatcher>([this] { onDevicesChanged(); });
@@ -180,7 +187,10 @@ private:
     juce::AudioDeviceManager deviceManager;
     micchain::PresetStore store { micchain::PresetStore::defaultBaseDir() };
     micchain::Engine engine;
-    micchain::ChainController controller { engine, micchain::NodeRegistry::builtIn() };
+    juce::AudioPluginFormatManager formats;
+    juce::KnownPluginList knownPlugins;
+    micchain::NodeRegistry registry;
+    micchain::ChainController controller { engine, registry };
     std::unique_ptr<micchain::mac::AggregateDevice> aggregate;
     std::unique_ptr<micchain::AutoSaver> autoSaver; // after controller: destroyed first
 };

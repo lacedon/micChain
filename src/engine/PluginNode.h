@@ -1,0 +1,44 @@
+#pragma once
+#include <functional>
+#include "NodeBase.h"
+#include "NodeRegistry.h"
+
+namespace micchain
+{
+// Hosts a juce::AudioPluginInstance as a mono node. Prefers a mono/mono plugin layout, else stereo (mono input duplicated to
+// both channels, output = average of both). State tree: type "Plugin", properties "description" (PluginDescription XML string)
+// and "state" (base64 of plugin getStateInformation).
+class PluginNode : public NodeBase
+{
+public:
+    ~PluginNode() override;
+    PluginNode(std::unique_ptr<juce::AudioPluginInstance>, const juce::PluginDescription&);
+    // Message thread, synchronous. nullptr + error on failure.
+    static std::unique_ptr<PluginNode> create(const juce::PluginDescription&, juce::AudioPluginFormatManager&, juce::String& error);
+
+    juce::String getTypeId() const override { return "plugin:" + desc.createIdentifierString(); }
+    // Non-RT. Negotiates the main-bus layout (mono, else stereo; other buses disabled). False = plugin unusable (node then passes audio through).
+    bool configureLayout();
+    juce::AudioPluginInstance* plugin() noexcept { return instance.get(); }
+    juce::ValueTree getStateTree() override;
+    bool setStateTree(const juce::ValueTree&) override;
+    // Forwards to the plugin and calls setLatencySamples(plugin->getLatencySamples()) so Chain::totalLatencySamples() sees it.
+    void prepareToPlay(double sr, int maxBlock) override;
+    void releaseResources() override;
+protected:
+    void processNode(juce::AudioBuffer<float>&) override;
+private:
+    std::unique_ptr<juce::AudioPluginInstance> instance;
+    juce::PluginDescription desc;
+    juce::AudioBuffer<float> scratch;
+    juce::MidiBuffer midi;
+    bool stereo = false, ready = false;
+    int maxBlock = 0;
+};
+
+// Audio effects only: no instruments, at least one input channel.
+inline bool isUsableEffect(const juce::PluginDescription& d) { return !d.isInstrument && d.numInputChannels > 0; }
+
+// Standard registry fallback: known plugin id (in `list`) -> PluginNode; creation failure or unknown id -> PlaceholderNode.
+NodeRegistry::Fallback makePluginFallback(juce::KnownPluginList& list, juce::AudioPluginFormatManager& formats);
+}

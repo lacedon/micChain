@@ -8,10 +8,13 @@ ChainController::ChainController(Engine& e, const NodeRegistry& r) : engine(e), 
 void ChainController::rebuild(std::vector<Entry> wanted)
 {
     std::vector<std::unique_ptr<NodeBase>> nodes;
+    std::vector<Entry> kept;
     for (auto& e : wanted)
     {
+        // shortcut: plugins are re-created (state copied) on every structural rebuild; keep instances alive across rebuilds if it gets slow/glitchy.
         auto n = registry.create(e.typeId);
         jassert(n != nullptr);
+        if (n == nullptr) continue;
         if (e.live != nullptr)
         {
             n->setStateTree(e.live->getStateTree());
@@ -19,8 +22,9 @@ void ChainController::rebuild(std::vector<Entry> wanted)
         }
         e.live = n.get();
         nodes.push_back(std::move(n));
+        kept.push_back(e);
     }
-    entries = std::move(wanted);
+    entries = std::move(kept);
     engine.publishChain(std::make_unique<Chain>(std::move(nodes)));
     sendSynchronousChangeMessage();
 }

@@ -1,4 +1,5 @@
 #include "PluginScanner.h"
+#include "PluginNode.h"
 namespace micchain
 {
 PluginScanner::PluginScanner(juce::File e, int t) : exe(std::move(e)), timeout(t) {}
@@ -41,7 +42,7 @@ void PluginScanner::scan(juce::KnownPluginList& list, juce::StringArray& failed,
         if (shouldCancel && shouldCancel()) return;
         if (list.getBlacklistedFiles().contains(c.id)) continue;
         auto r = runner ? runner(c.format, c.id) : runHelper(c.format, c.id);
-        if (r.status == ScanResult::Status::Ok) for (auto& t : r.types) list.addType(t);
+        if (r.status == ScanResult::Status::Ok) { for (auto& t : r.types) if (isUsableEffect(t)) list.addType(t); }
         else { failed.add(c.id); list.addToBlacklist(c.id); }
     }
 }

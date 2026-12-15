@@ -1,0 +1,119 @@
+#include "PluginNode.h"
+#include "PlaceholderNode.h"
+namespace micchain
+{
+PluginNode::PluginNode(std::unique_ptr<juce::AudioPluginInstance> p, const juce::PluginDescription& d)
+    : NodeBase({}), instance(std::move(p)), desc(d) {}
+
+PluginNode::~PluginNode() { if (instance != nullptr) instance->releaseResources(); }
+
+std::unique_ptr<PluginNode> PluginNode::create(const juce::PluginDescription& d, juce::AudioPluginFormatManager& formats, juce::String& error)
+{
+    if (!isUsableEffect(d)) { error = "Not an audio effect (instrument or no inputs)"; return nullptr; }
+    std::unique_ptr<juce::AudioPluginInstance> p;
+    try { p = formats.createPluginInstance(d, 48000.0, 512, error); }
+    catch (...) { error = "Exception while creating plugin"; }
+    if (p == nullptr) { if (error.isEmpty()) error = "Could not create plugin"; return nullptr; }
+    auto n = std::make_unique<PluginNode>(std::move(p), d);
+    if (!n->configureLayout()) { error = "Plugin supports neither mono nor stereo effect layout"; return nullptr; }
+    return n;
+}
+
+bool PluginNode::configureLayout()
+{
+    using CS = juce::AudioChannelSet;
+    if (instance->getBusCount(true) < 1 || instance->getBusCount(false) < 1) return false;
+    for (bool wantStereo : { false, true })
+    {
+        auto l = instance->getBusesLayout();
+        const auto cs = wantStereo ? CS::stereo() : CS::mono();
+        l.inputBuses.set(0, cs); l.outputBuses.set(0, cs);
+        for (int i = 1; i < l.inputBuses.size(); ++i) l.inputBuses.set(i, CS::disabled());
+        for (int i = 1; i < l.outputBuses.size(); ++i) l.outputBuses.set(i, CS::disabled());
+        const int n = wantStereo ? 2 : 1;
+        if (instance->setBusesLayout(l) && instance->getMainBusNumInputChannels() == n && instance->getMainBusNumOutputChannels() == n)
+        { stereo = wantStereo; return true; }
+    }
+    return false;
+}
+
+juce::ValueTree PluginNode::getStateTree()
+{
+    juce::ValueTree t("Plugin");
+    if (auto xml = desc.createXml()) t.setProperty("description", xml->toString(), nullptr);
+    juce::MemoryBlock mb;
+    instance->getStateInformation(mb);
+    t.setProperty("state", mb.toBase64Encoding(), nullptr);
+    return t;
+}
+
+bool PluginNode::setStateTree(const juce::ValueTree& t)
+{
+    if (!t.hasType("Plugin")) return false;
+    juce::PluginDescription saved;
+    auto xml = juce::XmlDocument::parse(t["description"].toString());
+    if (xml == nullptr || !saved.loadFromXml(*xml) || !saved.isDuplicateOf(desc)) return false;
+    juce::MemoryBlock mb;
+    const auto s = t["state"].toString();
+    if (s.isNotEmpty() && !mb.fromBase64Encoding(s)) return false;
+    if (mb.getSize() > 0) instance->setStateInformation(mb.getData(), (int) mb.getSize());
+    return true;
+}
+
+void PluginNode::prepareToPlay(double sr, int block)
+{
+    ready = configureLayout() && block > 0;
+    maxBlock = block;
+    if (!ready) return; // processNode passes audio through
+    instance->setRateAndBufferSizeDetails(sr, block);
+    instance->prepareToPlay(sr, block);
+    scratch.setSize(2, block);
+    midi.ensureSize(2048);
+    // shortcut: latency is read once here; a plugin whose latency changes later is not tracked. Upgrade: poll/listen in the controller.
+    setLatencySamples(instance->getLatencySamples());
+}
+
+void PluginNode::releaseResources() { instance->releaseResources(); }
+
+void PluginNode::processNode(juce::AudioBuffer<float>& b)
+{
+    if (!ready) return;
+    midi.clear();
+    auto* io = b.getWritePointer(0);
+    const int total = b.getNumSamples();
+    for (int pos = 0; pos < total; pos += maxBlock)
+    {
+        const int n = juce::jmin(maxBlock, total - pos);
+        if (!stereo)
+        {
+            float* ch[1] = { io + pos };
+            juce::AudioBuffer<float> view(ch, 1, n);
+            instance->processBlock(view, midi);
+            continue;
+        }
+        scratch.copyFrom(0, 0, io + pos, n);
+        scratch.copyFrom(1, 0, io + pos, n);
+        juce::AudioBuffer<float> view(scratch.getArrayOfWritePointers(), 2, n);
+        instance->processBlock(view, midi);
+        auto* l = scratch.getReadPointer(0); auto* r = scratch.getReadPointer(1);
+        for (int i = 0; i < n; ++i) io[pos + i] = 0.5f * (l[i] + r[i]);
+    }
+}
+
+NodeRegistry::Fallback makePluginFallback(juce::KnownPluginList& list, juce::AudioPluginFormatManager& formats)
+{
+    return [&list, &formats](const juce::String& typeId) -> std::unique_ptr<NodeBase>
+    {
+        if (!typeId.startsWith("plugin:")) return nullptr;
+        const auto ident = typeId.fromFirstOccurrenceOf("plugin:", false, false);
+        juce::String err = "Plugin not found";
+        for (auto& d : list.getTypes())
+            if (d.createIdentifierString() == ident)
+            {
+                if (auto n = PluginNode::create(d, formats, err)) return n;
+                break;
+            }
+        return std::make_unique<PlaceholderNode>(typeId, err);
+    };
+}
+}

@@ -1,0 +1,413 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cmath>
+#include "AllocHook.h"
+#include "ChainHarness.h"
+#include "engine/ChainController.h"
+#include "engine/PlaceholderNode.h"
+#include "engine/PluginNode.h"
+#include "nodes/BuiltInNodes.h"
+#include "persistence/ChainSerializer.h"
+using namespace micchain;
+using namespace micchain::test;
+
+namespace
+{
+// Real built-in Apple AUDelay, found in-process (no helper). Message thread (Catch main thread) is fine for synchronous creation.
+struct Host
+{
+    juce::AudioPluginFormatManager formats;
+    juce::KnownPluginList list;
+    juce::PluginDescription delay;
+    Host()
+    {
+        formats.addFormat(new juce::AudioUnitPluginFormat());
+        juce::OwnedArray<juce::PluginDescription> found;
+        formats.getFormat(0)->findAllTypesForFile(found, "AudioUnit:Delays/aufx,dely,appl");
+        REQUIRE(found.size() >= 1);
+        delay = *found[0];
+        INFO(delay.createIdentifierString().toStdString() + " | " + delay.fileOrIdentifier.toStdString());
+        REQUIRE(delay.manufacturerName == "Apple");
+        list.addType(delay);
+    }
+    std::unique_ptr<PluginNode> make()
+    {
+        juce::String err;
+        auto n = PluginNode::create(delay, formats, err);
+        INFO(err.toStdString());
+        REQUIRE(n != nullptr);
+        return n;
+    }
+};
+
+// Fake instances: stereo-only (gain 2 both channels) or mono (gain 2), latency 37.
+struct Fake : juce::AudioPluginInstance
+{
+    bool stereoOnly; int channelsSeen = 0;
+    explicit Fake(bool stereo, juce::AudioChannelSet cs = {})
+        : juce::AudioPluginInstance(BusesProperties()
+              .withInput("In", !cs.isDisabled() ? cs : stereo ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono(), true)
+              .withOutput("Out", !cs.isDisabled() ? cs : stereo ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono(), true)),
+          stereoOnly(stereo) {}
+    void fillInPluginDescription(juce::PluginDescription& d) const override { d.name = "Fake"; d.pluginFormatName = "Fake"; d.fileOrIdentifier = "fake"; d.uniqueId = d.deprecatedUid = 7; }
+    const juce::String getName() const override { return "Fake"; }
+    void prepareToPlay(double, int) override { setLatencySamples(37); }
+    void releaseResources() override {}
+    void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    {
+        channelsSeen = b.getNumChannels();
+        for (int c = 0; c < b.getNumChannels(); ++c) b.applyGain(c, 0, b.getNumSamples(), 2.f);
+    }
+    bool isBusesLayoutSupported(const BusesLayout& l) const override
+    {
+        auto want = stereoOnly ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono();
+        return l.getMainInputChannelSet() == want && l.getMainOutputChannelSet() == want;
+    }
+    double getTailLengthSeconds() const override { return 0; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 0; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock&) override {}
+    void setStateInformation(const void*, int) override {}
+};
+
+std::vector<float> sine(int n) { std::vector<float> v((size_t) n); for (int i = 0; i < n; ++i) v[(size_t) i] = 0.5f * std::sin(0.1f * (float) i); return v; }
+
+void run(NodeBase& n, std::vector<float>& x)
+{
+    float* ch[1] = { x.data() };
+    juce::AudioBuffer<float> b(ch, 1, (int) x.size());
+    juce::MidiBuffer m;
+    n.processBlock(b, m);
+}
+
+juce::AudioProcessorParameter* firstParam(PluginNode& n)
+{
+    auto& ps = n.plugin()->getParameters();
+    REQUIRE(ps.size() > 0);
+    return ps[0];
+}
+
+const juce::String kUnknown = "plugin:AudioUnit-nosuch-deadbeef-appl";
+juce::ValueTree fakeState()
+{
+    juce::ValueTree t("Plugin");
+    t.setProperty("description", "<PLUGIN name=\"Gone\"/>", nullptr);
+    t.setProperty("state", "QUJDRA==", nullptr);
+    return t;
+}
+}
+
+TEST_CASE("PluginNode: typeId is plugin: + identifier string and plugin() is exposed", "[plugin][node]")
+{
+    Host h; auto n = h.make();
+    CHECK(n->getTypeId() == "plugin:" + h.delay.createIdentifierString());
+    CHECK(n->plugin() != nullptr);
+    CHECK(n->getTypeId().startsWith("plugin:"));
+}
+
+TEST_CASE("PluginNode: real AUDelay processes a sine to finite output", "[plugin][node]")
+{
+    Host h; auto n = h.make();
+    n->setPlayConfigDetails(1, 1, kSr, kBlock);
+    n->prepareToPlay(kSr, kBlock);
+    auto x = sine(kBlock);
+    for (int i = 0; i < 50; ++i) { x = sine(kBlock); run(*n, x); }
+    for (float v : x) REQUIRE(std::isfinite(v));
+    CHECK(n->inputMeter.peak.load() > 0.f); // meters are inherited and updated
+}
+
+TEST_CASE("PluginNode: bypass passes the input untouched", "[plugin][node]")
+{
+    Host h; auto n = h.make();
+    n->setPlayConfigDetails(1, 1, kSr, kBlock);
+    n->prepareToPlay(kSr, kBlock);
+    n->setBypassed(true);
+    auto x = sine(kBlock), ref = x;
+    run(*n, x);
+    CHECK(x == ref);
+}
+
+TEST_CASE("PluginNode: wet/dry mix 0 of the AUDelay passes the signal (dry only)", "[plugin][node]")
+{
+    Host h; auto n = h.make();
+    n->setPlayConfigDetails(1, 1, kSr, kBlock);
+    n->prepareToPlay(kSr, kBlock);
+    bool set = false;
+    for (auto* p : n->plugin()->getParameters())
+        if (p->getName(64).containsIgnoreCase("Wet")) { p->setValue(0.f); set = true; }
+    REQUIRE(set);
+    auto x = sine(kBlock), ref = x;
+    for (int i = 0; i < 20; ++i) { x = ref; run(*n, x); }
+    for (size_t i = 0; i < x.size(); ++i) REQUIRE(x[i] == Catch::Approx(ref[i]).margin(1e-3));
+}
+
+TEST_CASE("PluginNode: latency follows the plugin after prepare (mono and stereo fakes)", "[plugin][node]")
+{
+    for (bool stereo : { false, true })
+    {
+        PluginNode n(std::make_unique<Fake>(stereo), juce::PluginDescription());
+        n.setPlayConfigDetails(1, 1, kSr, kBlock);
+        n.prepareToPlay(kSr, kBlock);
+        CHECK(n.getLatencySamples() == 37);
+    }
+}
+
+TEST_CASE("PluginNode: mono-capable plugin gets 1 channel; stereo-only gets 2 with mono duplicated and outputs averaged", "[plugin][node]")
+{
+    SECTION("mono layout")
+    {
+        auto f = std::make_unique<Fake>(false); auto* fp = f.get();
+        PluginNode n(std::move(f), juce::PluginDescription());
+        n.setPlayConfigDetails(1, 1, kSr, kBlock); n.prepareToPlay(kSr, kBlock);
+        std::vector<float> x(kBlock, 0.25f); run(n, x);
+        CHECK(fp->channelsSeen == 1);
+        for (float v : x) CHECK(v == Catch::Approx(0.5f));
+    }
+    SECTION("stereo fallback")
+    {
+        auto f = std::make_unique<Fake>(true); auto* fp = f.get();
+        PluginNode n(std::move(f), juce::PluginDescription());
+        n.setPlayConfigDetails(1, 1, kSr, kBlock); n.prepareToPlay(kSr, kBlock);
+        std::vector<float> x(kBlock, 0.25f); run(n, x);
+        CHECK(fp->channelsSeen == 2);
+        for (float v : x) CHECK(v == Catch::Approx(0.5f)); // both channels 0.5 -> average 0.5
+    }
+}
+
+TEST_CASE("PluginNode: processBlock does not allocate after prepare (wrapper path, fake plugin)", "[plugin][node][rt]")
+{
+    // The real AU may allocate internally; this asserts only our wrapper's path (mono and stereo-duplicate).
+    for (bool stereo : { false, true })
+    {
+        PluginNode n(std::make_unique<Fake>(stereo), juce::PluginDescription());
+        n.setPlayConfigDetails(1, 1, kSr, kBlock); n.prepareToPlay(kSr, kBlock);
+        std::vector<float> x(kBlock, 0.25f);
+        run(n, x); // warm-up
+        long viol;
+        { allochook::NoAlloc g; for (int i = 0; i < 20; ++i) { std::fill(x.begin(), x.end(), 0.25f); run(n, x); } viol = g.count(); }
+        CHECK(viol == 0);
+        CHECK(x[0] == Catch::Approx(0.5f)); // and it actually processed
+    }
+}
+
+TEST_CASE("PluginNode: state tree holds description XML + base64 state and round-trips a parameter", "[plugin][node][state]")
+{
+    Host h; auto a = h.make();
+    a->setPlayConfigDetails(1, 1, kSr, kBlock); a->prepareToPlay(kSr, kBlock);
+    auto* p = firstParam(*a);
+    const float target = p->getValue() > 0.5f ? 0.2f : 0.8f;
+    p->setValue(target);
+    auto t = a->getStateTree();
+    REQUIRE(t.isValid());
+    CHECK(t["description"].toString().isNotEmpty());
+    CHECK(juce::XmlDocument::parse(t["description"].toString()) != nullptr);
+    CHECK(t["state"].toString().isNotEmpty());
+
+    auto b = h.make();
+    b->setPlayConfigDetails(1, 1, kSr, kBlock); b->prepareToPlay(kSr, kBlock);
+    REQUIRE(b->setStateTree(t));
+    CHECK(firstParam(*b)->getValue() == Catch::Approx(target).margin(0.02));
+}
+
+TEST_CASE("PluginNode: setStateTree rejects a foreign tree", "[plugin][node][state]")
+{
+    Host h; auto n = h.make();
+    CHECK_FALSE(n->setStateTree(juce::ValueTree("Nope")));
+}
+
+TEST_CASE("PluginNode: create fails cleanly for a bogus description", "[plugin][node]")
+{
+    Host h;
+    juce::PluginDescription d; d.pluginFormatName = "AudioUnit"; d.fileOrIdentifier = "AudioUnit:Effects/aufx,zzzz,zzzz"; d.name = "x";
+    juce::String err;
+    CHECK(PluginNode::create(d, h.formats, err) == nullptr);
+    CHECK(err.isNotEmpty());
+}
+
+TEST_CASE("PlaceholderNode: pass-through, keeps typeId and state verbatim", "[plugin][placeholder]")
+{
+    PlaceholderNode n(kUnknown);
+    CHECK(n.getTypeId() == kUnknown);
+    CHECK(n.isPlaceholder());
+    auto s = fakeState();
+    CHECK(n.setStateTree(s));
+    CHECK(n.getStateTree().isEquivalentTo(s));
+    n.setPlayConfigDetails(1, 1, kSr, kBlock); n.prepareToPlay(kSr, kBlock);
+    auto x = sine(kBlock), ref = x; run(n, x);
+    CHECK(x == ref);
+}
+
+TEST_CASE("registry fallback: unknown plugin id -> PlaceholderNode, known id -> PluginNode, built-ins unaffected", "[plugin][registry]")
+{
+    Host h;
+    NodeRegistry r; registerBuiltInNodes(r);
+    r.setFallback(makePluginFallback(h.list, h.formats));
+    CHECK(r.has(kUnknown));
+    CHECK_FALSE(r.has("nonsense"));
+    CHECK(r.create("nonsense") == nullptr);
+    CHECK(r.create("gain")->getTypeId() == "gain");
+    auto u = r.create(kUnknown);
+    REQUIRE(u != nullptr);
+    CHECK(u->getTypeId() == kUnknown);
+    CHECK(dynamic_cast<PlaceholderNode*>(u.get()) != nullptr);
+    auto k = r.create("plugin:" + h.delay.createIdentifierString());
+    REQUIRE(k != nullptr);
+    CHECK(dynamic_cast<PluginNode*>(k.get()) != nullptr);
+}
+
+TEST_CASE("ChainController: inserts a plugin typeId and keeps its state across a structural rebuild", "[plugin][controller]")
+{
+    Host h;
+    NodeRegistry r; registerBuiltInNodes(r); r.setFallback(makePluginFallback(h.list, h.formats));
+    Rig rig { 1.f }; ChainController c { rig.e, r };
+    const auto type = "plugin:" + h.delay.createIdentifierString();
+    CHECK(c.isKnownType(type));
+    auto id = c.insert(0, type);
+    REQUIRE(id != ChainController::invalidId);
+    CHECK(c.typeId(0) == type);
+    auto* pn = dynamic_cast<PluginNode*>(c.liveNode(id));
+    REQUIRE(pn != nullptr);
+    auto* p = firstParam(*pn);
+    const float target = p->getValue() > 0.5f ? 0.2f : 0.8f;
+    p->setValue(target);
+    c.setBypassed(id, true);
+
+    c.insert(0, "gain"); // rebuild: plugin is re-created, state restored
+    auto* pn2 = dynamic_cast<PluginNode*>(c.liveNode(id));
+    REQUIRE(pn2 != nullptr);
+    CHECK(c.liveNode(id)->isBypassed());
+    CHECK(firstParam(*pn2)->getValue() == Catch::Approx(target).margin(0.02));
+    // shortcut under test: instance is re-created on each rebuild (v1)
+}
+
+TEST_CASE("ChainController: unknown plugin id loads as placeholder and is never dropped", "[plugin][controller]")
+{
+    Host h;
+    NodeRegistry r; registerBuiltInNodes(r); r.setFallback(makePluginFallback(h.list, h.formats));
+    Rig rig { 1.f }; ChainController c { rig.e, r };
+    auto s = fakeState();
+    CHECK(c.loadEntries({ { "gain", false, {} }, { kUnknown, true, s } }) == 2);
+    auto* ph = dynamic_cast<PlaceholderNode*>(c.liveNode(c.entryId(1)));
+    REQUIRE(ph != nullptr);
+    CHECK(ph->isBypassed());
+    CHECK(ph->getStateTree().isEquivalentTo(s));
+    c.insert(0, "limiter"); // rebuild keeps the placeholder state
+    ph = dynamic_cast<PlaceholderNode*>(c.liveNode(c.entryId(2)));
+    REQUIRE(ph != nullptr);
+    CHECK(ph->getStateTree().isEquivalentTo(s));
+    CHECK(c.typeId(2) == kUnknown);
+}
+
+TEST_CASE("ChainSerializer: missing plugin round-trips verbatim; real plugin round-trips descriptor + state", "[plugin][persistence]")
+{
+    Host h;
+    NodeRegistry r; registerBuiltInNodes(r); r.setFallback(makePluginFallback(h.list, h.formats));
+    Rig rig { 1.f }; ChainController c { rig.e, r };
+    const auto type = "plugin:" + h.delay.createIdentifierString();
+    auto s = fakeState();
+    c.loadEntries({ { "gain", false, {} }, { type, false, {} }, { kUnknown, false, s } });
+    auto* pn = dynamic_cast<PluginNode*>(c.liveNode(c.entryId(1)));
+    REQUIRE(pn != nullptr);
+    auto* p = firstParam(*pn);
+    const float target = p->getValue() > 0.5f ? 0.2f : 0.8f;
+    p->setValue(target);
+
+    auto xml = toValueTree(c).toXmlString();
+    auto parsed = juce::ValueTree::fromXml(xml);
+    Rig rig2 { 1.f }; ChainController c2 { rig2.e, r };
+    juce::StringArray warnings;
+    REQUIRE(restore(c2, parsed, warnings));
+    REQUIRE(c2.size() == 3);
+    CHECK(c2.typeId(1) == type);
+    CHECK(c2.typeId(2) == kUnknown);
+    CHECK(warnings.isEmpty());
+    auto* pn2 = dynamic_cast<PluginNode*>(c2.liveNode(c2.entryId(1)));
+    REQUIRE(pn2 != nullptr);
+    CHECK(firstParam(*pn2)->getValue() == Catch::Approx(target).margin(0.02));
+    auto* ph = dynamic_cast<PlaceholderNode*>(c2.liveNode(c2.entryId(2)));
+    REQUIRE(ph != nullptr);
+    CHECK(ph->getStateTree().isEquivalentTo(s));
+    // re-serialize: the placeholder's Node subtree is identical to the original
+    auto again = toValueTree(c2).getChildWithName("Chain").getChild(2);
+    CHECK(again["typeId"].toString() == kUnknown);
+    CHECK(again.getChild(0).isEquivalentTo(s));
+}
+
+namespace
+{
+juce::PluginDescription fakeDesc(const juce::String& name = "A")
+{ juce::PluginDescription d; d.name = name; d.pluginFormatName = "Fake"; d.fileOrIdentifier = name; d.uniqueId = d.deprecatedUid = name.hashCode(); return d; }
+struct Odd : Fake { Odd() : Fake(false, juce::AudioChannelSet::quadraphonic()) {} bool isBusesLayoutSupported(const BusesLayout&) const override { return false; } };
+struct Counting : Fake { int* released; Counting(int* r) : Fake(false), released(r) {} void releaseResources() override { ++*released; } };
+}
+
+TEST_CASE("PluginNode: isUsableEffect rejects instruments and plugins without inputs; create() reports it", "[plugin][node]")
+{
+    juce::PluginDescription d; d.numInputChannels = 2;
+    CHECK(isUsableEffect(d));
+    d.isInstrument = true; CHECK_FALSE(isUsableEffect(d));
+    d.isInstrument = false; d.numInputChannels = 0; CHECK_FALSE(isUsableEffect(d));
+    juce::AudioPluginFormatManager f; juce::String err;
+    CHECK(PluginNode::create(d, f, err) == nullptr);
+    CHECK(err.isNotEmpty());
+}
+
+TEST_CASE("PluginNode: unsupported layout -> configureLayout false and audio passes through", "[plugin][node]")
+{
+    PluginNode n(std::make_unique<Odd>(), fakeDesc());
+    CHECK_FALSE(n.configureLayout());
+    n.prepareToPlay(kSr, kBlock);
+    auto x = sine(kBlock), ref = x; run(n, x);
+    CHECK(x == ref);
+}
+
+TEST_CASE("PluginNode: maxBlock 0 does not hang; larger blocks are chunked", "[plugin][node]")
+{
+    for (bool stereo : { false, true })
+    {
+        PluginNode n(std::make_unique<Fake>(stereo), fakeDesc());
+        n.prepareToPlay(kSr, 0);
+        std::vector<float> x(kBlock, 0.25f); run(n, x);
+        CHECK(x[0] == 0.25f);
+        n.prepareToPlay(kSr, 16);
+        run(n, x);
+        for (float v : x) CHECK(v == Catch::Approx(0.5f));
+    }
+}
+
+TEST_CASE("PluginNode: destructor releases the plugin", "[plugin][node]")
+{
+    int released = 0;
+    { PluginNode n(std::make_unique<Counting>(&released), fakeDesc()); }
+    CHECK(released >= 1);
+}
+
+TEST_CASE("PluginNode: setStateTree rejects mismatched description and bad base64", "[plugin][node][state]")
+{
+    PluginNode a(std::make_unique<Fake>(false), fakeDesc("A")), b(std::make_unique<Fake>(false), fakeDesc("B"));
+    auto t = a.getStateTree();
+    CHECK(a.setStateTree(t));
+    CHECK_FALSE(b.setStateTree(t));
+    t.setProperty("state", "!!not base64!!", nullptr);
+    CHECK_FALSE(a.setStateTree(t));
+    CHECK_FALSE(a.setStateTree(fakeState())); // description names a different plugin
+}
+
+TEST_CASE("PlaceholderNode: empty state tree is valid; fallback records the reason", "[plugin][placeholder]")
+{
+    PlaceholderNode n(kUnknown, "why");
+    CHECK(n.getStateTree().isValid());
+    CHECK(n.reason() == "why");
+    juce::AudioPluginFormatManager f; juce::KnownPluginList l;
+    auto p = makePluginFallback(l, f)(kUnknown);
+    auto* ph = dynamic_cast<PlaceholderNode*>(p.get());
+    REQUIRE(ph != nullptr);
+    CHECK(ph->reason().isNotEmpty());
+}

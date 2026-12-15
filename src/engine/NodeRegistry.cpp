@@ -11,7 +11,7 @@ void NodeRegistry::registerNode(const juce::String& id, const juce::String& name
 std::unique_ptr<NodeBase> NodeRegistry::create(const juce::String& id) const
 {
     for (auto& e : entries) if (e.id == id) return e.factory();
-    return nullptr;
+    return fallback ? fallback(id) : nullptr;
 }
 juce::String NodeRegistry::displayName(const juce::String& id) const
 {
