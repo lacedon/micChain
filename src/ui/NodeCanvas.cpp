@@ -1,0 +1,120 @@
+#include "ui/NodeCanvas.h"
+
+namespace micchain
+{
+namespace { constexpr int tileW = 120, plusW = 28, gap = 4, margin = 8; }
+
+int dropIndexForX(int x, const std::vector<juce::Rectangle<int>>& b)
+{
+    int best = 0, bestD = std::numeric_limits<int>::max();
+    for (int i = 0; i < (int) b.size(); ++i)
+        if (const int d = std::abs(x - b[(size_t) i].getCentreX()); d < bestD) { bestD = d; best = i; }
+    return best;
+}
+
+NodeCanvas::NodeCanvas(ChainController& c, const NodeRegistry& r) : controller(c), registry(r)
+{
+    source = std::make_unique<NodeTile>(ChainController::invalidId, "Mic", nullptr);
+    sink = std::make_unique<NodeTile>(ChainController::invalidId, "BlackHole", nullptr);
+    addAndMakeVisible(*source);
+    addAndMakeVisible(*sink);
+    controller.addChangeListener(this);
+    rebuild();
+    startTimerHz(30);
+}
+
+NodeCanvas::~NodeCanvas() { controller.removeChangeListener(this); }
+
+int NodeCanvas::numNodeTiles() const { return (int) tiles.size(); }
+NodeTile* NodeCanvas::nodeTile(int i) const { return juce::isPositiveAndBelow(i, (int) tiles.size()) ? tiles[(size_t) i].get() : nullptr; }
+NodeTile* NodeCanvas::tileForEntry(ChainController::EntryId id) const
+{
+    for (auto& t : tiles) if (t->getEntryId() == id) return t.get();
+    return nullptr;
+}
+NodeTile* NodeCanvas::sourceTile() const { return source.get(); }
+NodeTile* NodeCanvas::sinkTile() const { return sink.get(); }
+int NodeCanvas::numPlusButtons() const { return (int) plus.size(); }
+juce::Button* NodeCanvas::plusButton(int slot) const { return juce::isPositiveAndBelow(slot, (int) plus.size()) ? plus[(size_t) slot].get() : nullptr; }
+
+juce::PopupMenu NodeCanvas::buildAddMenu() const
+{
+    juce::PopupMenu m;
+    int i = 1;
+    for (auto& id : registry.ids()) m.addItem(i++, registry.displayName(id));
+    return m;
+}
+
+void NodeCanvas::insertFromMenu(int slot, int result)
+{
+    const auto ids = registry.ids();
+    if (result >= 1 && result <= (int) ids.size()) controller.insert(slot, ids[(size_t) result - 1]);
+}
+
+void NodeCanvas::dropTile(ChainController::EntryId id, int x)
+{
+    std::vector<juce::Rectangle<int>> b;
+    for (auto& t : tiles) b.push_back(t->getBounds());
+    const int to = dropIndexForX(x, b);
+    if (to != controller.indexOf(id)) controller.move(id, to); // broadcasts -> rebuild
+    else resized();                                            // snap the dragged tile back
+}
+
+void NodeCanvas::changeListenerCallback(juce::ChangeBroadcaster*) { rebuild(); }
+void NodeCanvas::timerCallback() { for (auto& t : tiles) t->updateMeters(); }
+
+void NodeCanvas::rebuild()
+{
+    std::vector<std::unique_ptr<NodeTile>> next;
+    for (int i = 0; i < controller.size(); ++i)
+    {
+        const auto id = controller.entryId(i);
+        std::unique_ptr<NodeTile> t;
+        for (auto& o : tiles) if (o && o->getEntryId() == id) t = std::move(o);
+        if (t == nullptr)
+        {
+            t = std::make_unique<NodeTile>(id, registry.displayName(controller.typeId(i)), controller.liveNode(id));
+            t->onOpen = [this](ChainController::EntryId e) { if (onOpen) onOpen(e); };
+            t->onBypassChanged = [this](ChainController::EntryId e, bool b) { controller.setBypassed(e, b); };
+            t->onRemove = [this](ChainController::EntryId e) { controller.remove(e); };
+            t->onDropped = [this](NodeTile& tile, int x) { dropTile(tile.getEntryId(), x); };
+            addAndMakeVisible(*t);
+        }
+        t->setNode(controller.liveNode(id));
+        t->updateMeters();
+        next.push_back(std::move(t));
+    }
+    tiles = std::move(next); // unmatched old tiles are destroyed here
+
+    while ((int) plus.size() < controller.size() + 1)
+    {
+        auto b = std::make_unique<juce::TextButton>("+");
+        b->setTitle("Add node");
+        b->setTooltip("Add node here");
+        auto* raw = b.get();
+        b->onClick = [this, raw]
+        {
+            int slot = 0;
+            for (int i = 0; i < (int) plus.size(); ++i) if (plus[(size_t) i].get() == raw) slot = i;
+            buildAddMenu().showMenuAsync(juce::PopupMenu::Options().withTargetComponent(raw),
+                [safe = juce::Component::SafePointer<NodeCanvas>(this), slot](int r) { if (safe) safe->insertFromMenu(slot, r); });
+        };
+        addAndMakeVisible(*b);
+        plus.push_back(std::move(b));
+    }
+    plus.resize((size_t) controller.size() + 1);
+    resized();
+    repaint();
+}
+
+void NodeCanvas::resized()
+{
+    auto r = getLocalBounds().reduced(margin);
+    int x = r.getX();
+    auto place = [&](juce::Component& c, int w) { c.setBounds(x, r.getY(), w, r.getHeight()); x += w + gap; };
+    place(*source, tileW);
+    for (size_t i = 0; i < tiles.size(); ++i) { place(*plus[i], plusW); place(*tiles[i], tileW); }
+    place(*plus.back(), plusW);
+    place(*sink, tileW);
+}
+}

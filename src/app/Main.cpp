@@ -13,7 +13,7 @@ public:
 
     void initialise(const juce::String&) override
     {
-        window = std::make_unique<MainWindow>();
+        window = std::make_unique<MainWindow>(controller, micchain::NodeRegistry::builtIn());
         window->setStatus("Starting...");
         window->setStatus(start());
         startTimerHz(10);
