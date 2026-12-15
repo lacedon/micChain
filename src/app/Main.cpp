@@ -2,6 +2,7 @@
 #include "engine/DeviceSetup.h"
 #include "engine/Engine.h"
 #include "engine/Latency.h"
+#include "nodes/BuiltInNodes.h"
 
 class MicChainApp : public juce::JUCEApplication, private juce::Timer
 {
@@ -55,7 +56,8 @@ private:
             || routing.inputChannel >= dev->getActiveInputChannels().countNumberOfSetBits())
         { stop(); return "Error: channel routing does not fit the opened device"; }
         engine.setRouting(routing);
-        deviceManager.addAudioCallback(&engine);
+        deviceManager.addAudioCallback(&engine); // device is running: prepares the engine with the real sr/block
+        engine.publishChain(makeDefaultChain(NodeRegistry::builtIn())); // Engine prepares it with those values
 
         LatencyInputs l;
         l.sampleRate = dev->getCurrentSampleRate();

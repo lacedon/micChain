@@ -15,3 +15,13 @@ void registerBuiltInNodes(NodeRegistry& r)
     r.registerNode("eq", "EQ", [] { return std::make_unique<EqNode>(); });
 }
 }
+namespace micchain
+{
+std::unique_ptr<Chain> makeDefaultChain(const NodeRegistry& r)
+{
+    std::vector<std::unique_ptr<NodeBase>> nodes;
+    for (auto id : { "gain", "gate", "eq", "compressor", "limiter" })
+        if (auto n = r.create(id)) nodes.push_back(std::move(n));
+    return std::make_unique<Chain>(std::move(nodes));
+}
+}

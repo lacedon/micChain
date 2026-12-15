@@ -40,10 +40,15 @@ target_sources(micchain_latency PRIVATE tools/latency/main.cpp)
 target_compile_definitions(micchain_latency PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
 target_link_libraries(micchain_latency PRIVATE micchain_core juce::juce_recommended_warning_flags)
 
+juce_add_console_app(micchain_bench PRODUCT_NAME "micchain_bench")
+target_sources(micchain_bench PRIVATE tools/bench/main.cpp)
+target_compile_definitions(micchain_bench PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+target_link_libraries(micchain_bench PRIVATE micchain_core juce::juce_recommended_warning_flags)
+
 enable_testing()
 add_executable(micchain_tests tests/SmokeTests.cpp tests/AggregateDeviceTests.cpp
     tests/LatencyTests.cpp tests/RoutingTests.cpp tests/EngineTests.cpp tests/OnsetTests.cpp tests/NodeTests.cpp
-    tests/AllocHook.cpp tests/ChainTests.cpp tests/RtSafetyTests.cpp tests/ChainSwapTests.cpp tests/GainNodeTests.cpp tests/GateNodeTests.cpp tests/CompressorNodeTests.cpp tests/LimiterNodeTests.cpp tests/EqNodeTests.cpp tests/Main.cpp)
+    tests/AllocHook.cpp tests/ChainTests.cpp tests/RtSafetyTests.cpp tests/ChainSwapTests.cpp tests/GainNodeTests.cpp tests/GateNodeTests.cpp tests/CompressorNodeTests.cpp tests/LimiterNodeTests.cpp tests/EqNodeTests.cpp tests/DefaultChainTests.cpp tests/Main.cpp)
 target_link_libraries(micchain_tests PRIVATE micchain_core Catch2::Catch2)
 include(Catch)
 catch_discover_tests(micchain_tests)
