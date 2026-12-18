@@ -8,6 +8,10 @@ Inspector::Inspector()
     vp.setScrollBarsShown(true, false);
     micPicker.setTitle("Microphone");
     micPicker.onChange = [this] { const auto i = micPicker.getSelectedItemIndex(); if (onMicChanged && i >= 0 && i < micUids.size()) onMicChanged(micUids[i]); };
+    outPicker.setTitle("Output device"); chPicker.setTitle("Output channels");
+    note.setColour(juce::Label::textColourId, juce::Colours::orange);
+    outPicker.onChange = [this] { const auto i = outPicker.getSelectedItemIndex(); if (onSinkChanged && i >= 0 && i < sinkUids.size()) onSinkChanged(sinkUids[i]); };
+    chPicker.onChange = [this] { const auto i = chPicker.getSelectedItemIndex(); if (onSinkChannelChanged && i >= 0) onSinkChannelChanged(i * 2); };
 }
 Inspector::~Inspector() { if (controller) controller->removeChangeListener(this); }
 
@@ -17,7 +21,7 @@ void Inspector::setNode(NodeBase* n)
     eq.reset();
     panel.removeAllChildren();
     removeAllChildren();
-    micMode = false;
+    micMode = outMode = false;
     current = n;
     if (n == nullptr) { title.setText({}, juce::dontSendNotification); return; }
     auto name = registry ? registry->displayName(n->getTypeId()) : juce::String();
@@ -64,7 +68,7 @@ void Inspector::setNode(NodeBase* n)
     resized();
 }
 
-void Inspector::showMic(const std::vector<mac::DeviceInfo>& devices, const juce::String& micUid)
+void Inspector::showMic(const std::vector<mac::DeviceInfo>& devices, const juce::String& micUid, const juce::String& sinkUid)
 {
     entry = ChainController::invalidId;
     setNode(nullptr);
@@ -72,22 +76,35 @@ void Inspector::showMic(const std::vector<mac::DeviceInfo>& devices, const juce:
     title.setText("Editing: Microphone", juce::dontSendNotification);
     addAndMakeVisible(title);
     addAndMakeVisible(micPicker);
-    setMicModel(devices, micUid);
+    setMicModel(devices, micUid, sinkUid);
     resized();
 }
 
-void Inspector::setMicModel(const std::vector<mac::DeviceInfo>& devices, const juce::String& micUid)
+void Inspector::setMicModel(const std::vector<mac::DeviceInfo>& devices, const juce::String& micUid, const juce::String& sinkUid)
 {
     if (!micMode) return;
-    juce::StringArray uids, names;
-    for (auto& d : micCandidates(devices)) { uids.add(d.uid); names.add(d.name); }
-    if (uids != micUids) // avoid rebuilding every poll: it would close an open popup
-    {
-        micUids = uids;
-        micPicker.clear(juce::dontSendNotification);
-        for (int i = 0; i < names.size(); ++i) micPicker.addItem(names[i], i + 1);
-    }
-    micPicker.setSelectedItemIndex(micUids.indexOf(micUid), juce::dontSendNotification);
+    fillDevicePicker(micPicker, micUids, micCandidates(devices, sinkUid), {}, micUid);
+}
+
+void Inspector::showOutput(const HeaderBar::Model& m)
+{
+    entry = ChainController::invalidId;
+    setNode(nullptr);
+    outMode = true;
+    title.setText("Editing: Output", juce::dontSendNotification);
+    addAndMakeVisible(title);
+    addAndMakeVisible(outPicker);
+    addAndMakeVisible(chPicker);
+    addAndMakeVisible(note);
+    setOutputModel(m);
+    resized();
+}
+
+void Inspector::setOutputModel(const HeaderBar::Model& m)
+{
+    if (!outMode) return;
+    fillDevicePicker(outPicker, sinkUids, sinkCandidates(m.devices, m.micUid), m.bluetoothUids, m.sinkUid);
+    fillChannelPicker(chPicker, m.devices, m.sinkUid, m.sinkChannel);
 }
 
 NodeBase* Inspector::node() const { return current; }
@@ -121,6 +138,13 @@ void Inspector::resized()
 {
     auto b = getLocalBounds().reduced(8);
     title.setBounds(b.removeFromTop(24));
+    if (outMode)
+    {
+        outPicker.setBounds(b.removeFromTop(28).reduced(2));
+        chPicker.setBounds(b.removeFromTop(28).reduced(2));
+        note.setBounds(b.removeFromTop(40).reduced(2));
+        return;
+    }
     if (micMode) { micPicker.setBounds(b.removeFromTop(28).reduced(2)); return; }
     if (eq) eq->setBounds(b.removeFromTop(juce::jmin(220, b.getHeight() / 2)));
     vp.setBounds(b);

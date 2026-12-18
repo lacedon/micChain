@@ -68,14 +68,14 @@ TEST_CASE("dropIndexForX: before first, middle, after last, empty")
     CHECK(dropIndexForX(10, {}) == 0);
 }
 
-TEST_CASE("canvas: tile count equals controller size, plus fixed Mic/BlackHole tiles")
+TEST_CASE("canvas: tile count equals controller size, plus fixed Mic/Output tiles")
 {
     UiFix f;
     CHECK(f.canvas->numNodeTiles() == 3);
     REQUIRE(f.canvas->sourceTile());
     REQUIRE(f.canvas->sinkTile());
     CHECK(f.canvas->sourceTile()->getDisplayName() == "Mic");
-    CHECK(f.canvas->sinkTile()->getDisplayName() == "BlackHole");
+    CHECK(f.canvas->sinkTile()->getDisplayName() == "Output");
     CHECK(f.canvas->sourceTile()->isFixed());
     CHECK(f.canvas->numPlusButtons() == 4);
     CHECK(f.tileNames() == std::vector<juce::String> { "Gain", "Noise Gate", "EQ" });
@@ -419,5 +419,26 @@ TEST_CASE("source tile: shows mic name under Mic, 'No microphone' when empty; cl
     CHECK_FALSE(s->isSelected());
     CHECK(t->isSelected());
     f.c.remove(f.c.entryId(1)); // rebuild keeps selection logic sane
-    CHECK(f.canvas->sinkTile()->subtitle().isEmpty());
+    CHECK(f.canvas->sinkTile()->getDisplayName() == "Output");
+}
+
+TEST_CASE("sink tile: titled Output, shows device name, click selects the sink entry")
+{
+    UiFix f;
+    auto* s = f.canvas->sinkTile();
+    CHECK(s->getDisplayName() == "Output");
+    f.canvas->setSinkName("BlackHole 2ch");
+    CHECK(s->subtitle() == "BlackHole 2ch");
+    CHECK(s->getTooltip() == "BlackHole 2ch");
+    f.canvas->setSinkName({});
+    CHECK(s->subtitle() == "No output");
+    int opened = -1;
+    f.canvas->onOpen = [&](ChainController::EntryId e) { opened = e; };
+    s->mouseUp(mouseEvent(*s, { 10.f, 10.f }, false));
+    CHECK(NodeCanvas::sinkEntryId == -101);
+    CHECK(opened == NodeCanvas::sinkEntryId);
+    CHECK(f.canvas->selectedEntry() == NodeCanvas::sinkEntryId);
+    CHECK(s->isSelected());
+    f.canvas->sourceTile()->mouseUp(mouseEvent(*f.canvas->sourceTile(), { 10.f, 10.f }, false));
+    CHECK_FALSE(s->isSelected());
 }

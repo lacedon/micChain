@@ -327,17 +327,49 @@ TEST_CASE("Inspector: mic panel lists input devices without BlackHole, preselect
     Inspector ins; ins.setSize(400, 300);
     juce::StringArray got;
     ins.onMicChanged = [&](juce::String u) { got.add(u); };
-    ins.showMic(devs, "u2");
+    ins.showMic(devs, "u2", "bh");
     CHECK(ins.titleText() == "Editing: Microphone");
     auto& cb = ins.micBox();
     CHECK(cb.getNumItems() == 2);
     CHECK(cb.getItemText(0) == "Maono Fairy");
     CHECK(cb.getText() == "Scarlett");
-    ins.setMicModel(devs, "u1");
+    ins.setMicModel(devs, "u1", "bh");
     CHECK(cb.getText() == "Maono Fairy");
     CHECK(got.isEmpty());
     cb.setSelectedItemIndex(1, juce::sendNotificationSync);
     CHECK(got == juce::StringArray { "u2" });
+    ins.setNode(nullptr);
+    CHECK(ins.titleText().isEmpty());
+}
+
+TEST_CASE("Inspector: output panel mirrors the header model, fires uid / first channel, refresh is silent, note shows")
+{
+    HeaderBar::Model m;
+    m.devices = { { "u1", "Maono Fairy", 1, 0 }, { "bh", "BlackHole 2ch", 2, 2 }, { "big", "Interface", 0, 4 }, { "ap", "AirPods", 1, 2 } };
+    m.bluetoothUids = { "ap" };
+    m.micUid = "u1"; m.sinkUid = "bh";
+    Inspector ins; ins.setSize(400, 300);
+    juce::StringArray sinks; std::vector<int> chs;
+    ins.onSinkChanged = [&](juce::String u) { sinks.add(u); };
+    ins.onSinkChannelChanged = [&](int c) { chs.push_back(c); };
+    ins.showOutput(m);
+    CHECK(ins.titleText() == "Editing: Output");
+    auto& cb = ins.outputBox(); auto& ch = ins.channelBox();
+    CHECK(cb.getNumItems() == 3);
+    CHECK(cb.getItemText(2) == "AirPods (Bluetooth)");
+    CHECK(cb.getText() == "BlackHole 2ch");
+    CHECK(ch.getNumItems() == 1);
+    m.sinkUid = "big"; m.sinkChannel = 2; ins.setOutputModel(m);
+    CHECK(cb.getText() == "Interface");
+    CHECK(ch.getNumItems() == 2); CHECK(ch.getText() == "3-4");
+    CHECK(sinks.isEmpty()); CHECK(chs.empty());
+    cb.setSelectedItemIndex(0, juce::sendNotificationSync);
+    CHECK(sinks == juce::StringArray { "bh" });
+    ch.setSelectedItemIndex(0, juce::sendNotificationSync);
+    REQUIRE(chs.size() == 1); CHECK(chs[0] == 0);
+    CHECK(ins.outputNote().isEmpty());
+    ins.setOutputNote("Not 2 channels");
+    CHECK(ins.outputNote() == "Not 2 channels");
     ins.setNode(nullptr);
     CHECK(ins.titleText().isEmpty());
 }

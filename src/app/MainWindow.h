@@ -15,13 +15,15 @@ public:
     MainWindow(micchain::ChainController&, const micchain::NodeRegistry&, micchain::PresetStore&,
                juce::KnownPluginList&, micchain::PluginScanner&, juce::File pluginsXml);
     void setPresetsEnabled(bool e) { content.header.presetsButton.setEnabled(e); }
-    // Keeps Mic tile name and inspector mic picker in step with the header's model.
-    void setMicModel(const std::vector<micchain::mac::DeviceInfo>& devices, const juce::String& micUid)
+    // Keeps Mic/Output tile names and the inspector's mic/output panels in step with the header's model.
+    void setModel(const micchain::HeaderBar::Model& m)
     {
-        juce::String name;
-        for (auto& d : devices) if (d.uid == micUid) name = d.name;
-        content.canvas.setSourceName(name);
-        content.inspector.setMicModel(devices, micUid);
+        juce::String mic, out;
+        for (auto& d : m.devices) { if (d.uid == m.micUid) mic = d.name; if (d.uid == m.sinkUid) out = d.name; }
+        content.canvas.setSourceName(mic);
+        content.canvas.setSinkName(out);
+        content.inspector.setMicModel(m.devices, m.micUid, m.sinkUid);
+        content.inspector.setOutputModel(m);
     }
     void setMicChangedHandler(std::function<void(juce::String)> f) { content.inspector.onMicChanged = std::move(f); }
     micchain::HeaderBar& header() { return content.header; }
@@ -66,7 +68,8 @@ private:
             inspector.setRegistry(&r);
             canvas.onOpen = [this](int id)
             {
-                if (id == micchain::NodeCanvas::sourceEntryId) inspector.showMic(header.currentDevices(), header.currentMicUid());
+                if (id == micchain::NodeCanvas::sourceEntryId) inspector.showMic(header.currentDevices(), header.currentMicUid(), header.currentModel().sinkUid);
+                else if (id == micchain::NodeCanvas::sinkEntryId) inspector.showOutput(header.currentModel());
                 else if (!editors.open(id)) inspector.showEntry(id);
             };
         }

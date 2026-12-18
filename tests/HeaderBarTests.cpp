@@ -12,7 +12,8 @@ namespace
 struct Calls
 {
     std::vector<juce::String> mic, mon; std::vector<float> gain; std::vector<int> buf; std::vector<bool> listen;
-    int total() const { return (int) (mic.size() + mon.size() + gain.size() + buf.size() + listen.size()); }
+    std::vector<juce::String> sink; std::vector<int> ch;
+    int total() const { return (int) (mic.size() + mon.size() + gain.size() + buf.size() + listen.size() + sink.size() + ch.size()); }
 };
 struct Fix
 {
@@ -20,6 +21,8 @@ struct Fix
     Fix()
     {
         bar.onMicChanged = [this](juce::String u) { c.mic.push_back(u); };
+        bar.onSinkChanged = [this](juce::String u) { c.sink.push_back(u); };
+        bar.onSinkChannelChanged = [this](int n) { c.ch.push_back(n); };
         bar.onMonitorChanged = [this](juce::String u) { c.mon.push_back(u); };
         bar.onMonitorGainChanged = [this](float d) { c.gain.push_back(d); };
         bar.onBufferSizeChanged = [this](int n) { c.buf.push_back(n); };
@@ -27,7 +30,7 @@ struct Fix
         m.devices = { { "MIC-1", "USB Mic", 1, 0 }, { "BH", "BlackHole 2ch", 2, 2 }, { "SPK", "Speakers", 0, 2 },
                       { "HP-BT", "AirPods", 1, 2 }, { "MIC-2", "Scarlett", 2, 2 } };
         m.bluetoothUids = { "HP-BT" };
-        m.micUid = "MIC-1";
+        m.micUid = "MIC-1"; m.sinkUid = "BH";
     }
     static juce::StringArray items(const juce::ComboBox& b)
     {
@@ -43,13 +46,13 @@ LatencyInputs base()
 bool isRed(const juce::Label& l) { return l.findColour(juce::Label::textColourId) == juce::Colours::red; }
 }
 
-TEST_CASE("header: mic picker lists input-capable devices, never BlackHole")
+TEST_CASE("header: mic picker lists input-capable devices except the sink")
 {
     Fix f; f.bar.setModel(f.m);
     CHECK(Fix::items(f.bar.micPicker) == juce::StringArray { "USB Mic", "AirPods", "Scarlett" });
     CHECK(f.bar.micPicker.getText() == "USB Mic");
 }
-TEST_CASE("header: monitor picker = None first, output-capable, no BlackHole, no mic, Bluetooth suffixed")
+TEST_CASE("header: monitor picker = None first, output-capable, no sink, no mic, Bluetooth suffixed")
 {
     Fix f; f.bar.setModel(f.m);
     CHECK(Fix::items(f.bar.monitorPicker) == juce::StringArray { "None", "Speakers", "AirPods (Bluetooth)", "Scarlett" });
@@ -183,4 +186,51 @@ TEST_CASE("header: user picking a listen mode fires onListenModeChanged with tha
     REQUIRE(f.listenModes.size() == 2);
     CHECK(f.listenModes[0] == ListenMode::Auto);
     CHECK(f.listenModes[1] == ListenMode::Off);
+}
+
+TEST_CASE("header: BlackHole may be the mic when the sink is another device; mic and sink exclude each other")
+{
+    Fix f; f.m.sinkUid = "SPK"; f.m.micUid = "BH"; f.bar.setModel(f.m);
+    CHECK(Fix::items(f.bar.micPicker) == juce::StringArray { "USB Mic", "BlackHole 2ch", "AirPods", "Scarlett" });
+    CHECK(f.bar.micPicker.getText() == "BlackHole 2ch");
+    CHECK(Fix::items(f.bar.outputPicker) == juce::StringArray { "Speakers", "AirPods (Bluetooth)", "Scarlett" }); // excludes the mic BH
+    f.m.micUid = "MIC-1"; f.bar.setModel(f.m);
+    CHECK(Fix::items(f.bar.outputPicker) == juce::StringArray { "BlackHole 2ch", "Speakers", "AirPods (Bluetooth)", "Scarlett" });
+    CHECK(f.bar.outputPicker.getText() == "Speakers");
+    CHECK(Fix::items(f.bar.monitorPicker) == juce::StringArray { "None", "BlackHole 2ch", "AirPods (Bluetooth)", "Scarlett" });
+}
+TEST_CASE("header: output and channel pickers fire callbacks (0-based first channel); setModel is silent")
+{
+    Fix f; f.m.sinkChannel = 2; f.bar.setModel(f.m);
+    CHECK(Fix::items(f.bar.channelPicker) == juce::StringArray { "1-2" });   // BlackHole 2 ch; stale channel 2 -> pair 0
+    f.m.sinkUid = "MIC-2"; f.m.micUid = "MIC-1"; f.bar.setModel(f.m);
+    CHECK(f.bar.outputPicker.getText() == "Scarlett");
+    CHECK(f.c.total() == 0);
+    f.bar.outputPicker.setSelectedItemIndex(0, juce::sendNotificationSync);
+    REQUIRE(f.c.sink.size() == 1); CHECK(f.c.sink[0] == "BH");
+    f.m.devices.push_back({ "BIG", "Interface", 0, 4 }); f.m.sinkUid = "BIG"; f.m.sinkChannel = 0; f.bar.setModel(f.m);
+    f.bar.channelPicker.setSelectedItemIndex(1, juce::sendNotificationSync);
+    REQUIRE(f.c.ch.size() == 1); CHECK(f.c.ch[0] == 2);
+}
+TEST_CASE("header: channel picker labels follow the sink's channel count")
+{
+    Fix f; f.m.devices.push_back({ "BIG", "Interface", 0, 16 }); f.m.devices.push_back({ "MONO", "Mono Out", 0, 1 });
+    f.m.sinkUid = "BIG"; f.m.sinkChannel = 6; f.bar.setModel(f.m);
+    CHECK(f.bar.channelPicker.getNumItems() == 8);
+    CHECK(f.bar.channelPicker.getItemText(0) == "1-2"); CHECK(f.bar.channelPicker.getItemText(7) == "15-16");
+    CHECK(f.bar.channelPicker.getText() == "7-8");
+    f.bar.channelPicker.setSelectedItemIndex(7, juce::sendNotificationSync);
+    REQUIRE(f.c.ch.size() == 1); CHECK(f.c.ch[0] == 14);
+    f.m.sinkUid = "MONO"; f.bar.setModel(f.m);
+    CHECK(Fix::items(f.bar.channelPicker) == juce::StringArray { "1" });
+    f.m.sinkUid = "BH"; f.bar.setModel(f.m);
+    CHECK(Fix::items(f.bar.channelPicker) == juce::StringArray { "1-2" });
+}
+TEST_CASE("header: refresh keeps output/channel pickers in sync without callbacks")
+{
+    Fix f; f.bar.setModel(f.m);
+    f.bar.pollModel = [&] { auto m = f.m; m.sinkUid = "SPK"; m.sinkChannel = 0; return m; };
+    f.bar.refresh();
+    CHECK(f.bar.outputPicker.getText() == "Speakers");
+    CHECK(f.c.total() == 0);
 }

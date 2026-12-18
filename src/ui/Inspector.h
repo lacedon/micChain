@@ -24,10 +24,20 @@ public:
     EqCurveEditor* eqEditor() const;             // non-null only while showing an "eq" node
 
     // Microphone panel (the Mic tile): picker over micCandidates(devices); user choice -> onMicChanged(uid). Replaces any node shown.
-    void showMic(const std::vector<mac::DeviceInfo>& devices, const juce::String& micUid);
-    void setMicModel(const std::vector<mac::DeviceInfo>& devices, const juce::String& micUid); // keeps the picker in sync; never fires onMicChanged
+    void showMic(const std::vector<mac::DeviceInfo>& devices, const juce::String& micUid, const juce::String& sinkUid = {});
+    void setMicModel(const std::vector<mac::DeviceInfo>& devices, const juce::String& micUid, const juce::String& sinkUid = {}); // keeps the picker in sync; never fires onMicChanged
     juce::ComboBox& micBox() { return micPicker; }
     std::function<void(juce::String)> onMicChanged;
+
+    // Output panel (the Output tile): device + channel-pair pickers built from the header model (same helpers); note = warning text set from outside.
+    void showOutput(const HeaderBar::Model&);
+    void setOutputModel(const HeaderBar::Model&); // keeps the pickers in sync; never fires callbacks
+    void setOutputNote(const juce::String& s) { note.setText(s, juce::dontSendNotification); }
+    juce::String outputNote() const { return note.getText(); }
+    juce::ComboBox& outputBox() { return outPicker; }
+    juce::ComboBox& channelBox() { return chPicker; }
+    std::function<void(juce::String)> onSinkChanged;
+    std::function<void(int)> onSinkChannelChanged; // 0-based first channel
 
     void setRegistry(const NodeRegistry* r) { registry = r; } // optional: display names for the title
     juce::String titleText() const { return title.getText(); } // "Editing: <name>", empty with no node
@@ -57,7 +67,10 @@ private:
     juce::Label title;
     juce::ComboBox micPicker;
     juce::StringArray micUids;
-    bool micMode = false;
+    bool micMode = false, outMode = false;
+    juce::ComboBox outPicker, chPicker;
+    juce::StringArray sinkUids;
+    juce::Label note;
     juce::Viewport vp;
     juce::Component panel;
     const NodeRegistry* registry = nullptr;

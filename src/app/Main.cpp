@@ -176,6 +176,7 @@ private:
             for (auto& d : m.devices) if (micchain::mac::isBluetooth(d.uid)) m.bluetoothUids.push_back(d.uid);
             m.micUid = preferredUid.isNotEmpty() ? preferredUid : active.inputUid;
             m.monitorUid = monitorUid;
+            m.sinkUid = active.sinkUid; // TODO next task: preferred sink + channel
             m.monitorGainDb = juce::jmax(-60.f, monitorDb);
             m.bufferSize = bufferSize;
             m.latency = lat;
@@ -183,7 +184,7 @@ private:
             m.cpu = deviceManager.getCpuUsage();
             m.status = statusText;
             m.listenMode = mode;
-            window->setMicModel(m.devices, m.micUid);
+            window->setModel(m);
             return m;
         };
         h.onMicChanged = [this](juce::String uid)

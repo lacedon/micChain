@@ -16,7 +16,7 @@ struct PluginMenuEntry { juce::String label, typeId; };
 struct PluginMenuGroup { juce::String manufacturer; std::vector<PluginMenuEntry> entries; };
 std::vector<PluginMenuGroup> buildPluginMenuModel(const juce::KnownPluginList&);
 
-// Row: [Mic] [+] tile [+] tile ... [+] [BlackHole]. Always size()+1 plus buttons (slot i inserts at index i).
+// Row: [Mic] [+] tile [+] tile ... [+] [Output]. Always size()+1 plus buttons (slot i inserts at index i).
 class NodeCanvas : public juce::Component, private juce::ChangeListener, private juce::Timer
 {
 public:
@@ -27,7 +27,7 @@ public:
     NodeTile* nodeTile(int index) const;              // nullptr if out of range
     NodeTile* tileForEntry(ChainController::EntryId) const;
     NodeTile* sourceTile() const;                     // "Mic"
-    NodeTile* sinkTile() const;                       // "BlackHole"
+    NodeTile* sinkTile() const;                       // "Output"
     int numPlusButtons() const;
     juce::Button* plusButton(int slot) const;         // clicking it shows buildAddMenu() and calls insertFromMenu
 
@@ -41,6 +41,9 @@ public:
 
     static constexpr ChainController::EntryId sourceEntryId = -100; // reserved id: the Mic tile
     void setSourceName(const juce::String& micName);  // Mic tile subtitle; empty -> "No microphone"
+
+    static constexpr ChainController::EntryId sinkEntryId = -101;   // reserved id: the Output tile
+    void setSinkName(const juce::String& deviceName); // Output tile subtitle; empty -> "No output"
 
     void setSelectedEntry(ChainController::EntryId); // invalidId clears; unknown id clears
     ChainController::EntryId selectedEntry() const { return selected; }

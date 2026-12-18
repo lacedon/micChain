@@ -8,7 +8,7 @@ namespace micchain
 // dB scale -60..0 -> 0..1, clamped (0 / negative / NaN-free input -> 0).
 float meterLevelToProportion(float linearPeak);
 
-// One tile in the chain row. Fixed tiles (Mic / BlackHole) have entryId == invalidId, no node, and hide bypass/remove.
+// One tile in the chain row. Fixed tiles (Mic / Output) have entryId == invalidId, no node, and hide bypass/remove.
 class NodeTile : public juce::Component, public juce::SettableTooltipClient
 {
 public:
