@@ -11,6 +11,7 @@ std::vector<mac::DeviceInfo> micCandidates(const std::vector<mac::DeviceInfo>& a
 }
 namespace
 {
+const juce::String listenTip = "Off releases the microphone; On holds it; Auto holds it only while another app reads BlackHole.";
 void fillBox(juce::ComboBox& box, const juce::StringArray& labels, int selected)
 {
     juce::StringArray cur;
@@ -58,7 +59,7 @@ HeaderBar::HeaderBar()
     bufferPicker.onChange = [this] { if (onBufferSizeChanged) onBufferSizeChanged(bufferPicker.getText().getIntValue()); };
     listenPicker.addItem("Off", 1); listenPicker.addItem("On", 2); listenPicker.addItem("Auto", 3);
     listenPicker.setTitle("Listen mode");
-    listenPicker.setTooltip("Off releases the microphone; On holds it; Auto holds it only while another app reads BlackHole.");
+    listenPicker.setTooltip(listenTip);
     listenPicker.onChange = [this] { const auto id = listenPicker.getSelectedId(); if (onListenModeChanged && id >= 1) onListenModeChanged((ListenMode) (id - 1)); };
     for (auto* c : std::initializer_list<juce::Component*> { &micPicker, &outputPicker, &channelPicker, &monitorPicker, &bufferPicker, &monitorSlider, &latencyLabel, &cpuLabel, &statusLabel, &presetsButton, &scanButton, &listenPicker })
         addAndMakeVisible(*c);
@@ -86,6 +87,8 @@ void HeaderBar::setModel(const Model& m)
                             + " samples @ " + juce::String(in.sampleRate / 1000.0, 1) + " kHz");
     cpuLabel.setText(formatCpu(m.cpu), juce::dontSendNotification);
     statusLabel.setText(m.status, juce::dontSendNotification);
+    listenPicker.setItemEnabled(3, m.autoAvailable);
+    listenPicker.setTooltip(m.autoAvailable ? listenTip : "Auto needs a virtual output like BlackHole. " + listenTip);
     listenPicker.setSelectedId((int) m.listenMode + 1, juce::dontSendNotification);
 }
 void HeaderBar::refresh() { if (pollModel) setModel(pollModel()); }

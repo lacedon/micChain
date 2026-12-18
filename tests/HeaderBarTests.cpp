@@ -234,3 +234,15 @@ TEST_CASE("header: refresh keeps output/channel pickers in sync without callback
     CHECK(f.bar.outputPicker.getText() == "Speakers");
     CHECK(f.c.total() == 0);
 }
+
+TEST_CASE("header: Auto item greyed with a tooltip when the sink has no inputs")
+{
+    Fix f;
+    f.bar.setModel(f.m);
+    CHECK(f.bar.listenPicker.isItemEnabled(3));
+    f.m.autoAvailable = false; f.bar.setModel(f.m);
+    CHECK_FALSE(f.bar.listenPicker.isItemEnabled(3));
+    CHECK(f.bar.listenPicker.getTooltip().contains("Auto needs a virtual output like BlackHole"));
+    f.m.autoAvailable = true; f.bar.setModel(f.m);
+    CHECK(f.bar.listenPicker.isItemEnabled(3));
+}

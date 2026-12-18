@@ -25,6 +25,9 @@ public:
         content.inspector.setMicModel(m.devices, m.micUid, m.sinkUid);
         content.inspector.setOutputModel(m);
     }
+    void setOutputNote(const juce::String& s) { content.inspector.setOutputNote(s); }
+    void setSinkHandlers(std::function<void(juce::String)> sink, std::function<void(int)> ch)
+    { content.inspector.onSinkChanged = std::move(sink); content.inspector.onSinkChannelChanged = std::move(ch); }
     void setMicChangedHandler(std::function<void(juce::String)> f) { content.inspector.onMicChanged = std::move(f); }
     micchain::HeaderBar& header() { return content.header; }
     void closeButtonPressed() override { setVisible(false); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q

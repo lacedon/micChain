@@ -153,3 +153,27 @@ TEST_CASE("sinkCandidates / channelPairLabels")
     CHECK(channelPairLabels(5) == juce::StringArray{ "1-2", "3-4", "5" });
     CHECK(channelPairLabels(16).size() == 8);
 }
+
+TEST_CASE("autoAvailable / sinkWarning / resolveSink")
+{
+    const auto hp = dev("hp", "Headphones", 0, 2);
+    const std::vector<mac::DeviceInfo> all { bh, micA, hp };
+    CHECK(autoAvailable(all, "bh"));            // has inputs: other apps can read it
+    CHECK_FALSE(autoAvailable(all, "hp"));      // real output
+    CHECK_FALSE(autoAvailable(all, "gone"));
+    CHECK_FALSE(autoAvailable(all, ""));
+
+    CHECK(sinkWarning(all, "bh", false).isEmpty());
+    CHECK(sinkWarning(all, "hp", false) == "Output goes to a real device - watch for feedback if the mic can hear it");
+    CHECK(sinkWarning(all, "bh", true) == "Bluetooth output adds latency to the main path");
+    const auto both = sinkWarning(all, "hp", true);
+    CHECK(both.contains("feedback")); CHECK(both.contains("Bluetooth"));
+    CHECK(sinkWarning(all, "gone", false).isEmpty());
+
+    CHECK(resolveSink(all, "hp", "A") == "hp");
+    CHECK(resolveSink(all, "", "A") == "bh");
+    CHECK(resolveSink(all, "gone", "A") == "bh");
+    CHECK(resolveSink(all, "A", "A") == "bh");      // no outputs
+    CHECK(resolveSink(all, "hp", "hp") == "bh");    // is the mic
+    CHECK(resolveSink({ micA }, "", "A").isEmpty());
+}

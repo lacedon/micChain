@@ -51,6 +51,31 @@ std::vector<mac::DeviceInfo> sinkCandidates(const std::vector<mac::DeviceInfo>& 
     return r;
 }
 
+bool autoAvailable(const std::vector<mac::DeviceInfo>& all, const juce::String& sinkUid)
+{
+    for (auto& d : all) if (d.uid == sinkUid) return d.numInputChannels > 0;
+    return false;
+}
+
+juce::String sinkWarning(const std::vector<mac::DeviceInfo>& all, const juce::String& sinkUid, bool bluetooth)
+{
+    juce::StringArray w;
+    for (auto& d : all)
+        if (d.uid == sinkUid)
+        {
+            if (d.numInputChannels <= 0) w.add("Output goes to a real device - watch for feedback if the mic can hear it");
+            if (bluetooth) w.add("Bluetooth output adds latency to the main path");
+        }
+    return w.joinIntoString(" | ");
+}
+
+juce::String resolveSink(const std::vector<mac::DeviceInfo>& all, const juce::String& preferred, const juce::String& micUid)
+{
+    for (auto& d : all) if (d.uid == preferred && preferred.isNotEmpty() && d.numOutputChannels > 0 && d.uid != micUid) return d.uid;
+    for (auto& d : all) if (isBlackHole(d)) return d.uid;
+    return {};
+}
+
 juce::StringArray channelPairLabels(int n)
 {
     juce::StringArray r;

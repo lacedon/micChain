@@ -9,13 +9,13 @@ Real-time mic processor for macOS, inspired by Audio Hijack. The mic signal goes
 | 1 | Stack | C++20, JUCE 8, CMake, macOS 13+, Apple Silicon |
 | 2 | Modularity | Built-in C++ nodes, plus hosting of AU/VST3 plugins |
 | 3 | Graph | Linear chain shown as visual nodes: drag to reorder, bypass, click to edit |
-| 4 | Device bridging | The app creates a **private CoreAudio aggregate device**: mic is clock master, BlackHole has drift correction |
+| 4 | Device bridging | The app creates a **private CoreAudio aggregate device**: mic is clock master, the sink (BlackHole by default, user-selectable) has drift correction |
 | 5 | Limiter | Zero latency by default (fast attack + soft clip); optional 0–3 ms lookahead |
 | 6 | EQ | 6-band parametric (low cut, low shelf, 3× bell, high shelf); draggable curve; zero-latency biquads |
 | 7 | App mode | Window + menu bar icon; audio keeps running when the window closes; optional launch at login |
 | 8 | Metering | In/out meters on every node, gain-reduction meters on gate/comp/limiter; optional headphone monitor |
 | 9 | Persistence | Auto-save the current chain + named whole-chain presets (XML) |
-| 10 | Format | Mono, 48 kHz, 64–128 sample buffer; output copied to both BlackHole channels |
+| 10 | Format | Mono, 48 kHz, 64–128 sample buffer; output copied to the chosen sink channel pair (default BlackHole 1-2) |
 | 11 | License | Personal / GPLv3, ad-hoc signing |
 
 ## Latency budget (target < 10 ms, mic in → BlackHole out)
@@ -61,6 +61,8 @@ Every node is a `juce::AudioProcessor`, so built-in nodes and hosted plugins are
 - Create it with `AudioHardwareCreateAggregateDevice`: `kAudioAggregateDeviceIsPrivateKey = 1` (it dies with the process), mic as master sub-device, BlackHole (+ headphones when monitoring is on) with drift compensation.
 - JUCE opens it through `AudioDeviceManager` by its UID. Request 48 kHz and the chosen buffer size.
 - Listen to `kAudioHardwarePropertyDevices` and the sub-devices' `IsAlive`. Rebuild the aggregate on hot-plug or sleep/wake, and show the state in the menu bar.
+- Sink: selectable output device + channel pair, saved as `sinkDeviceUid`/`sinkChannel`. A missing/unusable sink falls back to BlackHole without rewriting the preference. Real outputs (no input channels) get a feedback warning, Bluetooth sinks a latency warning.
+- Auto listen follows the active sink and is available only if the sink has input channels (per device) so other apps can read it; otherwise it behaves as On (saved mode kept) and the Auto items are greyed.
 - Monitor output: a separate monitor level, muted by default. Bluetooth headphones only add latency to the monitor path, not the BlackHole path. Warn the user if they pick Bluetooth headphones.
 
 ## Built-in DSP nodes
@@ -76,7 +78,7 @@ Every node is a `juce::AudioProcessor`, so built-in nodes and hosted plugins are
 Default chain: Gain → Gate → EQ → Compressor → Limiter.
 
 ## UI
-- **NodeCanvas:** custom `juce::Component`, a horizontal chain of node tiles plus source/sink tiles (Mic, BlackHole, Monitor). Each tile shows a mini in/out meter and a GR bar. Drag a tile to reorder; click it to open the inspector (built-in) or the plugin's editor window (hosted); there's a bypass toggle per tile; use the "+" button between tiles to insert a node from the registry or the scanned plugin list.
+- **NodeCanvas:** custom `juce::Component`, a horizontal chain of node tiles plus source/sink tiles (Mic, Output = the selected sink, named after its device, Monitor). Each tile shows a mini in/out meter and a GR bar. Drag a tile to reorder; click it to open the inspector (built-in) or the plugin's editor window (hosted); there's a bypass toggle per tile; use the "+" button between tiles to insert a node from the registry or the scanned plugin list.
 - **Inspector panel:** sliders and knobs bound to the APVTS. The EQ uses a draggable-handle curve editor.
 - **Header:** device pickers, buffer size, total latency readout, CPU load, preset menu.
 - **Menu bar:** on/off, preset switch, open window, quit. Launch at login via `SMAppService`.

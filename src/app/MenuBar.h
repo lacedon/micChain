@@ -12,6 +12,7 @@ struct TrayState
     juce::StringArray presets;
     juce::String currentPreset;
     bool launchAtLogin = false;
+    bool autoAvailable = true; // sink has inputs (see autoAvailable())
 };
 
 struct TrayItem

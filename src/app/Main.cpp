@@ -35,7 +35,7 @@ public:
         setupHeader();
         applyStatus(start());
         watcher = std::make_unique<micchain::mac::DeviceWatcher>([this] { onDevicesChanged(); });
-        if (mode == micchain::ListenMode::Auto) startConsumerWatcher();
+        if (autoOn()) startConsumerWatcher();
         if (aggregate != nullptr) watcher->watchSubDevices(micchain::mac::objectIdsForUids({ active.inputUid.toStdString(), active.sinkUid.toStdString() }));
         tray = std::make_unique<micchain::mac::StatusItem>([this] { return trayState(); },
                                                            [this](int id, juce::String preset) { onTrayChoice(id, preset); });
@@ -60,6 +60,7 @@ private:
     {
         micchain::TrayState s;
         s.mode = mode;
+        s.autoAvailable = autoOk;
         s.status = running ? "Running" : trayStatus;
         s.presets = store.presetNames();
         s.currentPreset = currentPreset;
@@ -105,7 +106,7 @@ private:
     {
         engine.collectGarbage();
         const auto now = juce::Time::getMillisecondCounter();
-        if (mode == micchain::ListenMode::Auto && now - lastAutoTick >= 500) { lastAutoTick = now; feedAuto(); }
+        if (autoOn() && now - lastAutoTick >= 500) { lastAutoTick = now; feedAuto(); }
     }
 
     void applyStatus(const juce::String& status)
@@ -116,14 +117,35 @@ private:
         trayStatus = running ? "Running" : status;
     }
 
-    bool presetsUsable() const { return running || (mode != micchain::ListenMode::On && autoSaver != nullptr); }
+    bool presetsUsable() const { return running || (eff() != micchain::ListenMode::On && autoSaver != nullptr); }
+
+    // Auto only works when the sink's input can be read by other apps; otherwise it behaves as On (saved mode untouched).
+    bool autoOn() const { return mode == micchain::ListenMode::Auto && autoOk; }
+    micchain::ListenMode eff() const { return autoOn() || mode != micchain::ListenMode::Auto ? mode : micchain::ListenMode::On; }
+    juce::String currentSinkUid(const std::vector<micchain::mac::DeviceInfo>& devs) const
+    {
+        return micchain::resolveSink(devs, sinkPref, preferredUid.isNotEmpty() ? preferredUid : active.inputUid); // preference, not `active`: it lags a change
+    }
+    // Recomputes autoOk; on a flip while mode == Auto, switches between waiting-for-consumer and plain On.
+    void reevaluateAuto()
+    {
+        const auto devs = micchain::mac::listDevices();
+        const bool ok = micchain::autoAvailable(devs, currentSinkUid(devs));
+        if (ok == autoOk) return;
+        autoOk = ok;
+        if (mode != micchain::ListenMode::Auto) return;
+        autoListen.reset();
+        consumer = false;
+        if (ok) { stop(); applyStatus(autoWaiting); startConsumerWatcher(); }
+        else { consumerWatcher.reset(); rebuild(); }
+    }
 
     // Off fully releases the mic (callback removed, device closed, aggregate destroyed); On re-runs the normal bring-up; Auto holds the mic
     // only while another app reads BlackHole. Chain/engine untouched.
     void setMode(micchain::ListenMode wanted)
     {
         using micchain::ListenMode;
-        if (wanted == mode) return;
+        if (wanted == mode || (wanted == ListenMode::Auto && !autoOk)) return;
         mode = wanted;
         if (autoSaver != nullptr) autoSaver->setListenMode(mode);
         autoListen.reset();
@@ -138,8 +160,7 @@ private:
 
     void startConsumerWatcher()
     {
-        juce::String uid;
-        for (auto& d : micchain::mac::listDevices()) if (d.name.contains("BlackHole")) { uid = d.uid; break; }
+        const auto uid = currentSinkUid(micchain::mac::listDevices()); // Auto follows the active sink
         if (consumerWatcher != nullptr && uid == consumerUid) return;
         consumerUid = uid;
         consumerWatcher = std::make_unique<micchain::mac::ConsumerWatcher>(uid.toStdString(), [this](bool c)
@@ -159,7 +180,7 @@ private:
     void feedAuto()
     {
         using micchain::AutoListen;
-        if (mode != micchain::ListenMode::Auto) return;
+        if (!autoOn()) return;
         const auto out = autoListen.update(consumer, (juce::int64) juce::Time::getMillisecondCounter());
         if (out.action == AutoListen::Action::Start) rebuild();
         else if (out.action == AutoListen::Action::Stop) { stop(); applyStatus(autoWaiting); }
@@ -176,13 +197,19 @@ private:
             for (auto& d : m.devices) if (micchain::mac::isBluetooth(d.uid)) m.bluetoothUids.push_back(d.uid);
             m.micUid = preferredUid.isNotEmpty() ? preferredUid : active.inputUid;
             m.monitorUid = monitorUid;
-            m.sinkUid = active.sinkUid; // TODO next task: preferred sink + channel
+            m.sinkUid = currentSinkUid(m.devices);
+            m.sinkChannel = sinkChannel;
+            m.autoAvailable = micchain::autoAvailable(m.devices, m.sinkUid);
             m.monitorGainDb = juce::jmax(-60.f, monitorDb);
             m.bufferSize = bufferSize;
             m.latency = lat;
             m.latency.nodeLatencySamples = controller.totalLatencySamples();
             m.cpu = deviceManager.getCpuUsage();
+            const auto warn = micchain::sinkWarning(m.devices, m.sinkUid, micchain::mac::isBluetooth(m.sinkUid));
+            const juce::String autoNote = mode == micchain::ListenMode::Auto && !autoOk ? "Auto needs a virtual output like BlackHole - running as On" : "";
             m.status = statusText;
+            for (auto& extra : { autoNote, warn }) if (extra.isNotEmpty()) m.status << " | " << extra;
+            window->setOutputNote((autoNote.isNotEmpty() && warn.isNotEmpty() ? autoNote + "\n" : autoNote) + warn);
             m.listenMode = mode;
             window->setModel(m);
             return m;
@@ -195,6 +222,9 @@ private:
         };
         window->setMicChangedHandler(h.onMicChanged); // Mic tile's inspector panel uses the same handler
         h.onListenModeChanged = [this](micchain::ListenMode m) { setMode(m); };
+        h.onSinkChanged = [this](juce::String uid) { setSink(uid); };
+        h.onSinkChannelChanged = [this](int c) { setSinkChannel(c); };
+        window->setSinkHandlers(h.onSinkChanged, h.onSinkChannelChanged);
         h.onMonitorChanged = [this](juce::String uid) { setMonitorDevice(uid); };
         h.onMonitorGainChanged = [this](float db) { setMonitorGainDb(db); };
         h.onBufferSizeChanged = [this](int n)
@@ -204,6 +234,20 @@ private:
             if (running) { stop(); onDevicesChanged(); } // stop() clears `active`, so the decision path rebuilds with the new size
         };
         h.refresh();
+    }
+
+    void setSink(const juce::String& uid)
+    {
+        sinkPref = uid;
+        if (autoSaver != nullptr) autoSaver->setSinkDeviceUid(uid);
+        reevaluateAuto();
+        onDevicesChanged(); // decision path rebuilds if the sink differs; the preference survives fallbacks
+    }
+    void setSinkChannel(int c)
+    {
+        sinkChannel = juce::jmax(0, c);
+        if (autoSaver != nullptr) autoSaver->setSinkChannel(sinkChannel);
+        if (running) { stop(); onDevicesChanged(); } // routing is fixed at bring-up; a rebuild is the simplest correct re-apply
     }
 
     micchain::DeviceSnapshot snapshot() { return { micchain::mac::listDevices(), micchain::mac::findDefaultInputUid() }; }
@@ -217,9 +261,12 @@ private:
         if (saved.hasProperty("bufferSize")) bufferSize = (int) saved["bufferSize"] == 128 ? 128 : 64;
         if (saved.hasProperty("monitorGainDb")) monitorDb = (float) (double) saved["monitorGainDb"];
         engine.setMonitorGain(juce::Decibels::decibelsToGain(monitorDb, -60.f));
+        sinkPref = saved["sinkDeviceUid"].toString();
+        sinkChannel = juce::jmax(0, (int) saved["sinkChannel"]);
         mode = listenModeFromSaved(saved);
-        if (!shouldBringUp(mode)) { initChain(preferredUid); return mode == ListenMode::Auto ? autoWaiting : juce::String("Stopped (mic released)"); } // never opens the mic
-        const auto action = decideDevices(snapshot(), { preferredUid, monitorUid }, {});
+        { const auto devs = mac::listDevices(); autoOk = autoAvailable(devs, resolveSink(devs, sinkPref, preferredUid)); }
+        if (!shouldBringUp(eff())) { initChain(preferredUid); return mode == ListenMode::Auto ? autoWaiting : juce::String("Stopped (mic released)"); } // never opens the mic
+        const auto action = decideDevices(snapshot(), { preferredUid, monitorUid, sinkPref }, {});
         if (action.kind == Action::Kind::Stop) return "Error: " + action.errorText;
         auto status = bringUp(action);
         if (!status.startsWith("Running")) return status;
@@ -239,14 +286,15 @@ private:
         if (!openAggregate(deviceManager, *aggregate, 48000.0, bufferSize, err)) { stop(); return "Error: " + err; }
 
         int micIn = 0, micOut = 0, sinkOut = 0, monOut = 0;
+        juce::String sinkName;
         for (auto& d : mac::listDevices())
         {
             if (d.uid == action.inputUid) { micIn = d.numInputChannels; micOut = d.numOutputChannels; }
-            if (d.uid == action.sinkUid) sinkOut = d.numOutputChannels;
+            if (d.uid == action.sinkUid) { sinkOut = d.numOutputChannels; sinkName = d.name; }
             if (d.uid == action.monitorUid) monOut = d.numOutputChannels;
         }
         auto* dev = deviceManager.getCurrentAudioDevice();
-        const auto routing = computeRouting(micIn, micOut, sinkOut, monOut);
+        const auto routing = computeRouting(micIn, micOut, sinkOut, monOut, sinkChannel);
         const int activeOut = dev->getActiveOutputChannels().countNumberOfSetBits();
         if (routing.inputChannel < 0 || routing.outputChannels.empty()
             || routing.outputChannels.back() >= activeOut
@@ -266,7 +314,7 @@ private:
         auto in = mac::queryLatency(action.inputUid, true), out = mac::queryLatency(action.sinkUid, false);
         l.inputDeviceLatency = in.latency; l.inputSafetyOffset = in.safetyOffset;
         l.outputDeviceLatency = out.latency; l.outputSafetyOffset = out.safetyOffset;
-        return "Running: mic -> BlackHole, " + juce::String(l.sampleRate / 1000.0, 1) + " kHz, buffer "
+        return "Running: mic -> " + sinkName + ", " + juce::String(l.sampleRate / 1000.0, 1) + " kHz, buffer "
                + juce::String(l.bufferSize) + (l.bufferSize != bufferSize ? " (requested " + juce::String(bufferSize) + ")" : "")
                + " | computed >= " + juce::String(l.totalMs(), 2) + " ms (excludes aggregate drift-correction latency)"
                + (l.overBudget() ? " (OVER 10 ms)" : "")
@@ -274,8 +322,9 @@ private:
     }
     void onDevicesChanged()
     {
+        reevaluateAuto();
         if (mode == micchain::ListenMode::Off) return; // Off: keep the mic released, don't auto-rebuild
-        if (mode == micchain::ListenMode::Auto)
+        if (autoOn())
         {
             startConsumerWatcher(); // BlackHole may have appeared/changed
             if (autoListen.state() == micchain::AutoListen::State::Idle) return; // released until a consumer shows up
@@ -287,14 +336,14 @@ private:
         using namespace micchain;
         const bool woke = watcher->takeWoke(); // after sleep the aggregate may be dead even if it still reports alive
         active.aggregateAlive = aggregate != nullptr && !woke && mac::deviceIsAlive(aggregate->audioObjectId());
-        const auto action = decideDevices(snapshot(), { preferredUid, monitorUid }, active);
+        const auto action = decideDevices(snapshot(), { preferredUid, monitorUid, sinkPref }, active);
         if (action.kind == Action::Kind::None) return;
         stop();
         if (action.kind == Action::Kind::Stop) { applyStatus("Error: " + action.errorText); return; }
         const auto status = bringUp(action);
         applyStatus(status);
         if (status.startsWith("Running") && autoSaver == nullptr) initChain(action.inputUid);
-        if (mode == micchain::ListenMode::Auto && !running && !status.startsWith("Error")) applyStatus(autoWaiting);
+        if (autoOn() && !running && !status.startsWith("Error")) applyStatus(autoWaiting);
     }
     void initChain(const juce::String& fallbackUid)
     {
@@ -304,6 +353,8 @@ private:
         if (!restored || controller.size() == 0) controller.loadDefault();
         autoSaver = std::make_unique<micchain::AutoSaver>(controller, store);
         autoSaver->setMonitorDeviceUid(monitorUid);
+        autoSaver->setSinkDeviceUid(sinkPref);
+        autoSaver->setSinkChannel(sinkChannel);
         if (saved.hasProperty("bufferSize")) autoSaver->setBufferSize(bufferSize);
         if (saved.hasProperty("monitorGainDb")) autoSaver->setMonitorGainDb(monitorDb);
         // Keep the saved device even if it is currently missing (fallback must not overwrite the preference).
@@ -328,6 +379,9 @@ private:
     juce::uint32 lastAutoTick = 0;
     std::unique_ptr<micchain::mac::ConsumerWatcher> consumerWatcher;
     juce::String trayStatus, currentPreset, preferredUid, monitorUid;
+    juce::String sinkPref; // saved output preference; empty = BlackHole. Never rewritten by fallbacks
+    int sinkChannel = 0;
+    bool autoOk = true;    // active sink has inputs (autoAvailable)
     int bufferSize = 64;
     micchain::LatencyInputs lat;
     juce::String statusText;

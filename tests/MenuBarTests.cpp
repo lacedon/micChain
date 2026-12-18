@@ -88,3 +88,12 @@ TEST_CASE("tray menu: stopped status shows in the first row")
     TrayState s; s.status = "Stopped (mic released)";
     CHECK(buildTrayMenuModel(s)[0].label == "Stopped (mic released)");
 }
+
+TEST_CASE("tray menu: Auto item is disabled when the sink is not a loopback device")
+{
+    TrayState s;
+    CHECK(find(buildTrayMenuModel(s), TrayId::listenAuto)->enabled);
+    s.autoAvailable = false;
+    CHECK_FALSE(find(buildTrayMenuModel(s), TrayId::listenAuto)->enabled);
+    CHECK(find(buildTrayMenuModel(s), TrayId::listenOn)->enabled);
+}

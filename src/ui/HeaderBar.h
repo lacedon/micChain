@@ -42,6 +42,7 @@ public:
         double cpu = 0.0;                           // fraction
         juce::String status;
         ListenMode listenMode = ListenMode::On;
+        bool autoAvailable = true;                  // false greys the "Auto" item
     };
     HeaderBar();
     ~HeaderBar() override;

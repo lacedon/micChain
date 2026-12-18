@@ -35,6 +35,13 @@ Action decideDevices(const DeviceSnapshot& now, const Wanted& wanted, const Acti
 
 // Output-capable devices except the mic (for the sink picker).
 std::vector<mac::DeviceInfo> sinkCandidates(const std::vector<mac::DeviceInfo>& all, const juce::String& micUid);
+// Auto listen only makes sense when other apps can read the sink: it has input channels (BlackHole/Loopback yes, speakers no).
+// shortcut: per device, not per channel pair; upgrade if a device exposes inputs unrelated to its outputs.
+bool autoAvailable(const std::vector<mac::DeviceInfo>& all, const juce::String& sinkUid);
+// Status/inspector warning for the sink ("" = none): real output without inputs -> feedback hint; Bluetooth -> latency hint; both joined by " | ".
+juce::String sinkWarning(const std::vector<mac::DeviceInfo>& all, const juce::String& sinkUid, bool bluetooth);
+// The sink decideDevices would pick ignoring mic fallback: preferred if output-capable and not the mic, else first "BlackHole", else "".
+juce::String resolveSink(const std::vector<mac::DeviceInfo>& all, const juce::String& preferred, const juce::String& micUid);
 // {"1-2","3-4",...}; an odd last channel is labelled alone ("5").
 juce::StringArray channelPairLabels(int numOutputChannels);
 }
