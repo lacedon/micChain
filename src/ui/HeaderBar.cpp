@@ -12,7 +12,10 @@ HeaderBar::HeaderBar()
     monitorPicker.onChange = [this] { const auto i = monitorPicker.getSelectedItemIndex(); if (onMonitorChanged && i >= 0 && i < monitorUids.size()) onMonitorChanged(monitorUids[i]); };
     monitorSlider.onValueChange = [this] { if (onMonitorGainChanged) onMonitorGainChanged((float) monitorSlider.getValue()); };
     bufferPicker.onChange = [this] { if (onBufferSizeChanged) onBufferSizeChanged(bufferPicker.getText().getIntValue()); };
-    for (auto* c : std::initializer_list<juce::Component*> { &micPicker, &monitorPicker, &bufferPicker, &monitorSlider, &latencyLabel, &cpuLabel, &statusLabel, &presetsButton, &scanButton })
+    listenButton.setTitle("Listening on/off");
+    listenButton.setTooltip("Turn listening on/off. Off releases the microphone.");
+    listenButton.onClick = [this] { if (onListenChanged) onListenChanged(!listening); };
+    for (auto* c : std::initializer_list<juce::Component*> { &micPicker, &monitorPicker, &bufferPicker, &monitorSlider, &latencyLabel, &cpuLabel, &statusLabel, &presetsButton, &scanButton, &listenButton })
         addAndMakeVisible(*c);
     startTimerHz(4);
 }
@@ -47,12 +50,16 @@ void HeaderBar::setModel(const Model& m)
                             + " samples @ " + juce::String(in.sampleRate / 1000.0, 1) + " kHz");
     cpuLabel.setText(formatCpu(m.cpu), juce::dontSendNotification);
     statusLabel.setText(m.status, juce::dontSendNotification);
+    listening = m.listening;
+    listenButton.setButtonText(juce::String(juce::CharPointer_UTF8(m.listening ? "\xe2\x97\x8f Listening" : "\xe2\x97\x8b Off")));
+    listenButton.setColour(juce::TextButton::buttonColourId, m.listening ? juce::Colours::darkgreen : juce::Colours::darkgrey);
 }
 void HeaderBar::refresh() { if (pollModel) setModel(pollModel()); }
 void HeaderBar::resized()
 {
     auto b = getLocalBounds().reduced(2);
     auto row1 = b.removeFromTop(b.getHeight() / 2), row2 = b;
+    listenButton.setBounds(row1.removeFromLeft(120).reduced(2));
     presetsButton.setBounds(row1.removeFromRight(90).reduced(2));
     scanButton.setBounds(row1.removeFromRight(120).reduced(2));
     statusLabel.setBounds(row1);

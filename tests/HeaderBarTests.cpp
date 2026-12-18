@@ -11,8 +11,8 @@ namespace
 {
 struct Calls
 {
-    std::vector<juce::String> mic, mon; std::vector<float> gain; std::vector<int> buf;
-    int total() const { return (int) (mic.size() + mon.size() + gain.size() + buf.size()); }
+    std::vector<juce::String> mic, mon; std::vector<float> gain; std::vector<int> buf; std::vector<bool> listen;
+    int total() const { return (int) (mic.size() + mon.size() + gain.size() + buf.size() + listen.size()); }
 };
 struct Fix
 {
@@ -23,6 +23,7 @@ struct Fix
         bar.onMonitorChanged = [this](juce::String u) { c.mon.push_back(u); };
         bar.onMonitorGainChanged = [this](float d) { c.gain.push_back(d); };
         bar.onBufferSizeChanged = [this](int n) { c.buf.push_back(n); };
+        bar.onListenChanged = [this](bool on) { c.listen.push_back(on); };
         m.devices = { { "MIC-1", "USB Mic", 1, 0 }, { "BH", "BlackHole 2ch", 2, 2 }, { "SPK", "Speakers", 0, 2 },
                       { "HP-BT", "AirPods", 1, 2 }, { "MIC-2", "Scarlett", 2, 2 } };
         m.bluetoothUids = { "HP-BT" };
@@ -158,4 +159,19 @@ TEST_CASE("header: latency readout drops when the limiter is bypassed (poll path
     c.setBypassed(id, false);
     f.bar.refresh();
     CHECK(f.bar.latencyLabel.getText() == before);
+}
+
+TEST_CASE("header: listen toggle mirrors the model and fires the opposite state on click")
+{
+    Fix f;
+    f.m.listening = true; f.bar.setModel(f.m);
+    CHECK(f.bar.listenButton.getButtonText() == juce::String(juce::CharPointer_UTF8("\xe2\x97\x8f Listening")));
+    CHECK(f.bar.listenButton.getTitle().isNotEmpty());
+    CHECK(f.c.total() == 0);
+    f.bar.listenButton.onClick();
+    REQUIRE(f.c.listen.size() == 1); CHECK_FALSE(f.c.listen[0]);
+    f.m.listening = false; f.bar.setModel(f.m);
+    CHECK(f.bar.listenButton.getButtonText() == juce::String(juce::CharPointer_UTF8("\xe2\x97\x8b Off")));
+    f.bar.listenButton.onClick();
+    REQUIRE(f.c.listen.size() == 2); CHECK(f.c.listen[1]);
 }

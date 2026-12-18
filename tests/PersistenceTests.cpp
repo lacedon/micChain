@@ -507,3 +507,17 @@ TEST_CASE("autosaver: bufferSize is written to the root and round-trips; omitted
     Fix b; juce::StringArray w;
     CHECK(restore(b.c, a.store.loadCurrent(), w)); // extra root property is accepted
 }
+
+TEST_CASE("autosaver: processingEnabled round-trips; omitted until set")
+{
+    AsFix a;
+    {
+        AutoSaver s(a.f.c, a.store, 500);
+        s.tick(0); s.setBufferSize(64); s.tick(10); s.tick(600);
+        CHECK_FALSE(a.store.loadCurrent().hasProperty("processingEnabled"));
+        s.setProcessingEnabled(false); s.tick(700); s.tick(1300);
+        CHECK_FALSE((bool) a.store.loadCurrent()["processingEnabled"]);
+        s.setProcessingEnabled(true); s.tick(1400); s.tick(2000);
+        CHECK((bool) a.store.loadCurrent()["processingEnabled"]);
+    }
+}

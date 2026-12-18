@@ -62,3 +62,12 @@ TEST_CASE("tray NSMenu: no presets greys out the submenu")
     CHECK(d.contains("Presets [disabled]"));
     CHECK_FALSE(d.contains("Processing On [on]"));
 }
+
+TEST_CASE("tray menu: Processing item mirrors listen state and stays enabled when off")
+{
+    TrayState s; s.status = "Stopped (mic released)";
+    auto m = buildTrayMenuModel(s);
+    CHECK(m[0].label == "Stopped (mic released)");
+    CHECK_FALSE(find(m, TrayId::processing)->ticked);
+    CHECK(find(m, TrayId::processing)->enabled);
+}

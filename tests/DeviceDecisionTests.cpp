@@ -80,3 +80,16 @@ TEST_CASE("decideDevices: optional monitor")
         CHECK(a.monitorUid == r.monOut);
     }
 }
+
+TEST_CASE("listen mode: only On brings devices up; saved flag defaults to On")
+{
+    CHECK(shouldBringUp(ListenMode::On));
+    CHECK_FALSE(shouldBringUp(ListenMode::Off));
+    juce::ValueTree t("Preset");
+    CHECK(listenModeFromSaved(t) == ListenMode::On);
+    t.setProperty("processingEnabled", false, nullptr);
+    CHECK(listenModeFromSaved(t) == ListenMode::Off);
+    t.setProperty("processingEnabled", true, nullptr);
+    CHECK(listenModeFromSaved(t) == ListenMode::On);
+    CHECK(listenModeFromSaved({}) == ListenMode::On);
+}

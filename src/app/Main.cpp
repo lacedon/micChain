@@ -54,8 +54,8 @@ private:
     micchain::TrayState trayState()
     {
         micchain::TrayState s;
-        s.processing = processing;
-        s.status = !running ? trayStatus : processing ? "Running" : "Stopped";
+        s.processing = shouldBringUp(mode);
+        s.status = running ? "Running" : trayStatus;
         s.presets = store.presetNames();
         s.currentPreset = currentPreset;
         s.launchAtLogin = micchain::mac::loginItemEnabled();
@@ -66,18 +66,13 @@ private:
         using namespace micchain;
         if (id == TrayId::quit) quit();
         else if (id == TrayId::open) window->showWindow();
-        else if (id == TrayId::processing && running)
-        {
-            processing = !processing;
-            if (processing) deviceManager.addAudioCallback(&engine);
-            else deviceManager.removeAudioCallback(&engine);
-        }
+        else if (id == TrayId::processing) setProcessing(!shouldBringUp(mode));
         else if (id == TrayId::login)
         {
             const auto err = mac::setLoginItemEnabled(!mac::loginItemEnabled());
             if (err.isNotEmpty()) juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "MicChain", "Launch at login failed: " + err);
         }
-        else if (preset.isNotEmpty() && running)
+        else if (preset.isNotEmpty() && presetsUsable())
         {
             juce::StringArray warnings;
             if (restore(controller, store.loadPreset(preset), warnings)) currentPreset = preset;
@@ -105,8 +100,21 @@ private:
     {
         running = status.startsWith("Running");
         statusText = status;
-        window->setPresetsEnabled(running);
+        window->setPresetsEnabled(presetsUsable());
         trayStatus = running ? "Running" : status;
+    }
+
+    bool presetsUsable() const { return running || (mode == micchain::ListenMode::Off && autoSaver != nullptr); }
+
+    // Off fully releases the mic (callback removed, device closed, aggregate destroyed); On re-runs the normal bring-up. Chain/engine untouched.
+    void setProcessing(bool on)
+    {
+        const auto wanted = on ? micchain::ListenMode::On : micchain::ListenMode::Off;
+        if (wanted == mode) return;
+        mode = wanted;
+        if (autoSaver != nullptr) autoSaver->setProcessingEnabled(on);
+        if (on) rebuild();
+        else { stop(); applyStatus("Stopped (mic released)"); }
     }
 
     void setupHeader()
@@ -125,6 +133,7 @@ private:
             m.latency.nodeLatencySamples = controller.totalLatencySamples();
             m.cpu = deviceManager.getCpuUsage();
             m.status = statusText;
+            m.listening = shouldBringUp(mode);
             return m;
         };
         h.onMicChanged = [this](juce::String uid)
@@ -133,6 +142,7 @@ private:
             if (autoSaver != nullptr) autoSaver->setInputDeviceUid(uid);
             if (running) onDevicesChanged();
         };
+        h.onListenChanged = [this](bool on) { setProcessing(on); };
         h.onMonitorChanged = [this](juce::String uid) { setMonitorDevice(uid); };
         h.onMonitorGainChanged = [this](float db) { setMonitorGainDb(db); };
         h.onBufferSizeChanged = [this](int n)
@@ -155,12 +165,14 @@ private:
         if (saved.hasProperty("bufferSize")) bufferSize = (int) saved["bufferSize"] == 128 ? 128 : 64;
         if (saved.hasProperty("monitorGainDb")) monitorDb = (float) (double) saved["monitorGainDb"];
         engine.setMonitorGain(juce::Decibels::decibelsToGain(monitorDb, -60.f));
+        mode = listenModeFromSaved(saved);
+        if (!shouldBringUp(mode)) { initChain(preferredUid); return "Stopped (mic released)"; } // never opens the mic
         const auto action = decideDevices(snapshot(), { preferredUid, monitorUid }, {});
         if (action.kind == Action::Kind::Stop) return "Error: " + action.errorText;
         auto status = bringUp(action);
         if (!status.startsWith("Running")) return status;
 
-        initChain(action);
+        initChain(action.inputUid);
         return status;
     }
 
@@ -191,7 +203,7 @@ private:
         auto r = routing;
         if (!r.monitorChannels.empty() && r.monitorChannels.back() >= activeOut) r.monitorChannels.clear(); // monitor didn't open: BlackHole path unaffected
         engine.setRouting(r);
-        if (processing) deviceManager.addAudioCallback(&engine); // device is running: prepares the engine with the real sr/block
+        deviceManager.addAudioCallback(&engine); // device is running: prepares the engine with the real sr/block
         active = { action.inputUid, action.blackHoleUid, true, action.monitorUid };
         if (watcher != nullptr) watcher->watchSubDevices(mac::objectIdsForUids({ action.inputUid.toStdString(), action.blackHoleUid.toStdString(), action.monitorUid.toStdString() }));
 
@@ -210,6 +222,11 @@ private:
     }
     void onDevicesChanged()
     {
+        if (!micchain::shouldBringUp(mode)) return; // Off: keep the mic released, don't auto-rebuild
+        rebuild();
+    }
+    void rebuild()
+    {
         using namespace micchain;
         const bool woke = watcher->takeWoke(); // after sleep the aggregate may be dead even if it still reports alive
         active.aggregateAlive = aggregate != nullptr && !woke && mac::deviceIsAlive(aggregate->audioObjectId());
@@ -219,9 +236,9 @@ private:
         if (action.kind == Action::Kind::Stop) { applyStatus("Error: " + action.errorText); return; }
         const auto status = bringUp(action);
         applyStatus(status);
-        if (status.startsWith("Running") && autoSaver == nullptr) initChain(action);
+        if (status.startsWith("Running") && autoSaver == nullptr) initChain(action.inputUid);
     }
-    void initChain(const micchain::Action& action)
+    void initChain(const juce::String& fallbackUid)
     {
         juce::StringArray warnings;
         const bool restored = restore(controller, saved, warnings);
@@ -232,7 +249,8 @@ private:
         if (saved.hasProperty("bufferSize")) autoSaver->setBufferSize(bufferSize);
         if (saved.hasProperty("monitorGainDb")) autoSaver->setMonitorGainDb(monitorDb);
         // Keep the saved device even if it is currently missing (fallback must not overwrite the preference).
-        autoSaver->setInputDeviceUid(restored && preferredUid.isNotEmpty() ? preferredUid : action.inputUid);
+        autoSaver->setInputDeviceUid(restored && preferredUid.isNotEmpty() ? preferredUid : fallbackUid);
+        if (!shouldBringUp(mode) || saved.hasProperty("processingEnabled")) autoSaver->setProcessingEnabled(shouldBringUp(mode));
     }
     void stop()
     {
@@ -244,7 +262,8 @@ private:
 
     std::unique_ptr<MainWindow> window;
     std::unique_ptr<micchain::mac::StatusItem> tray; // created in initialise(): the status item needs a running NSApplication
-    bool running = false, processing = true;
+    bool running = false;
+    micchain::ListenMode mode = micchain::ListenMode::On;
     juce::String trayStatus, currentPreset, preferredUid, monitorUid;
     int bufferSize = 64;
     micchain::LatencyInputs lat;

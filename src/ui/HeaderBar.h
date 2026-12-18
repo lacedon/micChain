@@ -29,6 +29,7 @@ public:
         LatencyInputs latency;                      // incl. nodeLatencySamples = live chain total
         double cpu = 0.0;                           // fraction
         juce::String status;
+        bool listening = true;                      // ListenMode::On
     };
     HeaderBar();
     ~HeaderBar() override;
@@ -39,6 +40,7 @@ public:
     std::function<void(juce::String)> onMicChanged, onMonitorChanged; // UID; monitor "" = None
     std::function<void(float)> onMonitorGainChanged;                  // dB
     std::function<void(int)> onBufferSizeChanged;
+    std::function<void(bool)> onListenChanged;                        // requested new state (true = listen)
 
     // Mic: input-capable, not BlackHole, in device order. Monitor: "None" first, then output-capable, not BlackHole, not the mic;
     // Bluetooth ones get " (Bluetooth)". Buffer: items "64", "128". Latency tooltip = breakdown.
@@ -46,10 +48,12 @@ public:
     juce::Slider monitorSlider;                     // -60..0 dB
     juce::Label latencyLabel, cpuLabel, statusLabel;
     juce::TextButton presetsButton { "Presets" }, scanButton { "Scan Plugins" };
+    juce::TextButton listenButton;                  // "● Listening" / "○ Off"
 
 private:
     void timerCallback() override { refresh(); }
     void resized() override;
+    bool listening = true;
     juce::StringArray micUids, monitorUids; // UIDs behind the picker items, by index
 };
 }
