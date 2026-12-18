@@ -53,3 +53,12 @@ TEST_CASE("routing: three-argument form has no monitor channels")
 {
     CHECK(computeRouting(1, 0, 2).monitorChannels.empty());
 }
+
+TEST_CASE("routing: sinkFirstChannel selects the pair, clamped to the sink")
+{
+    CHECK(computeRouting(1, 2, 8, 0, 2).outputChannels == std::vector<int>{ 4, 5 });
+    CHECK(computeRouting(1, 0, 3, 0, 2).outputChannels == std::vector<int>{ 2 });        // odd last -> mono
+    CHECK(computeRouting(1, 0, 2, 0, 5).outputChannels == std::vector<int>{ 0, 1 });     // out of range -> reset to 0
+    CHECK(computeRouting(1, 0, 2, 0, -1).outputChannels == std::vector<int>{ 0, 1 });
+    CHECK(computeRouting(1, 0, 4, 2, 2).monitorChannels == std::vector<int>{ 4, 5 });    // monitor after all sink channels
+}

@@ -19,6 +19,8 @@ public:
     void setBufferSize(int);                       // saved as root "bufferSize" once set
     void setProcessingEnabled(bool);               // saved as root "processingEnabled" once set
     void setListenMode(ListenMode);                // saved as root "listenMode" ("off"|"on"|"auto") once set
+    void setSinkDeviceUid(const juce::String&);    // saved as root "sinkDeviceUid" (always; empty = BlackHole default)
+    void setSinkChannel(int);                      // saved as root "sinkChannel" (0-based first channel of the pair)
     void setInputDeviceUid(const juce::String&); // included in the saved root; a change counts as a change
     // Deterministic driver; the real timer calls tick(Time::getMillisecondCounter()).
     void tick(juce::int64 nowMs);
@@ -34,7 +36,8 @@ private:
     int bufSize = 0;
     std::optional<bool> procEnabled;
     std::optional<ListenMode> listenMode;
-    juce::String monUid, uid, savedXml, seenXml;
+    int sinkCh = 0;
+    juce::String sinkUid, monUid, uid, savedXml, seenXml;
     juce::int64 changedAt = 0;
     bool changing = false;
 };

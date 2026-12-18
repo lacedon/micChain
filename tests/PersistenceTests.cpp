@@ -466,6 +466,21 @@ TEST_CASE("autosaver: monitorDeviceUid and monitorGainDb are written to the root
     Fix b; juce::StringArray w;
     REQUIRE(restore(b.c, a.store.loadCurrent(), w));
 }
+TEST_CASE("autosaver: sinkDeviceUid and sinkChannel round-trip; legacy saves read as empty/0")
+{
+    {
+        AsFix a; AutoSaver s(a.f.c, a.store, 500);
+        s.tick(0); a.f.c.remove(a.f.c.entryId(0)); s.tick(10); s.tick(510);
+        const auto t = a.store.loadCurrent();
+        CHECK(t["sinkDeviceUid"].toString().isEmpty());
+        CHECK((int) t["sinkChannel"] == 0);
+    }
+    AsFix a; AutoSaver s(a.f.c, a.store, 500);
+    s.tick(0); s.setSinkDeviceUid("SINK-1"); s.setSinkChannel(2); s.tick(10); s.tick(510);
+    const auto t = a.store.loadCurrent();
+    CHECK(t["sinkDeviceUid"].toString() == "SINK-1");
+    CHECK((int) t["sinkChannel"] == 2);
+}
 TEST_CASE("autosaver: a monitor-gain-only change is saved")
 {
     AsFix a; AutoSaver s(a.f.c, a.store, 500);

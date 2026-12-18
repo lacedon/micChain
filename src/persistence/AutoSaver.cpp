@@ -13,6 +13,8 @@ void AutoSaver::setMonitorGainDb(float db) { monDb = db; }
 void AutoSaver::setBufferSize(int n) { bufSize = n; }
 void AutoSaver::setProcessingEnabled(bool b) { procEnabled = b; }
 void AutoSaver::setListenMode(ListenMode m) { listenMode = m; }
+void AutoSaver::setSinkDeviceUid(const juce::String& u) { sinkUid = u; }
+void AutoSaver::setSinkChannel(int c) { sinkCh = c; }
 void AutoSaver::setInputDeviceUid(const juce::String& u) { uid = u; }
 juce::ValueTree AutoSaver::tree() const
 {
@@ -20,6 +22,8 @@ juce::ValueTree AutoSaver::tree() const
     if (uid.isNotEmpty()) t.setProperty("inputDeviceUid", uid, nullptr);
     if (monUid.isNotEmpty()) t.setProperty("monitorDeviceUid", monUid, nullptr);
     if (monDb) t.setProperty("monitorGainDb", *monDb, nullptr);
+    t.setProperty("sinkDeviceUid", sinkUid, nullptr);
+    t.setProperty("sinkChannel", sinkCh, nullptr);
     if (bufSize > 0) t.setProperty("bufferSize", bufSize, nullptr);
     if (procEnabled) t.setProperty("processingEnabled", *procEnabled, nullptr);
     if (listenMode) t.setProperty("listenMode", *listenMode == ListenMode::Auto ? "auto" : *listenMode == ListenMode::On ? "on" : "off", nullptr);

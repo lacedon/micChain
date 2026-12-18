@@ -19,7 +19,7 @@ inline ListenMode listenModeFromSaved(const juce::ValueTree& t)
 }
 
 struct DeviceSnapshot { std::vector<mac::DeviceInfo> devices; juce::String defaultInputUid; };
-struct Wanted { juce::String preferredInputUid, monitorUid; };                           // saved preference; empty = none
+struct Wanted { juce::String preferredInputUid, monitorUid, sinkUid; };                 // saved preference; empty = none (sink empty = BlackHole)
 struct Active { juce::String inputUid, sinkUid; bool aggregateAlive = false; juce::String monitorUid; }; // empty uids = nothing running
 
 struct Action
@@ -29,6 +29,12 @@ struct Action
     juce::String errorText;              // Stop
 };
 
-// Sink (BlackHole by default) = first device whose name contains "BlackHole". Usable input = not BlackHole, numInputChannels > 0.
+// Sink = preferred sink if present, output-capable and not the mic; else first device named "BlackHole"; else Stop("No output device").
+// Usable input = numInputChannels > 0 and not the chosen sink. Monitor must differ from mic and sink. The preference is never rewritten.
 Action decideDevices(const DeviceSnapshot& now, const Wanted& wanted, const Active& active);
+
+// Output-capable devices except the mic (for the sink picker).
+std::vector<mac::DeviceInfo> sinkCandidates(const std::vector<mac::DeviceInfo>& all, const juce::String& micUid);
+// {"1-2","3-4",...}; an odd last channel is labelled alone ("5").
+juce::StringArray channelPairLabels(int numOutputChannels);
 }

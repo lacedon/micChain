@@ -29,15 +29,15 @@ TEST_CASE("decideDevices: table")
         { "default is BlackHole -> no fallback", { { bh, micA }, "bh" }, "", none, Kind::Stop, "", "", "No microphone" },
         { "default has no inputs -> no fallback", { { bh, spk }, "spk" }, "", none, Kind::Stop, "", "", "No microphone" },
         { "no default, preferred gone -> no mic", { { bh, spk }, "" }, "A", none, Kind::Stop, "", "", "No microphone" },
-        { "BlackHole missing -> stop", { { micA }, "A" }, "A", onA, Kind::Stop, "", "", "BlackHole not found" },
-        { "BlackHole missing wins over no mic", { { spk }, "spk" }, "A", none, Kind::Stop, "", "", "BlackHole not found" },
+        { "BlackHole missing -> stop", { { micA }, "A" }, "A", onA, Kind::Stop, "", "", "No output device" },
+        { "BlackHole missing wins over no mic", { { spk }, "spk" }, "A", none, Kind::Stop, "", "", "No output device" },
         { "same pair, alive -> none", { { bh, micA }, "A" }, "A", onA, Kind::None, "", "", "" },
         { "same pair, aggregate dead -> rebuild", { { bh, micA }, "A" }, "A", deadA, Kind::Rebuild, "A", "bh", "" },
         { "on fallback, still fallback -> none", { { bh, micB }, "B" }, "A", onB, Kind::None, "", "", "" },
         { "preferred returns while on fallback -> rebuild to preferred", { { bh, micA, micB }, "B" }, "A", onB, Kind::Rebuild, "A", "bh", "" },
         { "active mic unplugged -> rebuild to default", { { bh, micB }, "B" }, "", onA, Kind::Rebuild, "B", "bh", "" },
         { "BlackHole uid changed -> rebuild", { { dev("bh2", "BlackHole 16ch", 16, 16), micA }, "A" }, "A", onA, Kind::Rebuild, "A", "bh2", "" },
-        { "empty device list -> BlackHole not found", { {}, "" }, "A", none, Kind::Stop, "", "", "BlackHole not found" },
+        { "empty device list -> BlackHole not found", { {}, "" }, "A", none, Kind::Stop, "", "", "No output device" },
     };
     for (auto& r : rows)
     {
@@ -106,4 +106,50 @@ TEST_CASE("listenModeFromSaved: listenMode wins; legacy processingEnabled still 
     t.setProperty("processingEnabled", false, nullptr);
     CHECK(listenModeFromSaved(t) == ListenMode::Off);       // legacy fallback
     CHECK_FALSE(shouldBringUp(ListenMode::Auto));           // Auto waits for a consumer
+}
+
+TEST_CASE("decideDevices: user-selectable sink")
+{
+    const auto hp = dev("hp", "Headphones", 0, 2);
+    const auto bhMic = dev("bh", "BlackHole 2ch", 2, 2);
+    const auto mon = dev("mon", "Monitor", 0, 2);
+    struct SRow { const char* name; DeviceSnapshot now; Wanted w; Active active; Kind kind; const char* in; const char* sink; const char* monOut; const char* err; };
+    const std::vector<SRow> rows {
+        { "preferred sink used", { { bh, micA, hp }, "A" }, { "", "", "hp" }, {}, Kind::Rebuild, "A", "hp", "", "" },
+        { "preferred sink missing -> BlackHole", { { bh, micA }, "A" }, { "", "", "hp" }, {}, Kind::Rebuild, "A", "bh", "", "" },
+        { "preferred sink has no outputs -> BlackHole", { { bh, micA }, "A" }, { "", "", "A" }, {}, Kind::Rebuild, "A", "bh", "", "" },
+        { "preferred sink == only mic -> BlackHole", { { bh, micA }, "A" }, { "A", "", "A" }, {}, Kind::Rebuild, "A", "bh", "", "" },
+        { "no sink at all -> stop", { { micA }, "A" }, { "", "", "" }, {}, Kind::Stop, "", "", "", "No output device" },
+        { "BlackHole may be the mic when sink is other", { { bhMic, hp }, "bh" }, { "", "", "hp" }, {}, Kind::Rebuild, "bh", "hp", "", "" },
+        { "BlackHole default mic, BlackHole is sink -> no mic", { { bhMic }, "bh" }, { "", "", "" }, {}, Kind::Stop, "", "", "", "No microphone" },
+        { "monitor == sink dropped", { { bh, micA, hp }, "A" }, { "", "hp", "hp" }, {}, Kind::Rebuild, "A", "hp", "", "" },
+        { "monitor distinct kept", { { bh, micA, hp, mon }, "A" }, { "", "mon", "hp" }, {}, Kind::Rebuild, "A", "hp", "mon", "" },
+        { "same pair alive -> none", { { bh, micA, hp }, "A" }, { "", "", "hp" }, { "A", "hp", true, "" }, Kind::None, "", "", "", "" },
+        { "preferred returns while on fallback -> rebuild", { { bh, micA, hp }, "A" }, { "", "", "hp" }, { "A", "bh", true, "" }, Kind::Rebuild, "A", "hp", "", "" },
+        { "on fallback, preferred still gone -> none", { { bh, micA }, "A" }, { "", "", "hp" }, { "A", "bh", true, "" }, Kind::None, "", "", "", "" },
+    };
+    for (auto& r : rows)
+    {
+        INFO(r.name);
+        auto a = decideDevices(r.now, r.w, r.active);
+        CHECK(a.kind == r.kind);
+        CHECK(a.inputUid == r.in);
+        CHECK(a.sinkUid == r.sink);
+        CHECK(a.monitorUid == r.monOut);
+        CHECK(a.errorText == r.err);
+    }
+}
+
+TEST_CASE("sinkCandidates / channelPairLabels")
+{
+    const auto hp = dev("hp", "Headphones", 0, 2);
+    const auto uids = [](const std::vector<mac::DeviceInfo>& v) { std::vector<juce::String> u; for (auto& d : v) u.push_back(d.uid); return u; };
+    CHECK(uids(sinkCandidates({ bh, micA, hp }, "A")) == std::vector<juce::String>{ "bh", "hp" }); // micA has no outputs
+    CHECK(uids(sinkCandidates({ bh, hp }, "hp")) == std::vector<juce::String>{ "bh" });
+    CHECK(sinkCandidates({}, "").empty());
+    CHECK(channelPairLabels(0).isEmpty());
+    CHECK(channelPairLabels(1) == juce::StringArray{ "1" });
+    CHECK(channelPairLabels(2) == juce::StringArray{ "1-2" });
+    CHECK(channelPairLabels(5) == juce::StringArray{ "1-2", "3-4", "5" });
+    CHECK(channelPairLabels(16).size() == 8);
 }

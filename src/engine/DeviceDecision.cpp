@@ -10,19 +10,30 @@ const mac::DeviceInfo* find(const DeviceSnapshot& s, const juce::String& uid)
     return nullptr;
 }
 bool isBlackHole(const mac::DeviceInfo& d) { return d.name.contains("BlackHole"); }
-bool usable(const mac::DeviceInfo* d) { return d != nullptr && !isBlackHole(*d) && d->numInputChannels > 0; }
 Action stop(const char* text) { Action a; a.kind = Action::Kind::Stop; a.errorText = text; return a; }
 }
 
 Action decideDevices(const DeviceSnapshot& now, const Wanted& wanted, const Active& active)
 {
-    const mac::DeviceInfo* sink = nullptr;
-    for (auto& d : now.devices) if (isBlackHole(d)) { sink = &d; break; }
-    if (sink == nullptr) return stop("BlackHole not found");
+    const mac::DeviceInfo* bh = nullptr;
+    for (auto& d : now.devices) if (isBlackHole(d)) { bh = &d; break; }
+    const auto* pref = find(now, wanted.sinkUid);
+    if (pref != nullptr && pref->numOutputChannels <= 0) pref = nullptr;
 
-    auto* mic = find(now, wanted.preferredInputUid);
-    if (!usable(mic)) mic = find(now, now.defaultInputUid);
-    if (!usable(mic)) return stop("No microphone");
+    const mac::DeviceInfo* sink = nullptr;
+    const mac::DeviceInfo* mic = nullptr;
+    // Try the preferred sink first; if it leaves no mic (it is the only mic), fall back to BlackHole.
+    for (auto* cand : { pref, bh })
+    {
+        if (cand == nullptr) continue;
+        auto usable = [&](const mac::DeviceInfo* d) { return d != nullptr && d != cand && d->numInputChannels > 0; };
+        auto* m = find(now, wanted.preferredInputUid);
+        if (!usable(m)) m = find(now, now.defaultInputUid);
+        if (usable(m)) { sink = cand; mic = m; break; }
+        if (sink == nullptr) sink = cand; // remember for error choice
+    }
+    if (sink == nullptr) return stop("No output device");
+    if (mic == nullptr) return stop("No microphone");
 
     // Optional: a missing/duplicate monitor is dropped, never an error.
     auto* mon = find(now, wanted.monitorUid);
@@ -31,5 +42,19 @@ Action decideDevices(const DeviceSnapshot& now, const Wanted& wanted, const Acti
     if (mic->uid == active.inputUid && sink->uid == active.sinkUid && monUid == active.monitorUid && active.aggregateAlive) return {};
     Action a; a.kind = Action::Kind::Rebuild; a.inputUid = mic->uid; a.sinkUid = sink->uid; a.monitorUid = monUid;
     return a;
+}
+
+std::vector<mac::DeviceInfo> sinkCandidates(const std::vector<mac::DeviceInfo>& all, const juce::String& micUid)
+{
+    std::vector<mac::DeviceInfo> r;
+    for (auto& d : all) if (d.numOutputChannels > 0 && d.uid != micUid) r.push_back(d);
+    return r;
+}
+
+juce::StringArray channelPairLabels(int n)
+{
+    juce::StringArray r;
+    for (int i = 1; i <= n; i += 2) r.add(i + 1 <= n ? juce::String(i) + "-" + juce::String(i + 1) : juce::String(i));
+    return r;
 }
 }

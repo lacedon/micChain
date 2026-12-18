@@ -9,6 +9,7 @@ struct Routing { int inputChannel = -1; std::vector<int> outputChannels; std::ve
 // after the mic's output channels. Returns inputChannel -1 if the mic has no inputs, and only the
 // sink channels that exist (0, 1 or 2 of them).
 Routing computeRouting(int micInputChannels, int micOutputChannels, int sinkOutputChannels,
-                       int monitorOutputChannels = 0);
+                       int monitorOutputChannels = 0, int sinkFirstChannel = 0);
+// sinkFirstChannel (0-based) picks the sink pair; clamped to the sink (no second channel -> mono; out of range -> 0).
 // monitorChannels: up to 2 indices after the sink (BlackHole by default) sub-device outputs (aggregate order input, sink, monitor).
 }
