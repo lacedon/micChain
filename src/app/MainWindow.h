@@ -17,7 +17,19 @@ public:
     void setPresetsEnabled(bool e) { content.header.presetsButton.setEnabled(e); }
     micchain::HeaderBar& header() { return content.header; }
     void closeButtonPressed() override { setVisible(false); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
-    void showWindow() { juce::Process::setDockIconVisible(true); setVisible(true); toFront(true); }
+    void showWindow()
+    {
+        juce::Process::setDockIconVisible(true);
+        // the activation policy changes asynchronously; activate once it has settled or the window opens behind other apps
+        juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainWindow>(this)]
+        {
+            if (safe == nullptr) return;
+            juce::Process::makeForegroundProcess();
+            safe->setVisible(true);
+            safe->toFront(true);
+            safe->grabKeyboardFocus();
+        });
+    }
 
 private:
     struct Content : juce::Component
