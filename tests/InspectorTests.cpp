@@ -320,3 +320,24 @@ TEST_CASE("Inspector: scrolls vertically when controls do not fit, not when they
     ins.showEntry(f.c.entryId(1));
     CHECK(ins.control("gain") != nullptr);
 }
+
+TEST_CASE("Inspector: mic panel lists input devices without BlackHole, preselects current, fires uid, refresh is silent")
+{
+    std::vector<mac::DeviceInfo> devs { { "u1", "Maono Fairy", 1, 0 }, { "bh", "BlackHole 2ch", 2, 2 }, { "spk", "Speakers", 0, 2 }, { "u2", "Scarlett", 2, 0 } };
+    Inspector ins; ins.setSize(400, 300);
+    juce::StringArray got;
+    ins.onMicChanged = [&](juce::String u) { got.add(u); };
+    ins.showMic(devs, "u2");
+    CHECK(ins.titleText() == "Editing: Microphone");
+    auto& cb = ins.micBox();
+    CHECK(cb.getNumItems() == 2);
+    CHECK(cb.getItemText(0) == "Maono Fairy");
+    CHECK(cb.getText() == "Scarlett");
+    ins.setMicModel(devs, "u1");
+    CHECK(cb.getText() == "Maono Fairy");
+    CHECK(got.isEmpty());
+    cb.setSelectedItemIndex(1, juce::sendNotificationSync);
+    CHECK(got == juce::StringArray { "u2" });
+    ins.setNode(nullptr);
+    CHECK(ins.titleText().isEmpty());
+}

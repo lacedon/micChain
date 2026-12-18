@@ -21,6 +21,8 @@ public:
     bool isMissing() const;
     void setSelected(bool);
     bool isSelected() const { return selected; }
+    void setSubtitle(const juce::String& s) { subtitleText = s; setTooltip(s); repaint(); } // second line (Mic tile: device name); tooltip = full text
+    const juce::String& subtitle() const { return subtitleText; }
     bool isFixed() const { return entryId == ChainController::invalidId; }
 
     juce::ToggleButton& bypassButton() { return bypass; }  // componentID "bypass"; syncs its toggle state from the node
@@ -46,7 +48,7 @@ public:
 
 private:
     ChainController::EntryId entryId;
-    juce::String name;
+    juce::String name, subtitleText;
     NodeBase* node;
     juce::ToggleButton bypass;
     juce::TextButton remove;

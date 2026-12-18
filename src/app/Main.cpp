@@ -183,6 +183,7 @@ private:
             m.cpu = deviceManager.getCpuUsage();
             m.status = statusText;
             m.listenMode = mode;
+            window->setMicModel(m.devices, m.micUid);
             return m;
         };
         h.onMicChanged = [this](juce::String uid)
@@ -191,6 +192,7 @@ private:
             if (autoSaver != nullptr) autoSaver->setInputDeviceUid(uid);
             if (running) onDevicesChanged();
         };
+        window->setMicChangedHandler(h.onMicChanged); // Mic tile's inspector panel uses the same handler
         h.onListenModeChanged = [this](micchain::ListenMode m) { setMode(m); };
         h.onMonitorChanged = [this](juce::String uid) { setMonitorDevice(uid); };
         h.onMonitorGainChanged = [this](float db) { setMonitorGainDb(db); };

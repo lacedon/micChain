@@ -3,6 +3,7 @@
 #include <vector>
 #include "engine/ChainController.h"
 #include "ui/EqCurveEditor.h"
+#include "ui/HeaderBar.h"
 
 namespace micchain
 {
@@ -21,6 +22,12 @@ public:
     NodeBase* node() const;
     juce::Component* control(const juce::String& paramId) const; // child with componentID == paramId, else nullptr
     EqCurveEditor* eqEditor() const;             // non-null only while showing an "eq" node
+
+    // Microphone panel (the Mic tile): picker over micCandidates(devices); user choice -> onMicChanged(uid). Replaces any node shown.
+    void showMic(const std::vector<mac::DeviceInfo>& devices, const juce::String& micUid);
+    void setMicModel(const std::vector<mac::DeviceInfo>& devices, const juce::String& micUid); // keeps the picker in sync; never fires onMicChanged
+    juce::ComboBox& micBox() { return micPicker; }
+    std::function<void(juce::String)> onMicChanged;
 
     void setRegistry(const NodeRegistry* r) { registry = r; } // optional: display names for the title
     juce::String titleText() const { return title.getText(); } // "Editing: <name>", empty with no node
@@ -48,6 +55,9 @@ private:
     std::vector<std::unique_ptr<Row>> rows;
     std::unique_ptr<EqCurveEditor> eq;
     juce::Label title;
+    juce::ComboBox micPicker;
+    juce::StringArray micUids;
+    bool micMode = false;
     juce::Viewport vp;
     juce::Component panel;
     const NodeRegistry* registry = nullptr;

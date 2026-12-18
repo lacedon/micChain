@@ -15,6 +15,9 @@ LatencyText formatLatency(const LatencyInputs& in);
 // "CPU 0.3 %": cpu is the AudioDeviceManager::getCpuUsage() fraction (0..1) x 100, 1 decimal.
 juce::String formatCpu(double cpuFraction);
 
+// Input-capable, non-BlackHole devices in device order (the mic picker list; shared by header and inspector).
+std::vector<mac::DeviceInfo> micCandidates(const std::vector<mac::DeviceInfo>& all);
+
 // Header bar. Pure view: all app state comes in via Model, all user actions leave via callbacks.
 // setModel() / refresh() update the controls WITHOUT firing any callback; only user changes fire them.
 class HeaderBar : public juce::Component, private juce::Timer
@@ -35,6 +38,8 @@ public:
     HeaderBar();
     ~HeaderBar() override;
     void setModel(const Model&);
+    const std::vector<mac::DeviceInfo>& currentDevices() const { return lastModel.devices; }
+    const juce::String& currentMicUid() const { return lastModel.micUid; }
     void refresh();                                 // calls pollModel (if set) then setModel; also called by the ~4 Hz timer
 
     std::function<Model()> pollModel;
@@ -54,6 +59,7 @@ public:
 private:
     void timerCallback() override { refresh(); }
     void resized() override;
+    Model lastModel;
     juce::StringArray micUids, monitorUids; // UIDs behind the picker items, by index
 };
 }

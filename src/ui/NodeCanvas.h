@@ -39,6 +39,9 @@ public:
     void insertFromMenu(int slot, int menuResult);    // menuResult 0 (dismissed) / out of range: no-op; else controller.insert(slot, ids()[menuResult-1])
     void dropTile(ChainController::EntryId, int xInCanvas); // controller.move(id, dropIndexForX(...)) if index differs
 
+    static constexpr ChainController::EntryId sourceEntryId = -100; // reserved id: the Mic tile
+    void setSourceName(const juce::String& micName);  // Mic tile subtitle; empty -> "No microphone"
+
     void setSelectedEntry(ChainController::EntryId); // invalidId clears; unknown id clears
     ChainController::EntryId selectedEntry() const { return selected; }
 

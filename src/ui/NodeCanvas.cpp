@@ -49,6 +49,8 @@ NodeCanvas::NodeCanvas(ChainController& c, const NodeRegistry& r) : controller(c
 {
     source = std::make_unique<NodeTile>(ChainController::invalidId, "Mic", nullptr);
     sink = std::make_unique<NodeTile>(ChainController::invalidId, "BlackHole", nullptr);
+    source->onOpen = [this](ChainController::EntryId) { setSelectedEntry(sourceEntryId); if (onOpen) onOpen(sourceEntryId); };
+    setSourceName({});
     addAndMakeVisible(*source);
     addAndMakeVisible(*sink);
     controller.addChangeListener(this);
@@ -113,11 +115,14 @@ void NodeCanvas::dropTile(ChainController::EntryId id, int x)
     if (to != controller.indexOf(id)) controller.move(id, to); // broadcasts -> rebuild
 }
 
+void NodeCanvas::setSourceName(const juce::String& n) { source->setSubtitle(n.isEmpty() ? "No microphone" : n); }
+
 void NodeCanvas::setSelectedEntry(ChainController::EntryId id)
 {
-    selected = tileForEntry(id) != nullptr ? id : ChainController::invalidId;
+    selected = id == sourceEntryId || tileForEntry(id) != nullptr ? id : ChainController::invalidId;
+    source->setSelected(selected == sourceEntryId);
     for (auto& t : tiles) t->setSelected(t->getEntryId() == selected);
-    if (selected != ChainController::invalidId) scrollTileIntoView(*tileForEntry(selected));
+    if (selected != ChainController::invalidId && selected != sourceEntryId) scrollTileIntoView(*tileForEntry(selected));
 }
 
 int NodeCanvas::contentWidth() const

@@ -66,9 +66,8 @@ void NodeTile::mouseDrag(const juce::MouseEvent& e)
 
 void NodeTile::mouseUp(const juce::MouseEvent& e)
 {
-    if (isFixed()) return;
-    if (e.mouseWasDraggedSinceMouseDown()) { if (onDropped) onDropped(*this, getBounds().getCentreX()); }
-    else if (onOpen) onOpen(entryId);
+    if (e.mouseWasDraggedSinceMouseDown()) { if (!isFixed() && onDropped) onDropped(*this, getBounds().getCentreX()); }
+    else if (onOpen) onOpen(entryId); // fixed tiles only open when the owner wires onOpen (Mic)
 }
 
 void NodeTile::paint(juce::Graphics& g)
@@ -81,6 +80,12 @@ void NodeTile::paint(juce::Graphics& g)
     g.setColour(isMissing() ? juce::Colours::indianred : isFixed() || !node || !node->isBypassed() ? juce::Colours::white : juce::Colours::grey);
     g.setFont(15.f);
     g.drawText(name, getLocalBounds().reduced(8, 0).withTrimmedTop(32).removeFromTop(24), juce::Justification::centredLeft, true);
+    if (subtitleText.isNotEmpty())
+    {
+        g.setFont(12.f);
+        g.setColour(juce::Colours::lightgrey);
+        g.drawText(subtitleText, getLocalBounds().reduced(8, 0).withTrimmedTop(56).removeFromTop(20), juce::Justification::centredLeft, true);
+    }
     if (node == nullptr) return;
     auto m = getLocalBounds().reduced(10).removeFromBottom(36);
     auto bar = [&](juce::Rectangle<int> b, float v, juce::Colour c)

@@ -15,6 +15,15 @@ public:
     MainWindow(micchain::ChainController&, const micchain::NodeRegistry&, micchain::PresetStore&,
                juce::KnownPluginList&, micchain::PluginScanner&, juce::File pluginsXml);
     void setPresetsEnabled(bool e) { content.header.presetsButton.setEnabled(e); }
+    // Keeps Mic tile name and inspector mic picker in step with the header's model.
+    void setMicModel(const std::vector<micchain::mac::DeviceInfo>& devices, const juce::String& micUid)
+    {
+        juce::String name;
+        for (auto& d : devices) if (d.uid == micUid) name = d.name;
+        content.canvas.setSourceName(name);
+        content.inspector.setMicModel(devices, micUid);
+    }
+    void setMicChangedHandler(std::function<void(juce::String)> f) { content.inspector.onMicChanged = std::move(f); }
     micchain::HeaderBar& header() { return content.header; }
     void closeButtonPressed() override { setVisible(false); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
     void showWindow()
@@ -55,7 +64,11 @@ private:
             addAndMakeVisible(inspector);
             inspector.setController(&c);
             inspector.setRegistry(&r);
-            canvas.onOpen = [this](int id) { if (!editors.open(id)) inspector.showEntry(id); };
+            canvas.onOpen = [this](int id)
+            {
+                if (id == micchain::NodeCanvas::sourceEntryId) inspector.showMic(header.currentDevices(), header.currentMicUid());
+                else if (!editors.open(id)) inspector.showEntry(id);
+            };
         }
         void resized() override
         {

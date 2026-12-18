@@ -395,3 +395,29 @@ TEST_CASE("canvas scroll: inserting a node scrolls to the new tile")
     const auto id = f.c.insert(10, "gate");
     CHECK(f.vp.getViewArea().contains(f.canvas->tileForEntry(id)->getBounds()));
 }
+
+TEST_CASE("source tile: shows mic name under Mic, 'No microphone' when empty; click selects source")
+{
+    UiFix f;
+    auto* s = f.canvas->sourceTile();
+    CHECK(s->getDisplayName() == "Mic");
+    CHECK(s->subtitle() == "No microphone");
+    f.canvas->setSourceName("Maono Fairy");
+    CHECK(s->subtitle() == "Maono Fairy");
+    CHECK(s->getTooltip() == "Maono Fairy");
+    f.canvas->setSourceName({});
+    CHECK(s->subtitle() == "No microphone");
+
+    int opened = -1;
+    f.canvas->onOpen = [&](ChainController::EntryId e) { opened = e; };
+    s->mouseUp(mouseEvent(*s, { 10.f, 10.f }, false));
+    CHECK(opened == NodeCanvas::sourceEntryId);
+    CHECK(f.canvas->selectedEntry() == NodeCanvas::sourceEntryId);
+    CHECK(s->isSelected());
+    auto* t = f.canvas->nodeTile(0);
+    t->mouseUp(mouseEvent(*t, { 10.f, 10.f }, false));
+    CHECK_FALSE(s->isSelected());
+    CHECK(t->isSelected());
+    f.c.remove(f.c.entryId(1)); // rebuild keeps selection logic sane
+    CHECK(f.canvas->sinkTile()->subtitle().isEmpty());
+}

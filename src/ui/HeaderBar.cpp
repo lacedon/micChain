@@ -3,6 +3,12 @@ namespace micchain
 {
 LatencyText formatLatency(const LatencyInputs& in) { return { "Latency " + juce::String(in.totalMs(), 1) + " ms", in.overBudget() }; }
 juce::String formatCpu(double f) { return "CPU " + juce::String(f * 100.0, 1) + " %"; }
+std::vector<mac::DeviceInfo> micCandidates(const std::vector<mac::DeviceInfo>& all)
+{
+    std::vector<mac::DeviceInfo> out;
+    for (auto& d : all) if (d.numInputChannels > 0 && !d.name.containsIgnoreCase("BlackHole")) out.push_back(d);
+    return out;
+}
 HeaderBar::HeaderBar()
 {
     monitorSlider.setRange(-60.0, 0.0);
@@ -23,14 +29,15 @@ HeaderBar::HeaderBar()
 HeaderBar::~HeaderBar() = default;
 void HeaderBar::setModel(const Model& m)
 {
+    lastModel = m;
     const auto isBlackHole = [](const mac::DeviceInfo& d) { return d.name.containsIgnoreCase("BlackHole"); };
     micUids.clear(); monitorUids.clear();
     micPicker.clear(juce::dontSendNotification); monitorPicker.clear(juce::dontSendNotification);
     monitorPicker.addItem("None", 1); monitorUids.add({});
+    for (auto& d : micCandidates(m.devices)) { micUids.add(d.uid); micPicker.addItem(d.name, micUids.size()); }
     for (auto& d : m.devices)
     {
         if (isBlackHole(d)) continue;
-        if (d.numInputChannels > 0) { micUids.add(d.uid); micPicker.addItem(d.name, micUids.size()); }
         if (d.numOutputChannels > 0 && d.uid != m.micUid)
         {
             monitorUids.add(d.uid);
