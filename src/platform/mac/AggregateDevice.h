@@ -21,7 +21,7 @@ DeviceLatency queryLatency(const juce::String& uid, bool input);
 // True if the device's transport type is Bluetooth/BluetoothLE; false for unknown uids.
 bool isBluetooth(const juce::String& uid);
 
-struct Config { juce::String inputUid, blackHoleUid, monitorUid; /* monitorUid optional (empty = none) */ };
+struct Config { juce::String inputUid, sinkUid, monitorUid; /* monitorUid optional (empty = none) */ };
 
 struct SubDeviceSpec { juce::String uid; bool driftCompensation = false; };
 
@@ -31,7 +31,7 @@ struct Description
     juce::String uid, name;
     bool isPrivate = false;
     juce::String masterUid;                 // clock master
-    std::vector<SubDeviceSpec> subDevices;  // order: input, BlackHole, [monitor]
+    std::vector<SubDeviceSpec> subDevices;  // order: input, sink (BlackHole by default), [monitor]
 };
 // Generates a fresh unique uid on every call.
 Description buildDescription(const Config&);

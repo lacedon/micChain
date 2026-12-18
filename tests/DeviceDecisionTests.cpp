@@ -13,7 +13,7 @@ const auto micA = dev("A", "Mic A");
 const auto micB = dev("B", "Mic B");
 const auto spk = dev("spk", "Speakers", 0, 2);
 
-struct Row { const char* name; DeviceSnapshot now; const char* preferred; Active active; Kind kind; const char* in; const char* hole; const char* err; };
+struct Row { const char* name; DeviceSnapshot now; const char* preferred; Active active; Kind kind; const char* in; const char* sink; const char* err; };
 }
 
 TEST_CASE("decideDevices: table")
@@ -45,7 +45,7 @@ TEST_CASE("decideDevices: table")
         auto a = decideDevices(r.now, { r.preferred }, r.active);
         CHECK(a.kind == r.kind);
         CHECK(a.inputUid == r.in);
-        CHECK(a.blackHoleUid == r.hole);
+        CHECK(a.sinkUid == r.sink);
         CHECK(a.errorText == r.err);
     }
 }
@@ -54,7 +54,7 @@ TEST_CASE("decideDevices: optional monitor")
 {
     const auto hp = dev("hp", "Headphones", 0, 2);
     const auto btHp = dev("bt", "AirPods", 1, 2);
-    struct MRow { const char* name; DeviceSnapshot now; const char* mon; Active active; Kind kind; const char* in; const char* hole; const char* monOut; };
+    struct MRow { const char* name; DeviceSnapshot now; const char* mon; Active active; Kind kind; const char* in; const char* sink; const char* monOut; };
     const std::vector<MRow> rows {
         { "monitor present -> rebuild includes it", { { bh, micA, hp }, "A" }, "hp", {}, Kind::Rebuild, "A", "bh", "hp" },
         { "monitor missing -> rebuild without (not stop)", { { bh, micA }, "A" }, "hp", {}, Kind::Rebuild, "A", "bh", "" },
@@ -76,7 +76,7 @@ TEST_CASE("decideDevices: optional monitor")
         auto a = decideDevices(r.now, { "", r.mon }, r.active);
         CHECK(a.kind == r.kind);
         CHECK(a.inputUid == r.in);
-        CHECK(a.blackHoleUid == r.hole);
+        CHECK(a.sinkUid == r.sink);
         CHECK(a.monitorUid == r.monOut);
     }
 }

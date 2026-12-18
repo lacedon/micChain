@@ -30,7 +30,7 @@ TEST_CASE("routing: mic without inputs -> inputChannel -1")
 
 TEST_CASE("routing: monitor channels follow the BlackHole outputs (input, BlackHole, monitor)")
 {
-    struct Row { int micIn, micOut, bh, mon; std::vector<int> bhCh, monCh; };
+    struct Row { int micIn, micOut, sinkOut, mon; std::vector<int> sinkCh, monCh; };
     const std::vector<Row> rows {
         { 1, 0, 2, 2, { 0, 1 }, { 2, 3 } },
         { 2, 2, 2, 2, { 2, 3 }, { 4, 5 } },
@@ -42,10 +42,10 @@ TEST_CASE("routing: monitor channels follow the BlackHole outputs (input, BlackH
     };
     for (auto& r : rows)
     {
-        INFO(r.micIn << "," << r.micOut << "," << r.bh << "," << r.mon);
-        auto x = computeRouting(r.micIn, r.micOut, r.bh, r.mon);
+        INFO(r.micIn << "," << r.micOut << "," << r.sinkOut << "," << r.mon);
+        auto x = computeRouting(r.micIn, r.micOut, r.sinkOut, r.mon);
         CHECK(x.inputChannel == 0);
-        CHECK(x.outputChannels == r.bhCh);
+        CHECK(x.outputChannels == r.sinkCh);
         CHECK(x.monitorChannels == r.monCh);
     }
 }

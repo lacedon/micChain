@@ -36,7 +36,7 @@ public:
         applyStatus(start());
         watcher = std::make_unique<micchain::mac::DeviceWatcher>([this] { onDevicesChanged(); });
         if (mode == micchain::ListenMode::Auto) startConsumerWatcher();
-        if (aggregate != nullptr) watcher->watchSubDevices(micchain::mac::objectIdsForUids({ active.inputUid.toStdString(), active.blackHoleUid.toStdString() }));
+        if (aggregate != nullptr) watcher->watchSubDevices(micchain::mac::objectIdsForUids({ active.inputUid.toStdString(), active.sinkUid.toStdString() }));
         tray = std::make_unique<micchain::mac::StatusItem>([this] { return trayState(); },
                                                            [this](int id, juce::String preset) { onTrayChoice(id, preset); });
         startTimerHz(10);
@@ -232,20 +232,20 @@ private:
     {
         using namespace micchain;
         juce::String err;
-        aggregate = mac::AggregateDevice::create({ action.inputUid, action.blackHoleUid, action.monitorUid }, err);
+        aggregate = mac::AggregateDevice::create({ action.inputUid, action.sinkUid, action.monitorUid }, err);
         if (aggregate == nullptr) return "Error: " + err;
 
         if (!openAggregate(deviceManager, *aggregate, 48000.0, bufferSize, err)) { stop(); return "Error: " + err; }
 
-        int micIn = 0, micOut = 0, bhOut = 0, monOut = 0;
+        int micIn = 0, micOut = 0, sinkOut = 0, monOut = 0;
         for (auto& d : mac::listDevices())
         {
             if (d.uid == action.inputUid) { micIn = d.numInputChannels; micOut = d.numOutputChannels; }
-            if (d.uid == action.blackHoleUid) bhOut = d.numOutputChannels;
+            if (d.uid == action.sinkUid) sinkOut = d.numOutputChannels;
             if (d.uid == action.monitorUid) monOut = d.numOutputChannels;
         }
         auto* dev = deviceManager.getCurrentAudioDevice();
-        const auto routing = computeRouting(micIn, micOut, bhOut, monOut);
+        const auto routing = computeRouting(micIn, micOut, sinkOut, monOut);
         const int activeOut = dev->getActiveOutputChannels().countNumberOfSetBits();
         if (routing.inputChannel < 0 || routing.outputChannels.empty()
             || routing.outputChannels.back() >= activeOut
@@ -255,14 +255,14 @@ private:
         if (!r.monitorChannels.empty() && r.monitorChannels.back() >= activeOut) r.monitorChannels.clear(); // monitor didn't open: BlackHole path unaffected
         engine.setRouting(r);
         deviceManager.addAudioCallback(&engine); // device is running: prepares the engine with the real sr/block
-        active = { action.inputUid, action.blackHoleUid, true, action.monitorUid };
-        if (watcher != nullptr) watcher->watchSubDevices(mac::objectIdsForUids({ action.inputUid.toStdString(), action.blackHoleUid.toStdString(), action.monitorUid.toStdString() }));
+        active = { action.inputUid, action.sinkUid, true, action.monitorUid };
+        if (watcher != nullptr) watcher->watchSubDevices(mac::objectIdsForUids({ action.inputUid.toStdString(), action.sinkUid.toStdString(), action.monitorUid.toStdString() }));
 
         LatencyInputs& l = lat;
         l = {};
         l.sampleRate = dev->getCurrentSampleRate();
         l.bufferSize = dev->getCurrentBufferSizeSamples();
-        auto in = mac::queryLatency(action.inputUid, true), out = mac::queryLatency(action.blackHoleUid, false);
+        auto in = mac::queryLatency(action.inputUid, true), out = mac::queryLatency(action.sinkUid, false);
         l.inputDeviceLatency = in.latency; l.inputSafetyOffset = in.safetyOffset;
         l.outputDeviceLatency = out.latency; l.outputSafetyOffset = out.safetyOffset;
         return "Running: mic -> BlackHole, " + juce::String(l.sampleRate / 1000.0, 1) + " kHz, buffer "

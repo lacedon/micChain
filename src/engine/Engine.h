@@ -18,7 +18,7 @@ public:
     void setRouting(const Routing& r) { setRouting(r.inputChannel, r.outputChannels, r.monitorChannels); }
     // Monitor (headphones) outputs get processed signal x monitor gain; none = no monitor outputs written.
     void setRouting(int inputChannel, std::vector<int> outputChannels, std::vector<int> monitorChannels);
-    // Linear gain, any thread, RT-safe; smoothed ~20 ms. Default 0 (muted). Never affects the BlackHole outputs.
+    // Linear gain, any thread, RT-safe; smoothed ~20 ms. Default 0 (muted). Never affects the sink (BlackHole by default) outputs.
     void setMonitorGain(float linear);
     // Message thread. Remembers sr/maxBlock (also called by audioDeviceAboutToStart for a real device; defaults 48000/512).
     // Re-prepares the current chain; call while the device is stopped.

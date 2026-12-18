@@ -29,10 +29,10 @@ constexpr int kTrials = 10, kNoise = 4800, kCap = 48000 * 2;
 // Wraps Engine (untouched) and records the mic and BlackHole-return channels into preallocated buffers.
 struct Recorder : juce::AudioIODeviceCallback
 {
-    Engine& engine; int micCh, bhCh;
+    Engine& engine; int micCh, sinkCh;
     std::vector<float> mic = std::vector<float>(kCap), bh = std::vector<float>(kCap);
     std::atomic<int> pos { 0 }; std::atomic<bool> armed { false };
-    Recorder(Engine& e, int m, int b) : engine(e), micCh(m), bhCh(b) {}
+    Recorder(Engine& e, int m, int b) : engine(e), micCh(m), sinkCh(b) {}
     void audioDeviceAboutToStart(juce::AudioIODevice* d) override { engine.audioDeviceAboutToStart(d); }
     void audioDeviceStopped() override { engine.audioDeviceStopped(); }
     void audioDeviceIOCallbackWithContext(const float* const* in, int nIn, float* const* out, int nOut, int n,
@@ -40,9 +40,9 @@ struct Recorder : juce::AudioIODeviceCallback
     {
         engine.audioDeviceIOCallbackWithContext(in, nIn, out, nOut, n, ctx);
         const int p = pos.load();
-        if (!armed.load() || in == nullptr || micCh >= nIn || bhCh >= nIn || p + n > kCap) return;
+        if (!armed.load() || in == nullptr || micCh >= nIn || sinkCh >= nIn || p + n > kCap) return;
         std::copy(in[micCh], in[micCh] + n, mic.begin() + p);
-        std::copy(in[bhCh], in[bhCh] + n, bh.begin() + p);
+        std::copy(in[sinkCh], in[sinkCh] + n, bh.begin() + p);
         pos.store(p + n);
     }
 };
@@ -70,31 +70,31 @@ int fail(const juce::String& m) { std::printf("ERROR: %s\n", m.toRawUTF8()); ret
 int main()
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
-    const auto micUid = mac::findDefaultInputUid(), bhUid = mac::findBlackHoleUid();
-    if (micUid.isEmpty() || bhUid.isEmpty() || micUid == bhUid) return fail("need a real default mic and BlackHole");
+    const auto micUid = mac::findDefaultInputUid(), sinkUid = mac::findBlackHoleUid();
+    if (micUid.isEmpty() || sinkUid.isEmpty() || micUid == sinkUid) return fail("need a real default mic and BlackHole");
 
     juce::String err;
-    auto agg = mac::AggregateDevice::create({ micUid, bhUid, {} }, err);
+    auto agg = mac::AggregateDevice::create({ micUid, sinkUid, {} }, err);
     if (!agg) return fail(err);
     juce::AudioDeviceManager dm, outDm;
     if (!openAggregate(dm, *agg, 48000.0, 64, err)) return fail(err);
 
-    int micIn = 0, micOut = 0, bhOut = 0, bhIn = 0;
+    int micIn = 0, micOut = 0, sinkOut = 0, sinkIn = 0;
     for (auto& d : mac::listDevices())
     {
         if (d.uid == micUid) { micIn = d.numInputChannels; micOut = d.numOutputChannels; }
-        if (d.uid == bhUid) { bhOut = d.numOutputChannels; bhIn = d.numInputChannels; }
+        if (d.uid == sinkUid) { sinkOut = d.numOutputChannels; sinkIn = d.numInputChannels; }
     }
     auto* dev = dm.getCurrentAudioDevice();
-    const auto routing = computeRouting(micIn, micOut, bhOut);
-    const int bhCh = micIn; // aggregate inputs: mic channels, then BlackHole's
-    if (routing.inputChannel < 0 || routing.outputChannels.empty() || bhIn < 1
+    const auto routing = computeRouting(micIn, micOut, sinkOut);
+    const int sinkCh = micIn; // aggregate inputs: mic channels, then BlackHole's
+    if (routing.inputChannel < 0 || routing.outputChannels.empty() || sinkIn < 1
         || routing.outputChannels.back() >= dev->getActiveOutputChannels().countNumberOfSetBits()
-        || bhCh >= dev->getActiveInputChannels().countNumberOfSetBits())
+        || sinkCh >= dev->getActiveInputChannels().countNumberOfSetBits())
         return fail("channel layout does not fit the opened aggregate");
 
     Engine engine; engine.setRouting(routing);
-    Recorder rec(engine, routing.inputChannel, bhCh);
+    Recorder rec(engine, routing.inputChannel, sinkCh);
     dm.addAudioCallback(&rec);
 
     Clicker clicker;
@@ -104,13 +104,13 @@ int main()
 
     const double sr = dev->getCurrentSampleRate();
     LatencyInputs l; l.sampleRate = sr; l.bufferSize = dev->getCurrentBufferSizeSamples();
-    auto in = mac::queryLatency(micUid, true), out = mac::queryLatency(bhUid, false), bhInLat = mac::queryLatency(bhUid, true);
+    auto in = mac::queryLatency(micUid, true), out = mac::queryLatency(sinkUid, false), sinkInLat = mac::queryLatency(sinkUid, true);
     l.inputDeviceLatency = in.latency; l.inputSafetyOffset = in.safetyOffset;
     l.outputDeviceLatency = out.latency; l.outputSafetyOffset = out.safetyOffset;
     LatencyInputs loop = l; // + BlackHole input side, which this loopback also traverses
-    loop.outputDeviceLatency += bhInLat.latency + l.bufferSize; loop.outputSafetyOffset += bhInLat.safetyOffset;
+    loop.outputDeviceLatency += sinkInLat.latency + l.bufferSize; loop.outputSafetyOffset += sinkInLat.safetyOffset;
 
-    std::printf("aggregate: %.0f Hz, buffer %d, mic ch %d, BlackHole return ch %d\n", sr, l.bufferSize, routing.inputChannel, bhCh);
+    std::printf("aggregate: %.0f Hz, buffer %d, mic ch %d, BlackHole return ch %d\n", sr, l.bufferSize, routing.inputChannel, sinkCh);
     std::vector<double> ms; int silent = 0;
     for (int k = 0; k < kTrials; ++k)
     {

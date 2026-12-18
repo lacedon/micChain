@@ -20,15 +20,15 @@ inline ListenMode listenModeFromSaved(const juce::ValueTree& t)
 
 struct DeviceSnapshot { std::vector<mac::DeviceInfo> devices; juce::String defaultInputUid; };
 struct Wanted { juce::String preferredInputUid, monitorUid; };                           // saved preference; empty = none
-struct Active { juce::String inputUid, blackHoleUid; bool aggregateAlive = false; juce::String monitorUid; }; // empty uids = nothing running
+struct Active { juce::String inputUid, sinkUid; bool aggregateAlive = false; juce::String monitorUid; }; // empty uids = nothing running
 
 struct Action
 {
     enum class Kind { None, Rebuild, Stop } kind = Kind::None;
-    juce::String inputUid, blackHoleUid, monitorUid; // Rebuild (monitorUid empty = none)
+    juce::String inputUid, sinkUid, monitorUid; // Rebuild (monitorUid empty = none)
     juce::String errorText;              // Stop
 };
 
-// BlackHole = first device whose name contains "BlackHole". Usable input = not BlackHole, numInputChannels > 0.
+// Sink (BlackHole by default) = first device whose name contains "BlackHole". Usable input = not BlackHole, numInputChannels > 0.
 Action decideDevices(const DeviceSnapshot& now, const Wanted& wanted, const Active& active);
 }

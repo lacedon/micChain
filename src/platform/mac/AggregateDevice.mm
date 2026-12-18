@@ -155,7 +155,7 @@ Description buildDescription(const Config& c)
     d.name = "MicChain Aggregate " + id.substring(0, 8); // unique: JUCE looks devices up by name
     d.isPrivate = true;
     d.masterUid = c.inputUid;
-    d.subDevices = { { c.inputUid, false }, { c.blackHoleUid, true } };
+    d.subDevices = { { c.inputUid, false }, { c.sinkUid, true } };
     if (c.monitorUid.isNotEmpty()) d.subDevices.push_back({ c.monitorUid, true });
     return d;
 }
@@ -184,13 +184,13 @@ std::unique_ptr<AggregateDevice> AggregateDevice::create(const Config& c, juce::
     auto devs = listDevices();
     auto exists = [&](const juce::String& u) { for (auto& d : devs) if (d.uid == u) return true; return false; };
     if (! exists(c.inputUid)) { error = "Input device not found: '" + c.inputUid + "'"; return nullptr; }
-    if (! exists(c.blackHoleUid)) { error = "BlackHole device not found: '" + c.blackHoleUid + "'"; return nullptr; }
-    if (c.inputUid == c.blackHoleUid) { error = "Input and BlackHole must be different devices"; return nullptr; }
+    if (! exists(c.sinkUid)) { error = "BlackHole device not found: '" + c.sinkUid + "'"; return nullptr; }
+    if (c.inputUid == c.sinkUid) { error = "Input and BlackHole must be different devices"; return nullptr; }
     if (c.monitorUid.isNotEmpty())
     {
         if (! exists(c.monitorUid)) { error = "Monitor device not found: '" + c.monitorUid + "'"; return nullptr; }
         if (c.monitorUid == c.inputUid) { error = "Monitor and Input must be different devices"; return nullptr; }
-        if (c.monitorUid == c.blackHoleUid) { error = "Monitor and BlackHole must be different devices"; return nullptr; }
+        if (c.monitorUid == c.sinkUid) { error = "Monitor and BlackHole must be different devices"; return nullptr; }
     }
 
     auto desc = buildDescription(c);
