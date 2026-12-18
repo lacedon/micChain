@@ -12,6 +12,7 @@ void AutoSaver::setMonitorDeviceUid(const juce::String& u) { monUid = u; }
 void AutoSaver::setMonitorGainDb(float db) { monDb = db; }
 void AutoSaver::setBufferSize(int n) { bufSize = n; }
 void AutoSaver::setProcessingEnabled(bool b) { procEnabled = b; }
+void AutoSaver::setListenMode(ListenMode m) { listenMode = m; }
 void AutoSaver::setInputDeviceUid(const juce::String& u) { uid = u; }
 juce::ValueTree AutoSaver::tree() const
 {
@@ -21,6 +22,7 @@ juce::ValueTree AutoSaver::tree() const
     if (monDb) t.setProperty("monitorGainDb", *monDb, nullptr);
     if (bufSize > 0) t.setProperty("bufferSize", bufSize, nullptr);
     if (procEnabled) t.setProperty("processingEnabled", *procEnabled, nullptr);
+    if (listenMode) t.setProperty("listenMode", *listenMode == ListenMode::Auto ? "auto" : *listenMode == ListenMode::On ? "on" : "off", nullptr);
     return t;
 }
 juce::String AutoSaver::serialize() const { return tree().toXmlString(); }

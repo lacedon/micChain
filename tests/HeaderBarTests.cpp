@@ -16,14 +16,14 @@ struct Calls
 };
 struct Fix
 {
-    HeaderBar bar; Calls c; HeaderBar::Model m;
+    HeaderBar bar; Calls c; HeaderBar::Model m; std::vector<ListenMode> listenModes;
     Fix()
     {
         bar.onMicChanged = [this](juce::String u) { c.mic.push_back(u); };
         bar.onMonitorChanged = [this](juce::String u) { c.mon.push_back(u); };
         bar.onMonitorGainChanged = [this](float d) { c.gain.push_back(d); };
         bar.onBufferSizeChanged = [this](int n) { c.buf.push_back(n); };
-        bar.onListenChanged = [this](bool on) { c.listen.push_back(on); };
+        bar.onListenModeChanged = [this](ListenMode lm) { listenModes.push_back(lm); };
         m.devices = { { "MIC-1", "USB Mic", 1, 0 }, { "BH", "BlackHole 2ch", 2, 2 }, { "SPK", "Speakers", 0, 2 },
                       { "HP-BT", "AirPods", 1, 2 }, { "MIC-2", "Scarlett", 2, 2 } };
         m.bluetoothUids = { "HP-BT" };
@@ -161,17 +161,26 @@ TEST_CASE("header: latency readout drops when the limiter is bypassed (poll path
     CHECK(f.bar.latencyLabel.getText() == before);
 }
 
-TEST_CASE("header: listen toggle mirrors the model and fires the opposite state on click")
+TEST_CASE("header: listen picker offers Off/On/Auto, mirrors the model silently")
 {
     Fix f;
-    f.m.listening = true; f.bar.setModel(f.m);
-    CHECK(f.bar.listenButton.getButtonText() == juce::String(juce::CharPointer_UTF8("\xe2\x97\x8f Listening")));
-    CHECK(f.bar.listenButton.getTitle().isNotEmpty());
-    CHECK(f.c.total() == 0);
-    f.bar.listenButton.onClick();
-    REQUIRE(f.c.listen.size() == 1); CHECK_FALSE(f.c.listen[0]);
-    f.m.listening = false; f.bar.setModel(f.m);
-    CHECK(f.bar.listenButton.getButtonText() == juce::String(juce::CharPointer_UTF8("\xe2\x97\x8b Off")));
-    f.bar.listenButton.onClick();
-    REQUIRE(f.c.listen.size() == 2); CHECK(f.c.listen[1]);
+    CHECK(Fix::items(f.bar.listenPicker) == juce::StringArray { "Off", "On", "Auto" });
+    CHECK(f.bar.listenPicker.getTitle().isNotEmpty());
+    for (auto mode : { ListenMode::Auto, ListenMode::Off, ListenMode::On })
+    {
+        f.m.listenMode = mode; f.bar.setModel(f.m);
+        CHECK(f.bar.listenPicker.getSelectedId() == (int) mode + 1);
+    }
+    CHECK(f.listenModes.empty());   // setModel never fires callbacks
+}
+
+TEST_CASE("header: user picking a listen mode fires onListenModeChanged with that mode")
+{
+    Fix f;
+    f.m.listenMode = ListenMode::On; f.bar.setModel(f.m);
+    f.bar.listenPicker.setSelectedId(3, juce::sendNotificationSync);
+    f.bar.listenPicker.setSelectedId(1, juce::sendNotificationSync);
+    REQUIRE(f.listenModes.size() == 2);
+    CHECK(f.listenModes[0] == ListenMode::Auto);
+    CHECK(f.listenModes[1] == ListenMode::Off);
 }

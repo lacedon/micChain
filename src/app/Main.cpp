@@ -3,6 +3,9 @@
 #include "platform/mac/StatusItem.h"
 #include "platform/mac/LoginItem.h"
 #include "platform/mac/DeviceWatcher.h"
+#include "platform/mac/BlackHoleConsumers.h"
+#include "engine/AutoListen.h"
+#include <unistd.h>
 #include "engine/DeviceDecision.h"
 #include "engine/DeviceSetup.h"
 #include "engine/ChainController.h"
@@ -32,6 +35,7 @@ public:
         setupHeader();
         applyStatus(start());
         watcher = std::make_unique<micchain::mac::DeviceWatcher>([this] { onDevicesChanged(); });
+        if (mode == micchain::ListenMode::Auto) startConsumerWatcher();
         if (aggregate != nullptr) watcher->watchSubDevices(micchain::mac::objectIdsForUids({ active.inputUid.toStdString(), active.blackHoleUid.toStdString() }));
         tray = std::make_unique<micchain::mac::StatusItem>([this] { return trayState(); },
                                                            [this](int id, juce::String preset) { onTrayChoice(id, preset); });
@@ -40,6 +44,7 @@ public:
     void shutdown() override
     {
         stopTimer();
+        consumerWatcher.reset();
         window.reset(); // closes plugin editors and cancels any scan before the plugin instances / engine go away
         watcher.reset();
         if (autoSaver != nullptr) autoSaver->flush();
@@ -54,7 +59,7 @@ private:
     micchain::TrayState trayState()
     {
         micchain::TrayState s;
-        s.processing = shouldBringUp(mode);
+        s.mode = mode;
         s.status = running ? "Running" : trayStatus;
         s.presets = store.presetNames();
         s.currentPreset = currentPreset;
@@ -66,7 +71,9 @@ private:
         using namespace micchain;
         if (id == TrayId::quit) quit();
         else if (id == TrayId::open) window->showWindow();
-        else if (id == TrayId::processing) setProcessing(!shouldBringUp(mode));
+        else if (id == TrayId::listenOff) setMode(ListenMode::Off);
+        else if (id == TrayId::listenOn) setMode(ListenMode::On);
+        else if (id == TrayId::listenAuto) setMode(ListenMode::Auto);
         else if (id == TrayId::login)
         {
             const auto err = mac::setLoginItemEnabled(!mac::loginItemEnabled());
@@ -94,7 +101,12 @@ public:
     }
 
 private:
-    void timerCallback() override { engine.collectGarbage(); }
+    void timerCallback() override
+    {
+        engine.collectGarbage();
+        const auto now = juce::Time::getMillisecondCounter();
+        if (mode == micchain::ListenMode::Auto && now - lastAutoTick >= 500) { lastAutoTick = now; feedAuto(); }
+    }
 
     void applyStatus(const juce::String& status)
     {
@@ -104,17 +116,54 @@ private:
         trayStatus = running ? "Running" : status;
     }
 
-    bool presetsUsable() const { return running || (mode == micchain::ListenMode::Off && autoSaver != nullptr); }
+    bool presetsUsable() const { return running || (mode != micchain::ListenMode::On && autoSaver != nullptr); }
 
-    // Off fully releases the mic (callback removed, device closed, aggregate destroyed); On re-runs the normal bring-up. Chain/engine untouched.
-    void setProcessing(bool on)
+    // Off fully releases the mic (callback removed, device closed, aggregate destroyed); On re-runs the normal bring-up; Auto holds the mic
+    // only while another app reads BlackHole. Chain/engine untouched.
+    void setMode(micchain::ListenMode wanted)
     {
-        const auto wanted = on ? micchain::ListenMode::On : micchain::ListenMode::Off;
+        using micchain::ListenMode;
         if (wanted == mode) return;
         mode = wanted;
-        if (autoSaver != nullptr) autoSaver->setProcessingEnabled(on);
-        if (on) rebuild();
-        else { stop(); applyStatus("Stopped (mic released)"); }
+        if (autoSaver != nullptr) autoSaver->setListenMode(mode);
+        autoListen.reset();
+        consumer = false;
+        if (mode == ListenMode::On) { consumerWatcher.reset(); rebuild(); return; }
+        stop();
+        if (mode == ListenMode::Off) { consumerWatcher.reset(); applyStatus("Stopped (mic released)"); }
+        else { applyStatus(autoWaiting); startConsumerWatcher(); }
+    }
+
+    static inline const juce::String autoWaiting { "Auto: waiting for an app to use BlackHole" };
+
+    void startConsumerWatcher()
+    {
+        juce::String uid;
+        for (auto& d : micchain::mac::listDevices()) if (d.name.contains("BlackHole")) { uid = d.uid; break; }
+        if (consumerWatcher != nullptr && uid == consumerUid) return;
+        consumerUid = uid;
+        consumerWatcher = std::make_unique<micchain::mac::ConsumerWatcher>(uid.toStdString(), [this](bool c)
+        {
+            consumer = c;
+            consumerBundle.clear();
+            if (c)
+            {
+                const auto ids = micchain::mac::objectIdsForUids({ consumerUid.toStdString() });
+                if (!ids.empty()) consumerBundle = micchain::mac::consumerLabel(micchain::mac::snapshotProcesses(), getpid(), ids[0]);
+            }
+            feedAuto();
+        });
+        consumerWatcher->notifyForTest(); // initial check
+    }
+
+    void feedAuto()
+    {
+        using micchain::AutoListen;
+        if (mode != micchain::ListenMode::Auto) return;
+        const auto out = autoListen.update(consumer, (juce::int64) juce::Time::getMillisecondCounter());
+        if (out.action == AutoListen::Action::Start) rebuild();
+        else if (out.action == AutoListen::Action::Stop) { stop(); applyStatus(autoWaiting); }
+        if (running) statusText = "Auto: running (used by " + (consumerBundle.isNotEmpty() ? consumerBundle : juce::String("another app")) + ")";
     }
 
     void setupHeader()
@@ -133,7 +182,7 @@ private:
             m.latency.nodeLatencySamples = controller.totalLatencySamples();
             m.cpu = deviceManager.getCpuUsage();
             m.status = statusText;
-            m.listening = shouldBringUp(mode);
+            m.listenMode = mode;
             return m;
         };
         h.onMicChanged = [this](juce::String uid)
@@ -142,7 +191,7 @@ private:
             if (autoSaver != nullptr) autoSaver->setInputDeviceUid(uid);
             if (running) onDevicesChanged();
         };
-        h.onListenChanged = [this](bool on) { setProcessing(on); };
+        h.onListenModeChanged = [this](micchain::ListenMode m) { setMode(m); };
         h.onMonitorChanged = [this](juce::String uid) { setMonitorDevice(uid); };
         h.onMonitorGainChanged = [this](float db) { setMonitorGainDb(db); };
         h.onBufferSizeChanged = [this](int n)
@@ -166,7 +215,7 @@ private:
         if (saved.hasProperty("monitorGainDb")) monitorDb = (float) (double) saved["monitorGainDb"];
         engine.setMonitorGain(juce::Decibels::decibelsToGain(monitorDb, -60.f));
         mode = listenModeFromSaved(saved);
-        if (!shouldBringUp(mode)) { initChain(preferredUid); return "Stopped (mic released)"; } // never opens the mic
+        if (!shouldBringUp(mode)) { initChain(preferredUid); return mode == ListenMode::Auto ? autoWaiting : juce::String("Stopped (mic released)"); } // never opens the mic
         const auto action = decideDevices(snapshot(), { preferredUid, monitorUid }, {});
         if (action.kind == Action::Kind::Stop) return "Error: " + action.errorText;
         auto status = bringUp(action);
@@ -222,7 +271,12 @@ private:
     }
     void onDevicesChanged()
     {
-        if (!micchain::shouldBringUp(mode)) return; // Off: keep the mic released, don't auto-rebuild
+        if (mode == micchain::ListenMode::Off) return; // Off: keep the mic released, don't auto-rebuild
+        if (mode == micchain::ListenMode::Auto)
+        {
+            startConsumerWatcher(); // BlackHole may have appeared/changed
+            if (autoListen.state() == micchain::AutoListen::State::Idle) return; // released until a consumer shows up
+        }
         rebuild();
     }
     void rebuild()
@@ -237,6 +291,7 @@ private:
         const auto status = bringUp(action);
         applyStatus(status);
         if (status.startsWith("Running") && autoSaver == nullptr) initChain(action.inputUid);
+        if (mode == micchain::ListenMode::Auto && !running && !status.startsWith("Error")) applyStatus(autoWaiting);
     }
     void initChain(const juce::String& fallbackUid)
     {
@@ -250,7 +305,7 @@ private:
         if (saved.hasProperty("monitorGainDb")) autoSaver->setMonitorGainDb(monitorDb);
         // Keep the saved device even if it is currently missing (fallback must not overwrite the preference).
         autoSaver->setInputDeviceUid(restored && preferredUid.isNotEmpty() ? preferredUid : fallbackUid);
-        if (!shouldBringUp(mode) || saved.hasProperty("processingEnabled")) autoSaver->setProcessingEnabled(shouldBringUp(mode));
+        if (mode != micchain::ListenMode::On || saved.hasProperty("listenMode") || saved.hasProperty("processingEnabled")) autoSaver->setListenMode(mode);
     }
     void stop()
     {
@@ -264,6 +319,11 @@ private:
     std::unique_ptr<micchain::mac::StatusItem> tray; // created in initialise(): the status item needs a running NSApplication
     bool running = false;
     micchain::ListenMode mode = micchain::ListenMode::On;
+    micchain::AutoListen autoListen;
+    bool consumer = false; // last flag from consumerWatcher
+    juce::String consumerBundle, consumerUid;
+    juce::uint32 lastAutoTick = 0;
+    std::unique_ptr<micchain::mac::ConsumerWatcher> consumerWatcher;
     juce::String trayStatus, currentPreset, preferredUid, monitorUid;
     int bufferSize = 64;
     micchain::LatencyInputs lat;

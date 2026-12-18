@@ -1,12 +1,13 @@
 #pragma once
 #include <vector>
 #include <juce_gui_extra/juce_gui_extra.h>
+#include "engine/DeviceDecision.h"
 
 namespace micchain
 {
 struct TrayState
 {
-    bool processing = false;
+    ListenMode mode = ListenMode::Off;
     juce::String status;
     juce::StringArray presets;
     juce::String currentPreset;
@@ -21,7 +22,7 @@ struct TrayItem
     std::vector<TrayItem> children;
 };
 
-namespace TrayId { enum { processing = 1, open, login, quit, presetBase = 100 }; } // preset i has id presetBase + i
+namespace TrayId { enum { open = 1, login, quit, listenOff = 10, listenOn, listenAuto, presetBase = 100 }; } // preset i has id presetBase + i
 
 std::vector<TrayItem> buildTrayMenuModel(const TrayState&);
 }

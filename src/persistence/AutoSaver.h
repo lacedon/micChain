@@ -2,6 +2,7 @@
 #include <optional>
 #include <juce_events/juce_events.h>
 #include "engine/ChainController.h"
+#include "engine/DeviceDecision.h"
 #include "persistence/PresetStore.h"
 
 namespace micchain
@@ -17,6 +18,7 @@ public:
     void setMonitorGainDb(float);                  // saved as root "monitorGainDb" once set
     void setBufferSize(int);                       // saved as root "bufferSize" once set
     void setProcessingEnabled(bool);               // saved as root "processingEnabled" once set
+    void setListenMode(ListenMode);                // saved as root "listenMode" ("off"|"on"|"auto") once set
     void setInputDeviceUid(const juce::String&); // included in the saved root; a change counts as a change
     // Deterministic driver; the real timer calls tick(Time::getMillisecondCounter()).
     void tick(juce::int64 nowMs);
@@ -31,6 +33,7 @@ private:
     std::optional<float> monDb;
     int bufSize = 0;
     std::optional<bool> procEnabled;
+    std::optional<ListenMode> listenMode;
     juce::String monUid, uid, savedXml, seenXml;
     juce::int64 changedAt = 0;
     bool changing = false;

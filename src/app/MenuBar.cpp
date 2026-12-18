@@ -10,7 +10,9 @@ std::vector<TrayItem> buildTrayMenuModel(const TrayState& s)
     return {
         { s.status, -1, false, false, {} },
         { {}, 0, false, true, {} },
-        { "Processing On", TrayId::processing, s.processing, true, {} },
+        { "Listening: Off", TrayId::listenOff, s.mode == ListenMode::Off, true, {} },
+        { "Listening: On", TrayId::listenOn, s.mode == ListenMode::On, true, {} },
+        { "Listening: Auto", TrayId::listenAuto, s.mode == ListenMode::Auto, true, {} },
         presets,
         { "Open MicChain", TrayId::open, false, true, {} },
         { "Launch at Login", TrayId::login, s.launchAtLogin, true, {} },

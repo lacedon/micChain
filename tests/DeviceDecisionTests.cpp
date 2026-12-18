@@ -93,3 +93,17 @@ TEST_CASE("listen mode: only On brings devices up; saved flag defaults to On")
     CHECK(listenModeFromSaved(t) == ListenMode::On);
     CHECK(listenModeFromSaved({}) == ListenMode::On);
 }
+
+TEST_CASE("listenModeFromSaved: listenMode wins; legacy processingEnabled still read; unknown value falls back")
+{
+    juce::ValueTree t("Root");
+    t.setProperty("listenMode", "auto", nullptr);
+    CHECK(listenModeFromSaved(t) == ListenMode::Auto);
+    t.setProperty("listenMode", "off", nullptr);
+    t.setProperty("processingEnabled", true, nullptr);
+    CHECK(listenModeFromSaved(t) == ListenMode::Off);       // listenMode overrides legacy
+    t.setProperty("listenMode", "bogus", nullptr);
+    t.setProperty("processingEnabled", false, nullptr);
+    CHECK(listenModeFromSaved(t) == ListenMode::Off);       // legacy fallback
+    CHECK_FALSE(shouldBringUp(ListenMode::Auto));           // Auto waits for a consumer
+}

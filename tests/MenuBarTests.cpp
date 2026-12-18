@@ -13,14 +13,18 @@ static const TrayItem* find(const std::vector<TrayItem>& v, int id)
 
 TEST_CASE("tray menu: layout, ticks and status")
 {
-    TrayState s; s.processing = true; s.status = "Running"; s.launchAtLogin = true;
+    TrayState s; s.mode = ListenMode::On; s.status = "Running"; s.launchAtLogin = true;
     s.presets = { "a", "b" }; s.currentPreset = "b";
     auto m = buildTrayMenuModel(s);
-    REQUIRE(m.size() == 8);
+    REQUIRE(m.size() == 10);
     CHECK(m[0].label == "Running");
     CHECK_FALSE(m[0].enabled);
     CHECK(m[1].id == 0);
-    CHECK(find(m, TrayId::processing)->ticked);
+    CHECK(m[2].label == "Listening: Off");
+    CHECK(m[3].label == "Listening: On");
+    CHECK(m[4].label == "Listening: Auto");
+    CHECK(m[2].id == TrayId::listenOff); CHECK(m[3].id == TrayId::listenOn); CHECK(m[4].id == TrayId::listenAuto);
+    CHECK_FALSE(m[2].ticked); CHECK(m[3].ticked); CHECK_FALSE(m[4].ticked);
     CHECK(find(m, TrayId::login)->ticked);
     CHECK(find(m, TrayId::open) != nullptr);
     CHECK(m.back().label == "Quit");
@@ -32,11 +36,27 @@ TEST_CASE("tray menu: layout, ticks and status")
     CHECK(p->children[1].id == TrayId::presetBase + 1);
 }
 
-TEST_CASE("tray menu: no presets disables submenu; off is unticked")
+TEST_CASE("tray menu: no presets disables submenu")
 {
     auto m = buildTrayMenuModel({});
     CHECK_FALSE(find(m, TrayId::presetBase - 1)->enabled);
-    CHECK_FALSE(find(m, TrayId::processing)->ticked);
+}
+
+TEST_CASE("tray menu: exactly the current listen mode is ticked")
+{
+    const std::pair<ListenMode, int> rows[] = { { ListenMode::Off, TrayId::listenOff }, { ListenMode::On, TrayId::listenOn }, { ListenMode::Auto, TrayId::listenAuto } };
+    for (auto [mode, tickedId] : rows)
+    {
+        TrayState s; s.mode = mode;
+        auto m = buildTrayMenuModel(s);
+        for (int id : { TrayId::listenOff, TrayId::listenOn, TrayId::listenAuto })
+        {
+            INFO("mode " << (int) mode << " id " << id);
+            REQUIRE(find(m, id) != nullptr);
+            CHECK(find(m, id)->ticked == (id == tickedId));
+            CHECK(find(m, id)->enabled);
+        }
+    }
 }
 
 TEST_CASE("login item status mapping")
@@ -49,9 +69,9 @@ TEST_CASE("login item status mapping")
 
 TEST_CASE("tray NSMenu built from the model")
 {
-    TrayState s; s.processing = true; s.status = "Running"; s.presets = { "a", "b" }; s.currentPreset = "b";
+    TrayState s; s.mode = ListenMode::Auto; s.status = "Running"; s.presets = { "a", "b" }; s.currentPreset = "b";
     auto d = mac::describeTrayMenu(buildTrayMenuModel(s));
-    const juce::StringArray expected { "Running [disabled]", "-", "Processing On [on]", "Presets", "  a", "  b [on]",
+    const juce::StringArray expected { "Running [disabled]", "-", "Listening: Off", "Listening: On", "Listening: Auto [on]", "Presets", "  a", "  b [on]",
                                        "Open MicChain", "Launch at Login", "-", "Quit" };
     CHECK(d == expected);
 }
@@ -63,11 +83,8 @@ TEST_CASE("tray NSMenu: no presets greys out the submenu")
     CHECK_FALSE(d.contains("Processing On [on]"));
 }
 
-TEST_CASE("tray menu: Processing item mirrors listen state and stays enabled when off")
+TEST_CASE("tray menu: stopped status shows in the first row")
 {
     TrayState s; s.status = "Stopped (mic released)";
-    auto m = buildTrayMenuModel(s);
-    CHECK(m[0].label == "Stopped (mic released)");
-    CHECK_FALSE(find(m, TrayId::processing)->ticked);
-    CHECK(find(m, TrayId::processing)->enabled);
+    CHECK(buildTrayMenuModel(s)[0].label == "Stopped (mic released)");
 }

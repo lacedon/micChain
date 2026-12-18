@@ -521,3 +521,19 @@ TEST_CASE("autosaver: processingEnabled round-trips; omitted until set")
         CHECK((bool) a.store.loadCurrent()["processingEnabled"]);
     }
 }
+
+TEST_CASE("autosaver: listenMode round-trips as off/on/auto strings")
+{
+    AsFix a;
+    AutoSaver s(a.f.c, a.store, 500);
+    s.tick(0); s.setBufferSize(64); s.tick(10); s.tick(600);
+    CHECK_FALSE(a.store.loadCurrent().hasProperty("listenMode"));
+    juce::int64 t = 700;
+    for (auto [mode, text] : { std::pair { ListenMode::Auto, "auto" }, { ListenMode::Off, "off" }, { ListenMode::On, "on" } })
+    {
+        s.setListenMode(mode); s.tick(t); s.tick(t + 600); t += 1300;
+        auto saved = a.store.loadCurrent();
+        CHECK(saved["listenMode"].toString() == text);
+        CHECK(listenModeFromSaved(saved) == mode);
+    }
+}
