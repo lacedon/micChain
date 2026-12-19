@@ -35,6 +35,7 @@ void Engine::prepare(double sampleRate, int block)
     xfade = std::max(1, (int) std::lround(0.005 * sr));
     work.assign((size_t) maxBlock, 0.f);
     oldWork.assign((size_t) maxBlock, 0.f);
+    rawStep = 1.f / (float) std::max(1, (int) std::lround(0.01 * sr));
     monSmooth.reset(sr, 0.02);
     monSmooth.setCurrentAndTargetValue(monGain.load());
     for (Chain* c : { current, fading, pending.load() })
@@ -127,6 +128,14 @@ void Engine::audioDeviceIOCallbackWithContext(const float* const* in, int numIn,
     {
         const int len = std::min(maxBlock, numSamples - start);
         processChunk(in[ic] + start, work.data(), len);
+        // Raw path has no chain latency, so with latent plugins the A/B switch also shifts timing.
+        const float rawTarget = rawCompare.load() ? 1.f : 0.f;
+        if (rawMix != rawTarget || rawTarget != 0.f)
+            for (int i = 0; i < len; ++i)
+            {
+                rawMix = rawMix < rawTarget ? std::min(rawTarget, rawMix + rawStep) : std::max(rawTarget, rawMix - rawStep);
+                work[(size_t) i] += (in[ic][start + i] - work[(size_t) i]) * rawMix;
+            }
         for (int i = 0; i < n; ++i)
         {
             const int oc = outCh[(size_t) i].load();

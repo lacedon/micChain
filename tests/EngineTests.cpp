@@ -208,3 +208,56 @@ TEST_CASE("isBluetooth: BlackHole and unknown uids are not Bluetooth")
     auto bh = mac::findBlackHoleUid();
     if (bh.isNotEmpty()) CHECK_FALSE(mac::isBluetooth(bh));
 }
+
+// ---- A/B raw compare ----
+TEST_CASE("engine: raw compare is off by default and outputs the processed signal")
+{
+    MonRig r; CHECK_FALSE(r.e.isRawCompare());
+    r.blocks(12);
+    CHECK(r.b.out[0][N - 1] == Catch::Approx(1.f));
+}
+TEST_CASE("engine: raw compare -> output == input after the fade, switching back restores processed; node bypass untouched")
+{
+    MonRig r;
+    auto chain = test::gains({ 2.f });
+    auto* node = chain->node(0);
+    r.e.publishChain(std::move(chain));
+    r.blocks(12);
+    CHECK_FALSE(node->isBypassed());
+    r.e.setRawCompare(true);
+    CHECK(r.e.isRawCompare());
+    r.blocks(12);
+    for (int i = 0; i < N; ++i) { CHECK(r.b.out[0][i] == 0.5f); CHECK(r.b.out[1][i] == 0.5f); }
+    CHECK_FALSE(node->isBypassed());
+    r.e.setRawCompare(false);
+    r.blocks(12);
+    for (int i = 0; i < N; ++i) CHECK(r.b.out[0][i] == Catch::Approx(1.f));
+}
+TEST_CASE("engine: raw compare fades monotonically over ~10 ms, no jumps")
+{
+    MonRig r; r.blocks(12);
+    r.e.setRawCompare(true);
+    std::vector<float> y;
+    for (int b = 0; b < 10; ++b) { r.b.run(r.e); y.insert(y.end(), r.b.out[0].begin(), r.b.out[0].end()); }
+    float maxStep = 0.f;
+    for (size_t i = 1; i < y.size(); ++i) { CHECK(y[i] <= y[i - 1] + 1e-6f); maxStep = std::max(maxStep, y[i - 1] - y[i]); }
+    CHECK(maxStep < 0.5f / 400.f); // 0.5 swing over ~480 samples
+    CHECK(y[0] > 0.99f);
+    CHECK(y[N * 10 - 1] == Catch::Approx(0.5f));
+    CHECK(y[400] > 0.5f + 1e-4f); // still fading well into the ramp
+}
+TEST_CASE("engine: monitor follows raw compare")
+{
+    MonRig r; r.e.setMonitorGain(1.f); r.blocks(40);
+    CHECK(r.b.out[2][N - 1] == Catch::Approx(1.f));
+    r.e.setRawCompare(true); r.blocks(40);
+    CHECK(r.b.out[2][N - 1] == Catch::Approx(0.5f));
+    CHECK(r.b.out[3][N - 1] == Catch::Approx(0.5f));
+}
+TEST_CASE("engine: toggling raw compare makes no allocations")
+{
+    MonRig r; r.e.setMonitorGain(1.f); r.blocks(12);
+    allochook::NoAlloc g;
+    for (int i = 0; i < 6; ++i) { r.e.setRawCompare(i % 2 == 0); r.blocks(12); }
+    CHECK(g.count() == 0);
+}

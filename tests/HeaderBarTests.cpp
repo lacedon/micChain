@@ -246,3 +246,32 @@ TEST_CASE("header: Auto item greyed with a tooltip when the sink has no inputs")
     f.m.autoAvailable = true; f.bar.setModel(f.m);
     CHECK(f.bar.listenPicker.isItemEnabled(3));
 }
+
+TEST_CASE("header: A/B button reflects the model, fires only on user clicks, and has an accessible title")
+{
+    Fix f; std::vector<bool> got;
+    f.bar.onRawCompareChanged = [&](bool on) { got.push_back(on); };
+    f.bar.setModel(f.m);
+    CHECK(f.bar.abButton.getButtonText() == "A/B: Processed");
+    CHECK(f.bar.abButton.getTitle() == "Compare with raw microphone");
+    f.m.rawCompare = true; f.bar.setModel(f.m);
+    CHECK(got.empty());
+    CHECK(f.bar.abButton.getToggleState());
+    CHECK(f.bar.abButton.getButtonText() == "A/B: Raw");
+    f.bar.abButton.setToggleState(false, juce::dontSendNotification); f.bar.abButton.onClick(); // what a click does
+    REQUIRE(got.size() == 1); CHECK_FALSE(got[0]);
+    f.m.rawCompare = false; f.bar.setModel(f.m);
+    CHECK_FALSE(f.bar.abButton.getToggleState());
+    CHECK(f.bar.abButton.getButtonText() == "A/B: Processed");
+}
+TEST_CASE("header: R shortcut toggles A/B; other keys and modifiers are ignored")
+{
+    Fix f; std::vector<bool> got;
+    f.bar.onRawCompareChanged = [&](bool on) { got.push_back(on); };
+    f.bar.setModel(f.m);
+    CHECK(f.bar.handleShortcut(juce::KeyPress('r', juce::ModifierKeys(), 'r')));
+    REQUIRE(got.size() == 1); CHECK(got[0]);
+    CHECK_FALSE(f.bar.handleShortcut(juce::KeyPress('x', juce::ModifierKeys(), 'x')));
+    CHECK_FALSE(f.bar.handleShortcut(juce::KeyPress('r', juce::ModifierKeys::commandModifier, 'r')));
+    CHECK(got.size() == 1);
+}

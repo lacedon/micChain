@@ -16,7 +16,7 @@ TEST_CASE("tray menu: layout, ticks and status")
     TrayState s; s.mode = ListenMode::On; s.status = "Running"; s.launchAtLogin = true;
     s.presets = { "a", "b" }; s.currentPreset = "b";
     auto m = buildTrayMenuModel(s);
-    REQUIRE(m.size() == 10);
+    REQUIRE(m.size() == 11);
     CHECK(m[0].label == "Running");
     CHECK_FALSE(m[0].enabled);
     CHECK(m[1].id == 0);
@@ -71,7 +71,7 @@ TEST_CASE("tray NSMenu built from the model")
 {
     TrayState s; s.mode = ListenMode::Auto; s.status = "Running"; s.presets = { "a", "b" }; s.currentPreset = "b";
     auto d = mac::describeTrayMenu(buildTrayMenuModel(s));
-    const juce::StringArray expected { "Running [disabled]", "-", "Listening: Off", "Listening: On", "Listening: Auto [on]", "Presets", "  a", "  b [on]",
+    const juce::StringArray expected { "Running [disabled]", "-", "Listening: Off", "Listening: On", "Listening: Auto [on]", "Compare: Raw mic", "Presets", "  a", "  b [on]",
                                        "Open MicChain", "Launch at Login", "-", "Quit" };
     CHECK(d == expected);
 }
@@ -96,4 +96,15 @@ TEST_CASE("tray menu: Auto item is disabled when the sink is not a loopback devi
     s.autoAvailable = false;
     CHECK_FALSE(find(buildTrayMenuModel(s), TrayId::listenAuto)->enabled);
     CHECK(find(buildTrayMenuModel(s), TrayId::listenOn)->enabled);
+}
+
+TEST_CASE("tray menu: Compare: Raw mic item is ticked only in raw mode")
+{
+    TrayState s;
+    REQUIRE(find(buildTrayMenuModel(s), TrayId::rawCompare) != nullptr);
+    CHECK(find(buildTrayMenuModel(s), TrayId::rawCompare)->label == "Compare: Raw mic");
+    CHECK_FALSE(find(buildTrayMenuModel(s), TrayId::rawCompare)->ticked);
+    s.rawCompare = true;
+    CHECK(find(buildTrayMenuModel(s), TrayId::rawCompare)->ticked);
+    CHECK(mac::describeTrayMenu(buildTrayMenuModel(s)).contains("Compare: Raw mic [on]"));
 }

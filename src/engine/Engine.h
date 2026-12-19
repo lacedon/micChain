@@ -20,6 +20,10 @@ public:
     void setRouting(int inputChannel, std::vector<int> outputChannels, std::vector<int> monitorChannels);
     // Linear gain, any thread, RT-safe; smoothed ~20 ms. Default 0 (muted). Never affects the sink (BlackHole by default) outputs.
     void setMonitorGain(float linear);
+    // A/B compare, any thread, RT-safe, not persisted. true: sink + monitor carry the raw mic (~10 ms linear crossfade);
+    // the chain keeps processing so switching back is instant and node bypass flags are untouched.
+    void setRawCompare(bool on) { rawCompare.store(on); }
+    bool isRawCompare() const { return rawCompare.load(); }
     // Message thread. Remembers sr/maxBlock (also called by audioDeviceAboutToStart for a real device; defaults 48000/512).
     // Re-prepares the current chain; call while the device is stopped.
     void prepare(double sampleRate, int maxBlock);
@@ -51,6 +55,8 @@ private:
     std::atomic<float> monGain { 0.f };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> monSmooth; // audio thread only
     std::array<std::atomic<int>, maxOut> outCh {};
+    std::atomic<bool> rawCompare { false };
+    float rawMix = 0.f, rawStep = 1.f / 480.f; // audio thread: 0 = processed, 1 = raw
     std::atomic<long long> count { 0 };
 
     static constexpr size_t graveyardSize = 64;

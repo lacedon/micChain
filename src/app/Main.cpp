@@ -61,6 +61,7 @@ private:
         micchain::TrayState s;
         s.mode = mode;
         s.autoAvailable = autoOk;
+        s.rawCompare = engine.isRawCompare();
         s.status = running ? "Running" : trayStatus;
         s.presets = store.presetNames();
         s.currentPreset = currentPreset;
@@ -72,6 +73,7 @@ private:
         using namespace micchain;
         if (id == TrayId::quit) quit();
         else if (id == TrayId::open) window->showWindow();
+        else if (id == TrayId::rawCompare) engine.setRawCompare(!engine.isRawCompare());
         else if (id == TrayId::listenOff) setMode(ListenMode::Off);
         else if (id == TrayId::listenOn) setMode(ListenMode::On);
         else if (id == TrayId::listenAuto) setMode(ListenMode::Auto);
@@ -211,6 +213,8 @@ private:
             for (auto& extra : { autoNote, warn }) if (extra.isNotEmpty()) m.status << " | " << extra;
             window->setOutputNote((autoNote.isNotEmpty() && warn.isNotEmpty() ? autoNote + "\n" : autoNote) + warn);
             m.listenMode = mode;
+            m.rawCompare = engine.isRawCompare();
+            if (m.rawCompare) m.status = "RAW (comparing) | " + m.status;
             window->setModel(m);
             return m;
         };
@@ -221,6 +225,7 @@ private:
             if (running) onDevicesChanged();
         };
         window->setMicChangedHandler(h.onMicChanged); // Mic tile's inspector panel uses the same handler
+        h.onRawCompareChanged = [this](bool on) { engine.setRawCompare(on); };
         h.onListenModeChanged = [this](micchain::ListenMode m) { setMode(m); };
         h.onSinkChanged = [this](juce::String uid) { setSink(uid); };
         h.onSinkChannelChanged = [this](int c) { setSinkChannel(c); };

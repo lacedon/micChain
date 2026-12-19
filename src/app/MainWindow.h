@@ -30,6 +30,7 @@ public:
     { content.inspector.onSinkChanged = std::move(sink); content.inspector.onSinkChannelChanged = std::move(ch); }
     void setMicChangedHandler(std::function<void(juce::String)> f) { content.inspector.onMicChanged = std::move(f); }
     micchain::HeaderBar& header() { return content.header; }
+    bool keyPressed(const juce::KeyPress& k) override { return content.header.handleShortcut(k) || DocumentWindow::keyPressed(k); }
     void closeButtonPressed() override { setVisible(false); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
     void showWindow()
     {

@@ -61,7 +61,13 @@ HeaderBar::HeaderBar()
     listenPicker.setTitle("Listen mode");
     listenPicker.setTooltip(listenTip);
     listenPicker.onChange = [this] { const auto id = listenPicker.getSelectedId(); if (onListenModeChanged && id >= 1) onListenModeChanged((ListenMode) (id - 1)); };
-    for (auto* c : std::initializer_list<juce::Component*> { &micPicker, &outputPicker, &channelPicker, &monitorPicker, &bufferPicker, &monitorSlider, &latencyLabel, &cpuLabel, &statusLabel, &presetsButton, &scanButton, &listenPicker })
+    abButton.setClickingTogglesState(true);
+    abButton.setTitle("Compare with raw microphone");
+    abButton.setTooltip("Compare with raw microphone (R)");
+    abButton.setColour(juce::TextButton::buttonOnColourId, juce::Colours::orange);
+    abButton.setColour(juce::TextButton::textColourOnId, juce::Colours::black);
+    abButton.onClick = [this] { abButton.setButtonText(abButton.getToggleState() ? "A/B: Raw" : "A/B: Processed"); if (onRawCompareChanged) onRawCompareChanged(abButton.getToggleState()); };
+    for (auto* c : std::initializer_list<juce::Component*> { &abButton, &micPicker, &outputPicker, &channelPicker, &monitorPicker, &bufferPicker, &monitorSlider, &latencyLabel, &cpuLabel, &statusLabel, &presetsButton, &scanButton, &listenPicker })
         addAndMakeVisible(*c);
     startTimerHz(4);
 }
@@ -87,6 +93,8 @@ void HeaderBar::setModel(const Model& m)
                             + " samples @ " + juce::String(in.sampleRate / 1000.0, 1) + " kHz");
     cpuLabel.setText(formatCpu(m.cpu), juce::dontSendNotification);
     statusLabel.setText(m.status, juce::dontSendNotification);
+    abButton.setToggleState(m.rawCompare, juce::dontSendNotification);
+    abButton.setButtonText(m.rawCompare ? "A/B: Raw" : "A/B: Processed");
     listenPicker.setItemEnabled(3, m.autoAvailable);
     listenPicker.setTooltip(m.autoAvailable ? listenTip : "Auto needs a virtual output like BlackHole. " + listenTip);
     listenPicker.setSelectedId((int) m.listenMode + 1, juce::dontSendNotification);
@@ -108,5 +116,6 @@ void HeaderBar::resized()
     bufferPicker.setBounds(row2.removeFromLeft(70).reduced(2));
     latencyLabel.setBounds(row2.removeFromLeft(140));
     cpuLabel.setBounds(row2.removeFromLeft(100));
+    abButton.setBounds(row2.removeFromRight(130).reduced(2));
 }
 }

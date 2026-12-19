@@ -41,6 +41,7 @@ public:
         LatencyInputs latency;                      // incl. nodeLatencySamples = live chain total
         double cpu = 0.0;                           // fraction
         juce::String status;
+        bool rawCompare = false;                    // A/B: raw mic instead of the processed signal
         ListenMode listenMode = ListenMode::On;
         bool autoAvailable = true;                  // false greys the "Auto" item
     };
@@ -58,6 +59,7 @@ public:
     std::function<void(int)> onSinkChannelChanged;                    // 0-based first channel of the chosen pair
     std::function<void(float)> onMonitorGainChanged;                  // dB
     std::function<void(int)> onBufferSizeChanged;
+    std::function<void(bool)> onRawCompareChanged;                    // user toggled A/B (button or shortcut)
     std::function<void(ListenMode)> onListenModeChanged;              // user picked a mode in listenPicker
 
     // Mic: input-capable, not the sink. Output: sinkCandidates (not the mic), Bluetooth suffixed; channelPicker: channel pairs of the sink.
@@ -66,6 +68,15 @@ public:
     juce::ComboBox listenPicker;                    // items "Off","On","Auto" (ids 1..3 = ListenMode+1); accessible title "Listen mode"
     juce::Slider monitorSlider;                     // -60..0 dB
     juce::Label latencyLabel, cpuLabel, statusLabel;
+    juce::TextButton abButton { "A/B: Processed" }; // toggle; orange when Raw
+    // "R" without modifiers toggles A/B (the window forwards unhandled keys here); true if handled.
+    bool handleShortcut(const juce::KeyPress& k)
+    {
+        if (k.getModifiers().isAnyModifierKeyDown() || k.getTextCharacter() != 'r') return false;
+        abButton.setToggleState(!abButton.getToggleState(), juce::dontSendNotification);
+        abButton.onClick(); // sync, unlike triggerClick()
+        return true;
+    }
     juce::TextButton presetsButton { "Presets" }, scanButton { "Scan Plugins" };
 
 private:
