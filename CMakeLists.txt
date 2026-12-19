@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "")
-set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "")
-project(MicChain VERSION 0.1.0 LANGUAGES C CXX OBJCXX)
+set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Override with -DCMAKE_OSX_ARCHITECTURES=x86_64")
+project(MicChain VERSION 0.0.1 LANGUAGES C CXX OBJCXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_OBJCXX_STANDARD 20)
@@ -36,7 +36,7 @@ juce_add_gui_app(MicChain
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "MicChain processes your microphone signal in real time.")
 target_sources(MicChain PRIVATE src/app/Main.cpp src/app/MainWindow.cpp)
-target_compile_definitions(MicChain PRIVATE JUCE_APPLICATION_NAME_STRING="MicChain" JUCE_APPLICATION_VERSION_STRING="0.1.0")
+target_compile_definitions(MicChain PRIVATE JUCE_APPLICATION_NAME_STRING="MicChain" JUCE_APPLICATION_VERSION_STRING="0.0.1")
 add_dependencies(MicChain micchain_scanner)
 # Bundle the scan helper next to the app executable (Main.cpp resolves it there); re-sign ad hoc since the bundle changed.
 add_custom_command(TARGET MicChain POST_BUILD

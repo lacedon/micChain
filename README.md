@@ -1,0 +1,146 @@
+# MicChain
+
+A real-time microphone processor for macOS. Your mic goes through a visual chain of effects (gate, EQ, compressor, limiter, AU/VST3 plugins) and comes out on a virtual audio device, **BlackHole** by default. Zoom, OBS, Teams, Discord and similar apps pick that device as their microphone.
+
+Latency target: under 10 ms from mic in to virtual device out at a 64-sample buffer (the app shows the live figure and turns it red above 10 ms).
+
+![MicChain main window](docs/screenshots/gate-inspector.png)
+
+## Features
+
+- **Built-in nodes:** Gain (±24 dB, phase invert), Noise Gate, 6-band parametric EQ with a draggable curve editor, Compressor, Limiter (soft-clip ceiling, optional 0–3 ms lookahead).
+- **Plugin hosting:** AU and VST3 effects. Plugin scanning runs in a separate helper process, so a crashing plugin can't take the app down.
+- **Visual chain:** drag tiles to reorder, `+` between tiles to insert a node, `x` to remove. Every tile has in/out meters, and gate/compressor/limiter show gain reduction.
+- **Per-node bypass.** A bypassed node also stops adding its latency.
+- **A/B compare** with the raw mic: header button, `R` key, or the menu bar item.
+- **Listening mode:** *Off* releases the mic, *On* holds it, *Auto* opens the mic only while another app is reading the output device and releases it otherwise (no permanent orange mic indicator).
+- **Selectable output device and channel pair** (default BlackHole 2ch, channels 1–2).
+- **Headphone monitor** with its own level control.
+- **Presets** (whole chain, saved by name) and **autosave** of the current chain and settings in `~/Library/Application Support/MicChain`.
+- **Menu bar item** and **launch at login**. The audio keeps running when the window is closed.
+- **Device hot-plug and sleep/wake handling:** the audio path is rebuilt when devices change or the Mac wakes.
+- **Live latency and CPU readouts.**
+
+## Requirements
+
+- macOS 13 or newer
+- **macOS only.** Windows and Linux are not supported: the app relies on CoreAudio aggregate devices, `NSStatusItem` and `SMAppService`, which exist only on macOS.
+- Release binaries are provided for Apple Silicon (M1+, `arm64`) and Intel (`x86_64`). Built and tested on Apple Silicon (M1 Pro); the Intel build is only smoke-tested under Rosetta.
+- Intel build: `cmake -S . -B build-x86_64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 && cmake --build build-x86_64`.
+- [BlackHole 2ch](https://existential.audio/blackhole/), or `brew install blackhole-2ch`
+
+## Install
+
+1. Install BlackHole 2ch.
+2. Unzip the release, move `MicChain.app` to `/Applications`.
+3. The app is ad-hoc signed, not notarized. On first launch, right-click → **Open**. Or run `xattr -dr com.apple.quarantine /Applications/MicChain.app`.
+4. Allow microphone access when macOS asks.
+
+### Quick start
+
+1. Choose your microphone (second row, left picker).
+2. Choose **BlackHole 2ch** as the output (first row).
+3. In Zoom/Teams/OBS, set the microphone to **BlackHole 2ch**.
+4. Click tiles to tweak nodes. Toggle **A/B** (or press `R`) to hear the raw mic against the processed one.
+
+## Usage
+
+### Main window
+
+![Header and chain](docs/screenshots/main-window.png)
+
+Header, first row: **Listen mode** (Off / On / Auto), **output device**, **output channel pair**, status text, **Scan Plugins**, **Presets**.
+Second row: **microphone**, **monitor device** (None by default) with its **level slider**, **buffer size** (64 or 128), **Latency**, **CPU**, and the **A/B** button.
+
+Hover the latency readout for the breakdown (buffers, device latency and safety offsets, chain latency). Auto is greyed out if the chosen output has no input side that other apps could read.
+
+### Chain canvas
+
+Tiles run left to right: Mic → nodes → Output. The Mic and Output tiles show their device names.
+
+- Click a tile to open its inspector. Hosted plugins open their own editor window.
+- Drag a tile to reorder it. Release to drop it in the nearest slot.
+- `+` inserts a node there: a built-in node or one from the **Plugins** submenu (grouped by manufacturer).
+- **Bypass** checkbox and `x` (remove) are on each tile. A missing plugin shows as a disabled **Missing: <name>** placeholder tile. The chain still loads and the state is kept.
+- Meters on each tile: input, output, and gain reduction.
+
+### Inspector
+
+Selecting a built-in node shows its sliders. The EQ shows a draggable curve with six bands.
+
+![Noise Gate inspector](docs/screenshots/gate-inspector.png)
+
+Selecting the **Mic** or **Output** tile shows the device pickers.
+
+![Output panel](docs/screenshots/output-panel.png)
+
+### Menu bar
+
+Status, Listening Off/On/Auto, Compare (raw mic), Presets, Open MicChain, Launch at Login, Quit.
+
+![Menu bar menu](docs/screenshots/menubar-menu.png)
+
+### Plugins
+
+Press **Scan Plugins** once. Found AU/VST3 effects appear under **Plugins** in each `+` menu. Plugin state is saved with the chain.
+
+## How it works
+
+```
+ mic ──┐   private aggregate device (CoreAudio)         ┌── BlackHole ch 1-2 → Zoom/OBS/…
+       ├─▶ mic = clock master, sink (+ monitor)         │
+       │   with drift compensation                      ├── headphone monitor (optional)
+       └─▶ Engine audio callback ─▶ Chain[ Gain → Gate → EQ → Comp → Limiter | plugins ] ─┘
+```
+
+- **Aggregate device.** `AggregateDevice.mm` creates a *private* aggregate device (it disappears with the process). The mic is the clock master. The output sink and the optional monitor device are sub-devices with drift compensation. JUCE's `AudioDeviceManager` opens it by UID at 48 kHz mono.
+- **Engine.** One audio callback runs the active `Chain` and copies the mono result to the chosen channel pair of the sink (and the monitor). It does not allocate, lock, log or touch the UI.
+- **Chain.** A chain is a list of nodes. Each is a `juce::AudioProcessor`: built-ins derive from `NodeBase`, hosted plugins are wrapped in `PluginNode`. New built-ins register in `NodeRegistry`.
+- **Structural changes.** Add/remove/reorder/load-preset builds a new `Chain` on the message thread, publishes it with an atomic pointer swap and crossfades for 5 ms. Retired chains go to a graveyard and are freed off the audio thread.
+- **Parameters and meters** are atomics: parameters are smoothed in the nodes, and the UI polls meter atomics from a timer.
+- **ChainController** is the message-thread model the UI and menu bar go through.
+- **Persistence.** `current.xml` is autosaved shortly after each change. Presets are `presets/<name>.xml`. Devices are stored by UID. Plugins store their description and state.
+- **Plugin scanner.** `micchain_scanner`, bundled next to the app executable, scans in a child process.
+- **Auto mode.** CoreAudio process objects (`kAudioHardwarePropertyProcessObjectList`) tell the app whether another process is running input on the output device.
+
+### Latency budget (48 kHz)
+
+| Stage | 64 samples | 128 samples |
+|---|---|---|
+| Input buffer | 1.33 ms | 2.67 ms |
+| Output buffer | 1.33 ms | 2.67 ms |
+| Device latency + safety offsets (typical USB mic) | ~1–3 ms | ~1–3 ms |
+| Built-in nodes | 0 ms (Limiter lookahead adds 0–3 ms if enabled) | same |
+| Hosted plugins | whatever each reports | same |
+| **Total** | **~4–6 ms** | **~6–9 ms** |
+
+Latency inside the receiving app is outside MicChain's control.
+
+## Build from source
+
+Prerequisites: Xcode Command Line Tools, CMake ≥ 3.22, Ninja (`brew install cmake ninja`). JUCE 8.0.9 and Catch2 are fetched by CMake.
+
+```sh
+scripts/build.sh Release     # configure + build into ./build
+scripts/test.sh              # builds Debug and runs ctest (Catch2)
+```
+
+The app lands at `build/MicChain_artefacts/Release/MicChain.app` (Debug builds under `Debug/`). It is ad-hoc signed, with the scanner helper bundled.
+
+Command-line tools (in `build/micchain_<name>_artefacts/`):
+
+- `micchain_latency`: measures mic → Engine → BlackHole delay through a loopback and compares it with the computed figure. Needs mic permission and an audible click at the mic.
+- `micchain_bench`: runs the default chain and reports CPU use as a percentage of one core (target < 2 %).
+
+## Troubleshooting
+
+- **No sound in Zoom/OBS:** the output in MicChain must be BlackHole 2ch, and the app's microphone must also be BlackHole 2ch. Check that Listening isn't Off, and A/B isn't on Raw.
+- **Orange mic indicator all the time:** set Listening to **Off** or **Auto**.
+- **Crackles or dropouts:** switch the buffer to 128. Heavy plugins also add latency and CPU.
+- **A plugin is missing:** its tile becomes a "Missing: …" placeholder. Reinstall the plugin and the node can be replaced. The chain still loads.
+- **Mic permission asked again after reinstall/update:** the app is ad-hoc signed, so macOS treats each build as new. Allow it again, or reset with `tccutil reset Microphone com.micchain.app`.
+- **Bluetooth devices** add their own latency; the picker marks them.
+
+## License
+
+MicChain is licensed under the GNU AGPL v3 — see [LICENSE](LICENSE). It uses JUCE (AGPLv3 / commercial dual-licensed), the VST3 SDK bundled with JUCE (Steinberg proprietary licence or GPLv3, used here under GPLv3) and Catch2 (BSL-1.0, tests only).
