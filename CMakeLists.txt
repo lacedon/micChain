@@ -31,6 +31,8 @@ target_link_libraries(micchain_core PUBLIC "-framework CoreAudio" "-framework Co
 juce_add_gui_app(MicChain
     PRODUCT_NAME "MicChain"
     BUNDLE_ID com.micchain.app
+    ICON_BIG ${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/MicChain-1024.png
+    ICON_SMALL ${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/MicChain-1024.png
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "MicChain processes your microphone signal in real time.")
 target_sources(MicChain PRIVATE src/app/Main.cpp src/app/MainWindow.cpp)
