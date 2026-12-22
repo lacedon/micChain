@@ -23,6 +23,7 @@ public:
     void setOutputNote(const juce::String& s) { content.inspector.setOutputNote(s); content.canvas.setOutputNote(s); }
     void setLevelMeters(const micchain::Meter* in, const micchain::Meter* out) { content.canvas.setLevelMeters(in, out); }
     micchain::HeaderBar& header() { return content.header; }
+    void lookAndFeelChanged() override { setBackgroundColour(juce::Colour(micchain::theme::current().surface)); }
     bool keyPressed(const juce::KeyPress& k) override { return content.canvas.handleShortcut(k) || DocumentWindow::keyPressed(k); }
     void closeButtonPressed() override { setVisible(false); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
     void showWindow()
@@ -127,12 +128,12 @@ public:
         void paint(juce::Graphics& g) override
         {
             using namespace micchain;
-            g.fillAll(juce::Colour(theme::surface));
+            g.fillAll(juce::Colour(theme::current().surface));
             const auto body = getLocalBounds().withTrimmedLeft(sidebarW).toFloat();
             theme::drawShadow(g, getLocalBounds().withWidth(sidebarW).toFloat(), theme::sidebarEdgeShadow(), 0.f);
             if (screen == Screen::home)
             {
-                g.setColour(juce::Colour(theme::watermark));
+                g.setColour(juce::Colour(theme::current().watermark));
                 g.setFont(theme::font(theme::fontWatermark, true));
                 g.drawText("MicChain", body.translated(0.f, 8.f), juce::Justification::centred, false); // design: 8 px below centre
             }
@@ -154,7 +155,7 @@ public:
             VersionLabel() { setInterceptsMouseClicks(false, false); }
             void paint(juce::Graphics& g) override
             {
-                g.setColour(juce::Colour(micchain::theme::watermark));
+                g.setColour(juce::Colour(micchain::theme::current().watermark));
                 g.setFont(font);
                 g.drawText(text, getLocalBounds().toFloat(), juce::Justification::centredRight, false);
             }

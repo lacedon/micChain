@@ -1,0 +1,131 @@
+// Issue #7: the dark theme as seen in the real components (pixels), not just in the palette tables.
+#include <catch2/catch_test_macros.hpp>
+#include "ContentFixture.h"
+#include "ui/MicChainLookAndFeel.h"
+using namespace micchain;
+using namespace micchain::test;
+
+namespace
+{
+bool near(juce::Colour c, juce::uint32 argb, int tol = 2)
+{
+    const juce::Colour e(argb);
+    return std::abs(c.getRed() - e.getRed()) <= tol && std::abs(c.getGreen() - e.getGreen()) <= tol && std::abs(c.getBlue() - e.getBlue()) <= tol;
+}
+
+// A window-less main content with the MicChain look and feel as the default, switchable between the two palettes.
+struct Scene
+{
+    std::unique_ptr<MicChainLookAndFeel> lnf = std::make_unique<MicChainLookAndFeel>();
+    ContentRig f;
+    Scene() { juce::LookAndFeel::setDefaultLookAndFeel(lnf.get()); }
+    ~Scene()
+    {
+        f.content.reset();
+        juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+        theme::setCurrent(theme::light());
+    }
+    MainWindow::Content& build() { return f.build(); }
+    void use(const theme::Palette& p)
+    {
+        lnf->applyPalette(p);
+        if (f.content != nullptr) f.content->sendLookAndFeelChange();
+    }
+    juce::Colour px(juce::Component& c, juce::Point<int> p) { return c.createComponentSnapshot(c.getLocalBounds(), false).getPixelAt(p.x, p.y); }
+};
+}
+
+TEST_CASE("themed icons: dark icons are drawn in the light ink, light icons in the dark ink")
+{
+    Scene s;
+    for (auto* p : { &theme::dark(), &theme::light() })
+    {
+        theme::setCurrent(*p);
+        for (auto i : { theme::Icon::checkboxOff, theme::Icon::dragHandle, theme::Icon::edit, theme::Icon::remove, theme::Icon::chevron, theme::Icon::question })
+        {
+            auto d = theme::icon(i);
+            REQUIRE(d != nullptr);
+            juce::Image img(juce::Image::ARGB, 64, 64, true);
+            juce::Graphics g(img);
+            d->drawWithin(g, img.getBounds().toFloat(), juce::RectanglePlacement::centred, 1.f);
+            int solid = 0, wrong = 0;
+            for (int y = 0; y < 64; ++y)
+                for (int x = 0; x < 64; ++x)
+                    if (const auto c = img.getPixelAt(x, y); c.getAlpha() >= 100) { ++solid; wrong += !near(c, p->ink, 6); } // the handle dots are 50% opaque
+            INFO("icon " << (int) i << (p == &theme::dark() ? " dark" : " light"));
+            CHECK(solid > 0);
+            CHECK(wrong == 0);
+        }
+    }
+}
+
+TEST_CASE("themed UI: the body and the sidebar swap with the palette")
+{
+    Scene s;
+    auto& c = s.build();
+    const juce::Point<int> body { 600, 150 }, sidebar { 160, 300 };
+    CHECK(near(s.px(c, body), theme::light().surface));
+    CHECK(near(s.px(c, sidebar), theme::light().sidebar));
+    s.use(theme::dark());
+    CHECK(near(s.px(c, body), theme::dark().surface));
+    CHECK(near(s.px(c, sidebar), theme::dark().sidebar));
+    s.use(theme::light());
+    CHECK(near(s.px(c, body), theme::light().surface));
+}
+
+TEST_CASE("themed UI: a node tile is the surface colour, so dark tiles are dark green")
+{
+    Scene s;
+    s.f.c.insert(0, "gain");
+    auto& c = s.build();
+    auto* tile = c.canvas.nodeTile(0);
+    REQUIRE(tile != nullptr);
+    const auto p = c.getLocalPoint(tile, juce::Point<int> { 210, 30 }); // right of the meters, left of the buttons
+    CHECK(near(s.px(c, p), theme::light().surface));
+    s.use(theme::dark());
+    CHECK(near(s.px(c, p), theme::dark().surface));
+}
+
+TEST_CASE("themed UI: the Add Chain button keeps its orange and its dark label in both themes")
+{
+    Scene s;
+    auto& c = s.build();
+    for (auto* p : { &theme::light(), &theme::dark() })
+    {
+        s.use(*p);
+        auto& b = c.canvas.addButton;
+        const auto snap = c.createComponentSnapshot(c.getLocalArea(&b, b.getLocalBounds()), false);
+        CHECK(near(snap.getPixelAt(4, 4), theme::accent));
+        int label = 0;
+        for (int y = 0; y < snap.getHeight(); ++y)
+            for (int x = 0; x < snap.getWidth(); ++x) label += near(snap.getPixelAt(x, y), theme::onAccent, 8);
+        INFO((p == &theme::dark() ? "dark" : "light"));
+        CHECK(label > 20); // the label is drawn in the dark green, not in the theme's ink
+    }
+}
+
+TEST_CASE("themed UI: footer values use the current ink unless given a colour")
+{
+    Scene s;
+    KeyValueView v("CPU:", true);
+    CHECK(v.valueColour() == juce::Colour(theme::light().ink));
+    theme::setCurrent(theme::dark());
+    CHECK(v.valueColour() == juce::Colour(theme::dark().ink)); // follows the theme without being set again
+    v.set("1%", juce::Colour(theme::danger));
+    CHECK(v.valueColour() == juce::Colour(theme::danger));
+    v.set("2%");
+    CHECK(v.valueColour() == juce::Colour(theme::dark().ink));
+}
+
+TEST_CASE("themed UI: the meter track is drawn in the current ink")
+{
+    Scene s;
+    for (auto* p : { &theme::light(), &theme::dark() })
+    {
+        theme::setCurrent(*p);
+        juce::Image img(juce::Image::ARGB, 40, 8, true);
+        juce::Graphics g(img);
+        theme::drawMeterBar(g, img.getBounds().toFloat(), 0.f, juce::Colour(theme::meterIn));
+        CHECK(near(img.getPixelAt(20, 4), p->ink));
+    }
+}

@@ -13,7 +13,7 @@ void OutlinedButton::paintButton(juce::Graphics& g, bool over, bool down)
 {
     auto& lf = getLookAndFeel();
     lf.drawButtonBackground(g, *this, juce::Colours::transparentBlack, over, down);
-    g.setColour(juce::Colour(theme::ink).withMultipliedAlpha(isEnabled() ? 1.f : theme::disabledAlpha));
+    g.setColour(juce::Colour(theme::current().ink).withMultipliedAlpha(isEnabled() ? 1.f : theme::disabledAlpha));
     g.setFont(theme::font(theme::fontLabel, true));
     g.drawText(getButtonText(), getLocalBounds().withTrimmedLeft(8).withTrimmedRight(4), juce::Justification::centredLeft, true);
 }
@@ -24,7 +24,7 @@ void AccentButton::paintButton(juce::Graphics& g, bool over, bool down)
     const float alpha = isEnabled() ? 1.f : theme::disabledAlpha;
     g.setColour((down ? accent.darker(0.1f) : over ? accent.brighter(0.1f) : accent).withMultipliedAlpha(alpha));
     g.fillRoundedRectangle(getLocalBounds().toFloat(), theme::radius);
-    g.setColour(juce::Colour(theme::ink).withMultipliedAlpha(alpha));
+    g.setColour(juce::Colour(theme::onAccent).withMultipliedAlpha(alpha)); // the label stays dark in every theme
     g.setFont(theme::font(theme::fontLabel, true));
     g.drawText(getButtonText(), getLocalBounds().withTrimmedLeft(8).withTrimmedRight(4), juce::Justification::centredLeft, true);
 }
@@ -50,8 +50,8 @@ void AddChainPanel::GroupButton::paintButton(juce::Graphics& g, bool over, bool)
 {
     const auto f = theme::font(theme::fontBody);
     const float w = juce::GlyphArrangement::getStringWidth(f, getButtonText());
-    if (over) { g.setColour(juce::Colour(theme::hover)); g.fillRoundedRectangle(getLocalBounds().toFloat(), theme::radius); }
-    g.setColour(juce::Colour(theme::ink));
+    if (over) { g.setColour(juce::Colour(theme::current().hover)); g.fillRoundedRectangle(getLocalBounds().toFloat(), theme::radius); }
+    g.setColour(juce::Colour(theme::current().ink));
     g.setFont(f);
     g.drawText(getButtonText(), getLocalBounds(), juce::Justification::centredLeft, true);
     // chevron: down when expanded, right when collapsed
@@ -68,7 +68,7 @@ AddChainPanel::AddChainPanel(const NodeRegistry& r, const juce::KnownPluginList&
     {
         l->setBorderSize({});
         l->setJustificationType(juce::Justification::centredLeft);
-        l->setColour(juce::Label::textColourId, juce::Colour(theme::ink));
+        l->setColour(juce::Label::textColourId, juce::Colour(theme::current().ink));
         content.addChildComponent(*l);
     }
     heading.setFont(theme::font(theme::fontLabel, true));

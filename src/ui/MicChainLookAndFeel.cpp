@@ -24,6 +24,7 @@ void MicChainLookAndFeel::applyPalette(const theme::Palette& p)
 {
     using namespace juce;
     theme::setCurrent(p);
+    chevron = theme::icon(theme::Icon::chevron); checkOn = theme::icon(theme::Icon::checkboxOn); checkOff = theme::icon(theme::Icon::checkboxOff);
     surface = Colour(p.surface); ink = Colour(p.ink); hover = Colour(p.hover); pressed = Colour(p.pressed);
     sliderTrack = Colour(p.sliderTrack);
     setColourScheme({ surface, surface, surface, ink, ink, ink, ink, hover, ink });

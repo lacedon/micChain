@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <memory>
+#include <optional>
 
 // MicChain design tokens and small drawing helpers (docs/redesign/REDESIGN_PLAN.md §2).
 //
@@ -56,15 +57,16 @@ juce::Font font(float size, bool bold = false);
 
 inline juce::DropShadow tileShadow()        { return { juce::Colours::black.withAlpha(0.25f), 4, { 0, 2 } }; }
 inline juce::DropShadow dragShadow()        { return { juce::Colours::black.withAlpha(0.35f), 8, { 0, 4 } }; }
-inline juce::DropShadow ctaShadow()         { return { juce::Colour(ink).withAlpha(0.25f), 4, { 2, 4 } }; }
+inline juce::DropShadow ctaShadow()         { return { juce::Colour(onAccent).withAlpha(0.25f), 4, { 2, 4 } }; }
+// Shadows stay dark in every theme (onAccent = the original ink).
 // Figma "2 0 4 ink @50%", fitted to the reference pixels (JUCE's box blur radius is not Figma's blur).
-inline juce::DropShadow sidebarEdgeShadow() { return { juce::Colour(ink).withAlpha(0.6f), 1, { 1, 0 } }; }
+inline juce::DropShadow sidebarEdgeShadow() { return { juce::Colour(onAccent).withAlpha(0.6f), 1, { 1, 0 } }; }
 void drawShadow(juce::Graphics&, juce::Rectangle<float>, const juce::DropShadow&, float cornerRadius = radius);
 
 float keyValueWidth(const juce::String& key, const juce::String& value, float size = fontBody);
 // Draws "key value" (one space between) vertically centred in `area`; the value is ellipsised if it does not fit.
 void drawKeyValue(juce::Graphics&, juce::Rectangle<float> area, const juce::String& key, const juce::String& value,
-                  juce::Colour valueColour = juce::Colour(ink), bool alignRight = false, float size = fontBody);
+                  std::optional<juce::Colour> valueColour = std::nullopt, bool alignRight = false, float size = fontBody);
 void drawMeterBar(juce::Graphics&, juce::Rectangle<float> area, float level01, juce::Colour fill);
 void drawSelection(juce::Graphics&, juce::Rectangle<float>, float cornerRadius = radius, juce::Colour = juce::Colour(select));
 
@@ -81,6 +83,7 @@ public:
     explicit HelpIcon(const juce::String& tip = {});
     void setTip(const juce::String&);
     void paint(juce::Graphics&) override;
+    void lookAndFeelChanged() override { drawable = theme::icon(Icon::question); repaint(); }
 
 private:
     std::unique_ptr<juce::Drawable> drawable;

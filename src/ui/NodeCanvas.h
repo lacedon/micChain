@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <map>
 #include <memory>
 #include <vector>
@@ -24,14 +25,15 @@ class KeyValueView : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     KeyValueView(juce::String k, bool right) : key(std::move(k)), alignRight(right) {}
-    void set(const juce::String& v, juce::Colour c = juce::Colour(theme::ink)) { if (v != value || c != colour) { value = v; colour = c; repaint(); } }
+    // c = nullopt: the theme's ink (follows theme changes); an explicit colour (the red over-budget latency) stays.
+    void set(const juce::String& v, std::optional<juce::Colour> c = std::nullopt) { if (v != value || c != colour) { value = v; colour = c; repaint(); } }
     const juce::String& text() const { return value; }
-    juce::Colour valueColour() const { return colour; }
+    juce::Colour valueColour() const { return colour.value_or(juce::Colour(theme::current().ink)); }
     void paint(juce::Graphics& g) override { theme::drawKeyValue(g, getLocalBounds().toFloat(), key, value, colour, alignRight); }
 
 private:
     juce::String key, value;
-    juce::Colour colour { theme::ink };
+    std::optional<juce::Colour> colour;
     bool alignRight;
 };
 

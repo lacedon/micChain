@@ -79,7 +79,7 @@ void EqCurveEditor::scrollBandQ(int band, float d)
 void EqCurveEditor::paint(juce::Graphics& g)
 {
     const auto w = (float) getWidth(), h = (float) getHeight();
-    const juce::Colour ink(theme::ink);
+    const juce::Colour ink(theme::current().ink);
     juce::Path clip;
     clip.addRoundedRectangle(getLocalBounds().toFloat(), theme::radius);
     g.reduceClipRegion(clip);

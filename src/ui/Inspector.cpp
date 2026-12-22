@@ -9,15 +9,15 @@ void body::drawTitle(juce::Graphics& g, const juce::String& name)
     const float w = juce::GlyphArrangement::getStringWidth(f, prefix) + 5.f; // the design's gap is a bit narrower than a space
     const juce::Rectangle<float> r((float) pad, (float) titleY, 4000.f, (float) titleH);
     g.setFont(f);
-    g.setColour(juce::Colour(theme::watermark));
+    g.setColour(juce::Colour(theme::current().watermark));
     g.drawText(prefix, r, juce::Justification::centredLeft, false);
-    g.setColour(juce::Colour(theme::ink));
+    g.setColour(juce::Colour(theme::current().ink));
     g.drawText(name, r.withTrimmedLeft(w), juce::Justification::centredLeft, false);
 }
 
 namespace
 {
-void styleLabel(juce::Label& l, bool bold, juce::Colour c = juce::Colour(theme::ink))
+void styleLabel(juce::Label& l, bool bold, juce::Colour c = juce::Colour(theme::current().ink))
 {
     l.setFont(theme::font(theme::fontLabel, bold));
     l.setBorderSize({});
@@ -216,7 +216,7 @@ void Inspector::showPluginMessage(const juce::String& pluginName)
     entry = ChainController::invalidId;
     clear(Mode::message);
     titleName = pluginName;
-    lines.push_back({ "External plugin. Plugin's setting will open in new window.", true, juce::Colour(theme::ink) });
+    lines.push_back({ "External plugin. Plugin's setting will open in new window.", true, juce::Colour(theme::current().ink) });
 }
 
 void Inspector::showMissing(const juce::String& tileName, const juce::String& reason)
@@ -224,9 +224,9 @@ void Inspector::showMissing(const juce::String& tileName, const juce::String& re
     entry = ChainController::invalidId;
     clear(Mode::message);
     titleName = tileName;
-    lines.push_back({ "This plugin could not be loaded.", true, juce::Colour(theme::ink) });
+    lines.push_back({ "This plugin could not be loaded.", true, juce::Colour(theme::current().ink) });
     if (reason.isNotEmpty()) lines.push_back({ reason, false, juce::Colour(theme::danger) });
-    lines.push_back({ "Reinstall the plugin, or remove this node. Its saved state is kept.", false, juce::Colour(theme::ink) });
+    lines.push_back({ "Reinstall the plugin, or remove this node. Its saved state is kept.", false, juce::Colour(theme::current().ink) });
 }
 
 juce::String Inspector::messageText() const
@@ -277,7 +277,7 @@ void Inspector::paint(juce::Graphics& g)
     if (mode == Mode::output && bhButton.isVisible() && bhButton.hasShadow()) theme::drawShadow(g, bhButton.getBounds().toFloat(), theme::ctaShadow());
     if (mode == Mode::output && separatorY >= 0)
     {
-        g.setColour(juce::Colour(theme::ink).withAlpha(0.25f));
+        g.setColour(juce::Colour(theme::current().ink).withAlpha(0.25f));
         g.fillRect(body::pad, separatorY, getWidth() - 2 * body::pad, 1);
     }
 }
