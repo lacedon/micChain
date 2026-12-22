@@ -51,7 +51,7 @@ void AddChainButton::paintButton(juce::Graphics& g, bool over, bool down)
     const auto accent = juce::Colour(theme::accent);
     g.setColour(down ? accent.darker(0.1f) : over ? accent.brighter(0.1f) : accent);
     g.fillRoundedRectangle(getLocalBounds().toFloat(), theme::radius);
-    g.setColour(juce::Colour(theme::ink));
+    g.setColour(juce::Colour(theme::onAccent)); // the button label stays dark in every theme
     g.setFont(theme::font(theme::fontCta, true));
     g.drawText(getButtonText(), getLocalBounds().translated(0, -1), juce::Justification::centred, false); // design: 1 px above centre
 }
@@ -217,7 +217,7 @@ void NodeCanvas::setModel(const HeaderBar::Model& m)
     processingToggle.setToggleState(!m.rawCompare, juce::dontSendNotification);
     processingToggle.setButtonText(m.rawCompare ? "Processing is off (raw mic)" : "Processing is on");
     const auto l = formatLatency(m.latency);
-    latencyView.set(l.text, juce::Colour(l.overBudget ? theme::danger : theme::ink));
+    latencyView.set(l.text, l.overBudget ? std::optional<juce::Colour>(juce::Colour(theme::danger)) : std::nullopt);
     latencyView.setTooltip(latencyBreakdown(m.latency));
     cpuView.set(formatCpu(m.cpu));
     layoutFooter();
@@ -356,7 +356,7 @@ void NodeCanvas::ListContent::paint(juce::Graphics& g)
 {
     if (owner.tiles.empty())
     {
-        g.setColour(juce::Colour(theme::ink).withAlpha(0.5f));
+        g.setColour(juce::Colour(theme::current().ink).withAlpha(0.5f));
         g.setFont(theme::font(theme::fontBody));
         g.drawText("No processing nodes. Use + Add Chain to add one.", owner.list.getViewArea(), juce::Justification::centred, true);
         return;
@@ -394,7 +394,7 @@ void NodeCanvas::DragShadow::paint(juce::Graphics& g) { theme::drawShadow(g, get
 
 void NodeCanvas::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colour(theme::sidebar));
+    g.fillAll(juce::Colour(theme::current().sidebar));
     if (!addButton.isDown()) theme::drawShadow(g, addButton.getBounds().toFloat(), theme::ctaShadow());
 }
 

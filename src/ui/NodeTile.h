@@ -15,12 +15,14 @@ class IconButton : public juce::Button
 {
 public:
     IconButton(theme::Icon on, theme::Icon off, bool column = false);
+    void lookAndFeelChanged() override { onIcon = theme::icon(onId); offIcon = theme::icon(offId); } // icons carry the theme's ink
     explicit IconButton(theme::Icon i, bool column = false) : IconButton(i, i, column) {}
     void paintButton(juce::Graphics&, bool over, bool down) override;
     // hand while clickable; a disabled button (missing plugin's Enabled) keeps the arrow
     juce::MouseCursor getMouseCursor() override { return isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor; }
 
 private:
+    theme::Icon onId, offId;
     std::unique_ptr<juce::Drawable> onIcon, offIcon;
     bool column;
 };
@@ -88,6 +90,7 @@ public:
     void resized() override;
 
 private:
+    void lookAndFeelChanged() override { dots = theme::icon(theme::Icon::dragHandle); repaint(); }
     void updateTooltip();
     void applyBypassLook();
     ChainController::EntryId entryId;

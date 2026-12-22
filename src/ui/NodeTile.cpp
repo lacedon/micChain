@@ -21,7 +21,7 @@ void fillEditColumn(juce::Graphics& g, juce::Rectangle<float> r)
 }
 
 IconButton::IconButton(theme::Icon on, theme::Icon off, bool col)
-    : juce::Button({}), onIcon(theme::icon(on)), offIcon(theme::icon(off)), column(col) {}
+    : juce::Button({}), onId(on), offId(off), onIcon(theme::icon(on)), offIcon(theme::icon(off)), column(col) {}
 
 void IconButton::paintButton(juce::Graphics& g, bool over, bool down)
 {
@@ -30,7 +30,7 @@ void IconButton::paintButton(juce::Graphics& g, bool over, bool down)
     const auto ic = juce::Rectangle<float>(sz, sz).withCentre(b.getCentre());
     if (isEnabled() && (down || (over && !column))) // the column's hover is the tile's
     {
-        g.setColour(juce::Colour(down ? theme::pressed : theme::hover));
+        g.setColour(juce::Colour(down ? theme::current().pressed : theme::current().hover));
         if (column) fillEditColumn(g, b);
         else g.fillRoundedRectangle(ic.expanded(2.f), theme::radius);
     }
@@ -167,22 +167,22 @@ void NodeTile::paint(juce::Graphics& g)
     const bool faded = bypassed && tileKind == Kind::node && !unfaded;
     if (faded && dragging) // dragged over other tiles: fade over the sidebar, not over them
     {
-        g.setColour(juce::Colour(theme::sidebar));
+        g.setColour(juce::Colour(theme::current().sidebar));
         g.fillRoundedRectangle(b, theme::radius);
     }
     if (faded) g.beginTransparencyLayer(0.5f);
     // selected: select @25% over the sidebar replaces the surface (content keeps its colours)
-    g.setColour(selected ? juce::Colour(theme::sidebar).overlaidWith(juce::Colour(theme::select).withAlpha(0.25f)) : juce::Colour(theme::surface));
+    g.setColour(selected ? juce::Colour(theme::current().sidebar).overlaidWith(juce::Colour(theme::select).withAlpha(0.25f)) : juce::Colour(theme::current().surface));
     g.fillRoundedRectangle(b, theme::radius);
     if ((isMouseOver(true) || edit.isOver()) && !dragging) // edit.isOver(): its button state (also settable, for snapshots)
     {
-        g.setColour(juce::Colour(theme::hover));
+        g.setColour(juce::Colour(theme::current().hover));
         fillEditColumn(g, b.withLeft((float) editX));
     }
     if (tileKind == Kind::node)
     {
         if (dots) dots->drawWithin(g, b.withWidth((float) handleW), juce::RectanglePlacement::stretchToFit, 1.f);
-        g.setColour(juce::Colour(isMissing() ? theme::danger : theme::ink));
+        g.setColour(juce::Colour(isMissing() ? theme::danger : theme::current().ink));
         g.setFont(theme::font(theme::fontLabel, true));
         g.drawText(name, juce::Rectangle<float>(32.f, 4.f, nameW, 15.f), juce::Justification::centredLeft, true);
         theme::drawMeterBar(g, { 32.f, 23.f, 164.f, 8.f }, inLevel, juce::Colour(theme::meterIn));
@@ -195,7 +195,7 @@ void NodeTile::paint(juce::Graphics& g)
         theme::drawKeyValue(g, line(4.f), name + ":", subtitleText);
         if (tileKind == Kind::input)
         {
-            theme::drawKeyValue(g, line(23.f), "Listening:", listenText, juce::Colour(listenError.isNotEmpty() ? theme::danger : theme::ink));
+            theme::drawKeyValue(g, line(23.f), "Listening:", listenText, juce::Colour(listenError.isNotEmpty() ? theme::danger : theme::current().ink));
             theme::drawMeterBar(g, { 8.f, 46.f, 164.f, 8.f }, inLevel, juce::Colour(theme::meterIn));
         }
         else theme::drawMeterBar(g, { 8.f, 23.f, 164.f, 8.f }, outLevel, juce::Colour(theme::meterOut));
@@ -232,7 +232,7 @@ void NodeTile::paintOverChildren(juce::Graphics& g)
     // so the faded fill under it does not show through), as if it were inside the tile's 50% layer.
     if (selected)
         theme::drawSelection(g, b, theme::radius, bypassed && tileKind == Kind::node && !unfaded
-                                                      ? juce::Colour(theme::sidebar).interpolatedWith(juce::Colour(theme::select), 0.5f)
+                                                      ? juce::Colour(theme::current().sidebar).interpolatedWith(juce::Colour(theme::select), 0.5f)
                                                       : juce::Colour(theme::select));
 }
 

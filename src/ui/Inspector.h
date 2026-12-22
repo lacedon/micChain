@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <memory>
 #include <vector>
 #include "engine/ChainController.h"
@@ -103,7 +104,7 @@ private:
         std::unique_ptr<juce::ButtonParameterAttachment> ba;
         std::unique_ptr<juce::ComboBoxParameterAttachment> ca;
     };
-    struct Line { juce::String text; bool bold; juce::Colour colour; };
+    struct Line { juce::String text; bool bold; std::optional<juce::Colour> colour; }; // nullopt = the theme's ink
     Mode mode = Mode::none;
     std::vector<std::unique_ptr<Row>> rows;
     std::vector<Line> lines;

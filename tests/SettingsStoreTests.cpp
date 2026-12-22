@@ -1,0 +1,69 @@
+#include <catch2/catch_test_macros.hpp>
+#include "persistence/SettingsStore.h"
+using namespace micchain;
+using Mode = theme::ThemeMode;
+
+namespace
+{
+struct TempDir
+{
+    juce::File dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("micchain-settings", "", false);
+    ~TempDir() { dir.deleteRecursively(); }
+};
+}
+
+TEST_CASE("settings: the theme defaults to automatic when there is no file")
+{
+    TempDir t;
+    SettingsStore s(t.dir);
+    CHECK(s.themeMode() == Mode::automatic);
+    CHECK_FALSE(s.file().existsAsFile());
+}
+
+TEST_CASE("settings: the theme mode round-trips through settings.xml, creating the directory")
+{
+    TempDir t;
+    for (auto m : { Mode::light, Mode::dark, Mode::automatic })
+    {
+        {
+            SettingsStore s(t.dir);
+            CHECK(s.setThemeMode(m));
+        }
+        CHECK(SettingsStore(t.dir).themeMode() == m);
+    }
+    CHECK(SettingsStore(t.dir).file() == t.dir.getChildFile("settings.xml"));
+}
+
+TEST_CASE("settings: a corrupt file or an unknown value falls back to automatic")
+{
+    TempDir t;
+    t.dir.createDirectory();
+    SettingsStore s(t.dir);
+    s.file().replaceWithText("<<< not xml");
+    CHECK(s.themeMode() == Mode::automatic);
+    s.file().replaceWithText("<settings themeMode=\"neon\"/>");
+    CHECK(s.themeMode() == Mode::automatic);
+    s.file().replaceWithText("<settings/>");
+    CHECK(s.themeMode() == Mode::automatic);
+}
+
+TEST_CASE("settings: setting the mode keeps other attributes of the file")
+{
+    TempDir t;
+    t.dir.createDirectory();
+    SettingsStore s(t.dir);
+    s.file().replaceWithText("<settings future=\"x\"/>");
+    CHECK(s.setThemeMode(Mode::dark));
+    CHECK(s.file().loadFileAsString().contains("future=\"x\""));
+    CHECK(s.themeMode() == Mode::dark);
+}
+
+TEST_CASE("settings: setThemeMode fails (false) when the file cannot be written")
+{
+    TempDir t;
+    t.dir.replaceWithText("a file where the directory should be");
+    SettingsStore s(t.dir);
+    CHECK_FALSE(s.setThemeMode(Mode::dark));
+    CHECK(s.themeMode() == Mode::automatic);
+    t.dir.deleteFile();
+}

@@ -5,10 +5,9 @@ namespace micchain
 using juce::Colour;
 namespace
 {
-const Colour surface { theme::surface }, ink { theme::ink }, hover { theme::hover }, pressed { theme::pressed };
 constexpr int valueBoxW = 65, valueBoxH = 20, valueBoxGap = 12, trackThickness = 8, thumbSize = 16;
 
-juce::TextLayout tooltipLayout(const juce::String& text)
+juce::TextLayout tooltipLayout(const juce::String& text, Colour surface)
 {
     juce::AttributedString s;
     s.setJustification(juce::Justification::centredLeft);
@@ -19,10 +18,16 @@ juce::TextLayout tooltipLayout(const juce::String& text)
 }
 }
 
-MicChainLookAndFeel::MicChainLookAndFeel()
-    : LookAndFeel_V4({ surface, surface, surface, ink, ink, ink, ink, hover, ink })
+MicChainLookAndFeel::MicChainLookAndFeel() { applyPalette(theme::light()); }
+
+void MicChainLookAndFeel::applyPalette(const theme::Palette& p)
 {
     using namespace juce;
+    theme::setCurrent(p);
+    chevron = theme::icon(theme::Icon::chevron); checkOn = theme::icon(theme::Icon::checkboxOn); checkOff = theme::icon(theme::Icon::checkboxOff);
+    surface = Colour(p.surface); ink = Colour(p.ink); hover = Colour(p.hover); pressed = Colour(p.pressed);
+    sliderTrack = Colour(p.sliderTrack);
+    setColourScheme({ surface, surface, surface, ink, ink, ink, ink, hover, ink });
     setColour(ResizableWindow::backgroundColourId, surface);
     setColour(Label::textColourId, ink);
     setColour(ComboBox::backgroundColourId, Colours::transparentBlack);
@@ -144,7 +149,7 @@ void MicChainLookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int 
         g.setColour(c.withMultipliedAlpha(alpha));
         g.strokePath(p, stroke);
     };
-    line(x0, x1, Colour(theme::sliderTrack));
+    line(x0, x1, sliderTrack);
     line(x0, juce::jlimit(x0, x1, sliderPos), ink);
     g.setColour(Colour(theme::accent).withMultipliedAlpha(alpha));
     g.fillEllipse(juce::Rectangle<float>((float) thumbSize, (float) thumbSize).withCentre({ sliderPos, cy }));
@@ -255,7 +260,7 @@ void MicChainLookAndFeel::drawTextEditorOutline(juce::Graphics& g, int width, in
 //==============================================================================
 juce::Rectangle<int> MicChainLookAndFeel::getTooltipBounds(const juce::String& tip, juce::Point<int> pos, juce::Rectangle<int> parent)
 {
-    const auto tl = tooltipLayout(tip);
+    const auto tl = tooltipLayout(tip, surface);
     const int w = (int) (tl.getWidth() + 14.f), h = (int) (tl.getHeight() + 8.f);
     return juce::Rectangle<int>(pos.x > parent.getCentreX() ? pos.x - (w + 12) : pos.x + 24,
                                 pos.y > parent.getCentreY() ? pos.y - (h + 6) : pos.y + 6, w, h)
@@ -266,6 +271,6 @@ void MicChainLookAndFeel::drawTooltip(juce::Graphics& g, const juce::String& tex
 {
     g.setColour(findColour(juce::TooltipWindow::backgroundColourId));
     g.fillRoundedRectangle(juce::Rectangle<float>((float) width, (float) height), theme::radius);
-    tooltipLayout(text).draw(g, juce::Rectangle<float>((float) width, (float) height).reduced(7.f, 4.f));
+    tooltipLayout(text, surface).draw(g, juce::Rectangle<float>((float) width, (float) height).reduced(7.f, 4.f));
 }
 }

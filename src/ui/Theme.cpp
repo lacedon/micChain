@@ -3,6 +3,28 @@
 
 namespace micchain::theme
 {
+const Palette& light()
+{
+    static constexpr Palette p { surface, ink, sidebar, watermark, sliderTrack, hover, pressed };
+    return p;
+}
+
+const Palette& dark()
+{
+    // surface and ink swapped; sidebar = new ink @25% over new surface; the alpha tints follow the new ink.
+    static constexpr Palette p { ink, surface, 0xff495549, 0x40b6bfc1, 0x80b6bfc1, 0x1ab6bfc1, 0x33b6bfc1 };
+    return p;
+}
+
+namespace { const Palette* currentPalette = &light(); }
+const Palette& current() { return *currentPalette; }
+void setCurrent(const Palette& p) { currentPalette = &p; }
+
+const Palette& resolve(ThemeMode m, bool osIsDark)
+{
+    return m == ThemeMode::dark || (m == ThemeMode::automatic && osIsDark) ? dark() : light();
+}
+
 juce::Typeface::Ptr typeface(bool bold)
 {
     // Function-local statics: created on first use (after JUCE is initialised), shared by the LookAndFeel and theme::font.
@@ -30,17 +52,18 @@ float keyValueWidth(const juce::String& key, const juce::String& value, float si
 }
 
 void drawKeyValue(juce::Graphics& g, juce::Rectangle<float> area, const juce::String& key, const juce::String& value,
-                  juce::Colour valueColour, bool alignRight, float size)
+                  std::optional<juce::Colour> valueColour, bool alignRight, float size)
 {
     const auto bold = font(size, true);
     // Right-aligned ("CPU: 2.8%"): Figma's value glyphs are ~2 px narrower, so its key sits further right; split the difference
     // (key 1 px right, gap 1 px tighter) so the key lands within 1 px without the pair looking cramped.
     const float keyW = juce::GlyphArrangement::getStringWidth(bold, key + " ") - (alignRight ? 1.f : 0.f);
     if (alignRight) area = area.withLeft(juce::jmax(area.getX(), area.getRight() - keyValueWidth(key, value, size) + 1.f));
-    g.setColour(juce::Colour(ink));
+    const juce::Colour ink(current().ink);
+    g.setColour(ink);
     g.setFont(bold);
     g.drawText(key, area.withWidth(juce::jmin(keyW, area.getWidth())), juce::Justification::centredLeft, true);
-    g.setColour(valueColour);
+    g.setColour(valueColour.value_or(ink));
     g.setFont(font(size));
     g.drawText(value, area.withTrimmedLeft(keyW), juce::Justification::centredLeft, true);
 }
@@ -48,7 +71,7 @@ void drawKeyValue(juce::Graphics& g, juce::Rectangle<float> area, const juce::St
 void drawMeterBar(juce::Graphics& g, juce::Rectangle<float> area, float level01, juce::Colour fill)
 {
     const float r = area.getHeight() * 0.5f;
-    g.setColour(juce::Colour(ink));
+    g.setColour(juce::Colour(current().ink));
     g.fillRoundedRectangle(area, r);
     const float w = area.getWidth() * juce::jlimit(0.f, 1.f, level01);
     if (w <= 0.f) return;
@@ -62,10 +85,37 @@ void drawSelection(juce::Graphics& g, juce::Rectangle<float> r, float cornerRadi
     g.drawRoundedRectangle(r.reduced(1.f), juce::jmax(0.f, cornerRadius - 1.f), 2.f);
 }
 
+namespace
+{
+// Drawable::replaceColour only matches a colour with its exact alpha; the icons also use ink at 5% / 50% (drag handle), so swap by RGB
+// and keep each fill's alpha.
+void recolour(juce::Drawable& d, juce::Colour from, juce::Colour to)
+{
+    auto swap = [&](juce::FillType f)
+    {
+        if (f.isColour() && f.colour.withAlpha((juce::uint8) 255) == from) f.setColour(to.withAlpha(f.colour.getAlpha()));
+        return f;
+    };
+    if (auto* shape = dynamic_cast<juce::DrawableShape*>(&d))
+    {
+        shape->setFill(swap(shape->getFill()));
+        shape->setStrokeFill(swap(shape->getStrokeFill()));
+    }
+    for (auto* child : d.getChildren())
+        if (auto* c = dynamic_cast<juce::Drawable*>(child)) recolour(*c, from, to);
+}
+}
+
 std::unique_ptr<juce::Drawable> icon(Icon i)
 {
     using namespace MicChainAssets;
-    auto make = [](const char* data, int size) { return juce::Drawable::createFromImageData(data, (size_t) size); };
+    // The SVGs are drawn in the light theme's ink; recolour them with the current one. Cached icons are rebuilt in lookAndFeelChanged.
+    auto make = [](const char* data, int size)
+    {
+        auto d = juce::Drawable::createFromImageData(data, (size_t) size);
+        if (d != nullptr && current().ink != ink) recolour(*d, juce::Colour(ink), juce::Colour(current().ink));
+        return d;
+    };
     switch (i)
     {
         case Icon::checkboxOn:  return make(checkboxon_svg, checkboxon_svgSize);

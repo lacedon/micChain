@@ -16,7 +16,11 @@ namespace micchain
 class MicChainLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
-    MicChainLookAndFeel();
+    MicChainLookAndFeel(); // light theme
+
+    // Re-colours every widget with the palette and makes it theme::current(). Components that are already showing must be told
+    // (Component::sendLookAndFeelChange on the top-level components) to repaint.
+    void applyPalette(const theme::Palette&);
 
     juce::Typeface::Ptr getTypefaceForFont(const juce::Font&) override;
     // Enabled Button / ComboBox / Slider with no cursor of their own -> PointingHandCursor; disabled ones -> NormalCursor.
@@ -55,6 +59,7 @@ public:
     void drawTooltip(juce::Graphics&, const juce::String& text, int width, int height) override;
 
 private:
+    juce::Colour surface, ink, hover, pressed, sliderTrack;
     std::unique_ptr<juce::Drawable> chevron = theme::icon(theme::Icon::chevron),
                                     checkOn = theme::icon(theme::Icon::checkboxOn),
                                     checkOff = theme::icon(theme::Icon::checkboxOff);

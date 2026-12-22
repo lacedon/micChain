@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 #include "MenuBar.h"
+#include "AppMenu.h"
 #include "platform/mac/StatusItem.h"
 #include "platform/mac/LoginItem.h"
 #include "platform/mac/DeviceWatcher.h"
@@ -28,6 +29,7 @@ public:
     {
         lookAndFeel = std::make_unique<micchain::MicChainLookAndFeel>();
         juce::LookAndFeel::setDefaultLookAndFeel(lookAndFeel.get()); // before any window is created
+        setupAppMenu(); // applies the saved theme before the first window paints
         formats.addFormat(new juce::AudioUnitPluginFormat());
         formats.addFormat(new juce::VST3PluginFormat());
         micchain::loadKnownPlugins(knownPlugins, pluginsFile());
@@ -48,6 +50,9 @@ public:
     void shutdown() override
     {
         stopTimer();
+        juce::Desktop::getInstance().removeDarkModeSettingListener(&darkModeListener);
+        juce::MenuBarModel::setMacMainMenu(nullptr);
+        appMenu.reset();
         consumerWatcher.reset();
         window.reset(); // closes plugin editors and cancels any scan before the plugin instances / engine go away
         watcher.reset();
@@ -61,6 +66,34 @@ public:
     }
 
 private:
+    // Settings: a "Settings" menu bar item with Theme and Launch at Login. See AppMenu.
+    void setupAppMenu()
+    {
+        micchain::AppMenu::Hooks h;
+        h.osIsDark = [] { return juce::Desktop::getInstance().isDarkModeActive(); };
+        h.loginEnabled = [] { return micchain::mac::loginItemEnabled(); };
+        h.setLoginEnabled = [](bool on) { return micchain::mac::setLoginItemEnabled(on); };
+        h.applyPalette = [this](const micchain::theme::Palette& p)
+        {
+            lookAndFeel->applyPalette(p);
+            auto& desktop = juce::Desktop::getInstance();
+            for (int i = 0; i < desktop.getNumComponents(); ++i)
+                if (auto* c = desktop.getComponent(i)) c->sendLookAndFeelChange(); // windows, popups, tooltips
+        };
+        h.showError = [](const juce::String& e) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "MicChain", e); };
+        appMenu = std::make_unique<micchain::AppMenu>(settings, std::move(h));
+        // The Settings menu is a menu bar item of its own (next to the app menu); JUCE rebuilds it from the model when the items change.
+        appMenu->onChanged = [this] { juce::MessageManager::callAsync([safe = juce::WeakReference<MicChainApp>(this)] { if (safe != nullptr && safe->appMenu != nullptr) safe->appMenu->menuItemsChanged(); }); };
+        darkModeListener.onChange = [this] { appMenu->osAppearanceChanged(); };
+        juce::Desktop::getInstance().addDarkModeSettingListener(&darkModeListener);
+        juce::MenuBarModel::setMacMainMenu(appMenu.get());
+    }
+    struct DarkModeListener : juce::DarkModeSettingListener
+    {
+        void darkModeSettingChanged() override { if (onChange) onChange(); }
+        std::function<void()> onChange;
+    };
+
     juce::File pluginsFile() const { return store.currentFile().getParentDirectory().getChildFile("plugins.xml"); }
     micchain::TrayState trayState()
     {
@@ -68,7 +101,6 @@ private:
         s.status = running ? "Running" : trayStatus;
         s.presets = store.presetNames();
         s.currentPreset = currentPreset;
-        s.launchAtLogin = micchain::mac::loginItemEnabled();
         return s;
     }
     void onTrayChoice(int id, const juce::String& preset)
@@ -76,11 +108,6 @@ private:
         using namespace micchain;
         if (id == TrayId::quit) quit();
         else if (id == TrayId::open) window->showWindow();
-        else if (id == TrayId::login)
-        {
-            const auto err = mac::setLoginItemEnabled(!mac::loginItemEnabled());
-            if (err.isNotEmpty()) juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "MicChain", "Launch at login failed: " + err);
-        }
         else if (preset.isNotEmpty() && presetsUsable())
         {
             juce::StringArray warnings;
@@ -400,6 +427,10 @@ private:
         return micchain::PresetStore::defaultBaseDir();
     }
     micchain::PresetStore store { migratedBaseDir() };
+    micchain::SettingsStore settings { store.currentFile().getParentDirectory() }; // settings.xml next to current.xml
+    std::unique_ptr<micchain::AppMenu> appMenu;
+    DarkModeListener darkModeListener;
+    JUCE_DECLARE_WEAK_REFERENCEABLE(MicChainApp)
     micchain::Engine engine;
     juce::AudioPluginFormatManager formats;
     juce::KnownPluginList knownPlugins;
