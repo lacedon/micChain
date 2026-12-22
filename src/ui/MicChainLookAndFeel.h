@@ -19,6 +19,8 @@ public:
     MicChainLookAndFeel();
 
     juce::Typeface::Ptr getTypefaceForFont(const juce::Font&) override;
+    // Enabled Button / ComboBox / Slider with no cursor of their own -> PointingHandCursor; disabled ones -> NormalCursor.
+    juce::MouseCursor getMouseCursorFor(juce::Component&) override;
 
     void drawComboBox(juce::Graphics&, int width, int height, bool isButtonDown, int buttonX, int buttonY, int buttonW, int buttonH,
                       juce::ComboBox&) override;

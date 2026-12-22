@@ -65,3 +65,21 @@ TEST_CASE("look and feel: every help tooltip keeps its explicit lines (paths and
         CHECK(std::abs(lnf.getTooltipBounds(t, {}, { 0, 0, 2000, 2000 }).getHeight() - 8 - lines * lineH) <= lines);
     }
 }
+
+TEST_CASE("look and feel: enabled buttons, dropdowns and sliders get the pointing hand; disabled and other components don't")
+{
+    MicChainLookAndFeel lnf;
+    juce::ToggleButton toggle; juce::ComboBox box; juce::Slider slider; juce::Component plain;
+    for (juce::Component* c : { (juce::Component*) &toggle, (juce::Component*) &box, (juce::Component*) &slider })
+    {
+        CHECK(lnf.getMouseCursorFor(*c) == juce::MouseCursor::PointingHandCursor);
+        c->setEnabled(false);
+        CHECK(lnf.getMouseCursorFor(*c) == juce::MouseCursor::NormalCursor);
+    }
+    CHECK(lnf.getMouseCursorFor(plain) == juce::MouseCursor::NormalCursor);
+    AccentButton scan("Scan Plugins"); // explicit hand, disabled while scanning
+    scan.setEnabled(false);
+    CHECK(lnf.getMouseCursorFor(scan) == juce::MouseCursor::NormalCursor);
+    juce::TextButton drag; drag.setMouseCursor(juce::MouseCursor::DraggingHandCursor); // explicit cursors are kept
+    CHECK(lnf.getMouseCursorFor(drag) == juce::MouseCursor::DraggingHandCursor);
+}

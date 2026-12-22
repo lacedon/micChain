@@ -17,6 +17,8 @@ public:
     IconButton(theme::Icon on, theme::Icon off, bool column = false);
     explicit IconButton(theme::Icon i, bool column = false) : IconButton(i, i, column) {}
     void paintButton(juce::Graphics&, bool over, bool down) override;
+    // hand while clickable; a disabled button (missing plugin's Enabled) keeps the arrow
+    juce::MouseCursor getMouseCursor() override { return isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor; }
 
 private:
     std::unique_ptr<juce::Drawable> onIcon, offIcon;

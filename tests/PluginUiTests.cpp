@@ -93,6 +93,8 @@ TEST_CASE("NodeTile: placeholder shows 'Missing: <name>', is marked missing and 
     // missing tile: Enabled is disabled, Remove and Edit still work, meters stay empty
     CHECK_FALSE(t->bypassButton().isEnabled());
     CHECK(canvas.nodeTile(0)->bypassButton().isEnabled());
+    CHECK(t->bypassButton().getMouseCursor() == juce::MouseCursor::NormalCursor); // disabled: no hand
+    CHECK(t->removeButton().getMouseCursor() == juce::MouseCursor::PointingHandCursor);
     CHECK(t->removeButton().isEnabled());
     CHECK(t->editButton().isEnabled());
     t->updateMeters();

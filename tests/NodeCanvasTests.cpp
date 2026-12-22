@@ -620,3 +620,19 @@ TEST_CASE("tile: long names get the full name as tooltip; short ones none")
     CHECK(shortT.getTooltip().isEmpty());
     CHECK(longT.getTooltip() == "A Very Long Plugin Name That Will Not Fit In The Tile");
 }
+
+TEST_CASE("tile: remove/bypass/edit show the pointing hand, disabled ones the arrow")
+{
+    UiFix f;
+    auto* t = f.canvas->nodeTile(0);
+    for (auto* id : { "remove", "bypass", "edit" })
+    {
+        auto* b = t->findChildWithID(id);
+        REQUIRE(b != nullptr);
+        CHECK(b->getMouseCursor() == juce::MouseCursor::PointingHandCursor);
+        b->setEnabled(false);
+        CHECK(b->getMouseCursor() == juce::MouseCursor::NormalCursor);
+    }
+    CHECK(f.canvas->sourceTile()->editButton().getMouseCursor() == juce::MouseCursor::PointingHandCursor);
+    CHECK(f.canvas->sinkTile()->editButton().getMouseCursor() == juce::MouseCursor::PointingHandCursor);
+}
