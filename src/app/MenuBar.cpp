@@ -12,9 +12,30 @@ std::vector<TrayItem> buildTrayMenuModel(const TrayState& s)
         { {}, 0, false, true, {} },
         presets,
         { "Open MicChain", TrayId::open, false, true, {} },
-        { "Launch at Login", TrayId::login, s.launchAtLogin, true, {} },
         { {}, 0, false, true, {} },
         { "Quit", TrayId::quit, false, true, {} },
     };
+}
+
+std::vector<TrayItem> buildAppMenuModel(const AppMenuState& s)
+{
+    using theme::ThemeMode;
+    auto item = [&](const char* label, int id, ThemeMode m) { return TrayItem { label, id, s.themeMode == m, true, {} }; };
+    TrayItem themes { "Theme", AppMenuId::theme, false, true,
+                      { item("Light", AppMenuId::themeLight, ThemeMode::light), item("Dark", AppMenuId::themeDark, ThemeMode::dark),
+                        item("Auto (match macOS)", AppMenuId::themeAuto, ThemeMode::automatic) } };
+    return { themes, { "Launch at Login", AppMenuId::login, s.launchAtLogin, true, {} } };
+}
+
+std::optional<theme::ThemeMode> themeModeForAppMenuId(int id)
+{
+    using theme::ThemeMode;
+    switch (id)
+    {
+        case AppMenuId::themeLight: return ThemeMode::light;
+        case AppMenuId::themeDark: return ThemeMode::dark;
+        case AppMenuId::themeAuto: return ThemeMode::automatic;
+        default: return std::nullopt;
+    }
 }
 }

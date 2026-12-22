@@ -68,7 +68,6 @@ private:
         s.status = running ? "Running" : trayStatus;
         s.presets = store.presetNames();
         s.currentPreset = currentPreset;
-        s.launchAtLogin = micchain::mac::loginItemEnabled();
         return s;
     }
     void onTrayChoice(int id, const juce::String& preset)
@@ -76,11 +75,6 @@ private:
         using namespace micchain;
         if (id == TrayId::quit) quit();
         else if (id == TrayId::open) window->showWindow();
-        else if (id == TrayId::login)
-        {
-            const auto err = mac::setLoginItemEnabled(!mac::loginItemEnabled());
-            if (err.isNotEmpty()) juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "MicChain", "Launch at login failed: " + err);
-        }
         else if (preset.isNotEmpty() && presetsUsable())
         {
             juce::StringArray warnings;

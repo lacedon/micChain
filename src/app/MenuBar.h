@@ -1,6 +1,8 @@
 #pragma once
 #include <vector>
+#include <optional>
 #include <juce_gui_extra/juce_gui_extra.h>
+#include "ui/Theme.h"
 
 namespace micchain
 {
@@ -9,7 +11,6 @@ struct TrayState
     juce::String status;
     juce::StringArray presets;
     juce::String currentPreset;
-    bool launchAtLogin = false;
 };
 
 struct TrayItem
@@ -20,7 +21,17 @@ struct TrayItem
     std::vector<TrayItem> children;
 };
 
-namespace TrayId { enum { open = 1, login, quit, presetBase = 100 }; } // preset i has id presetBase + i
+namespace TrayId { enum { open = 1, quit, presetBase = 100 }; } // preset i has id presetBase + i
 
 std::vector<TrayItem> buildTrayMenuModel(const TrayState&);
+
+// The settings in the macOS app menu (next to the Apple menu): Theme (Light / Dark / Auto, one ticked) and Launch at Login.
+struct AppMenuState
+{
+    theme::ThemeMode themeMode = theme::ThemeMode::automatic;
+    bool launchAtLogin = false;
+};
+namespace AppMenuId { enum { theme = 200, themeLight, themeDark, themeAuto, login }; }
+std::vector<TrayItem> buildAppMenuModel(const AppMenuState&);
+std::optional<theme::ThemeMode> themeModeForAppMenuId(int id); // nullopt for any id that is not one of the three theme items
 }
