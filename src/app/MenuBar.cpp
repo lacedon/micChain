@@ -24,7 +24,7 @@ std::vector<TrayItem> buildAppMenuModel(const AppMenuState& s)
     TrayItem themes { "Theme", AppMenuId::theme, false, true,
                       { item("Light", AppMenuId::themeLight, ThemeMode::light), item("Dark", AppMenuId::themeDark, ThemeMode::dark),
                         item("Auto (match macOS)", AppMenuId::themeAuto, ThemeMode::automatic) } };
-    return { themes, { "Launch at Login", AppMenuId::login, s.launchAtLogin, true, {} } };
+    return { { "Settings", AppMenuId::settings, false, true, { themes, { "Launch at Login", AppMenuId::login, s.launchAtLogin, true, {} } } } };
 }
 
 std::optional<theme::ThemeMode> themeModeForAppMenuId(int id)

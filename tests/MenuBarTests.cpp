@@ -11,6 +11,16 @@ static const TrayItem* find(const std::vector<TrayItem>& v, int id)
     return nullptr;
 }
 
+static const TrayItem* findDeep(const std::vector<TrayItem>& v, int id)
+{
+    for (auto& i : v)
+    {
+        if (i.id == id) return &i;
+        if (auto* c = findDeep(i.children, id)) return c;
+    }
+    return nullptr;
+}
+
 TEST_CASE("tray menu: layout, ticks and status")
 {
     TrayState s; s.status = "Running";
@@ -84,6 +94,20 @@ TEST_CASE("tray menu: Launch at Login lives in the app menu, not the tray")
     for (auto& i : buildTrayMenuModel(s)) CHECK(i.label != "Launch at Login");
 }
 
+TEST_CASE("app menu: one Settings item holds Theme and Launch at Login, so the settings are easy to find")
+{
+    auto m = buildAppMenuModel({ theme::ThemeMode::dark, true });
+    REQUIRE(m.size() == 1);
+    CHECK(m[0].label == "Settings");
+    CHECK(m[0].id == AppMenuId::settings);
+    CHECK(m[0].enabled);
+    REQUIRE(m[0].children.size() == 2);
+    CHECK(m[0].children[0].label == "Theme");
+    CHECK(m[0].children[0].id == AppMenuId::theme);
+    CHECK(m[0].children[1].label == "Launch at Login");
+    CHECK(m[0].children[1].id == AppMenuId::login);
+}
+
 TEST_CASE("app menu: Theme submenu with Light, Dark and Auto, exactly one ticked")
 {
     using theme::ThemeMode;
@@ -92,7 +116,7 @@ TEST_CASE("app menu: Theme submenu with Light, Dark and Auto, exactly one ticked
     for (auto [mode, tickedId] : modes)
     {
         auto m = buildAppMenuModel({ mode, false });
-        const auto* theme = find(m, AppMenuId::theme);
+        const auto* theme =findDeep(m, AppMenuId::theme);
         REQUIRE(theme != nullptr);
         CHECK(theme->label == "Theme");
         REQUIRE(theme->children.size() == 3);
@@ -107,11 +131,11 @@ TEST_CASE("app menu: Launch at Login is ticked when on, and follows the state")
 {
     auto on = buildAppMenuModel({ theme::ThemeMode::automatic, true });
     auto off = buildAppMenuModel({ theme::ThemeMode::automatic, false });
-    REQUIRE(find(on, AppMenuId::login) != nullptr);
-    CHECK(find(on, AppMenuId::login)->label == "Launch at Login");
-    CHECK(find(on, AppMenuId::login)->ticked);
-    CHECK_FALSE(find(off, AppMenuId::login)->ticked);
-    CHECK(find(off, AppMenuId::login)->enabled);
+    REQUIRE( findDeep(on, AppMenuId::login) != nullptr);
+    CHECK( findDeep(on, AppMenuId::login)->label == "Launch at Login");
+    CHECK( findDeep(on, AppMenuId::login)->ticked);
+    CHECK_FALSE( findDeep(off, AppMenuId::login)->ticked);
+    CHECK( findDeep(off, AppMenuId::login)->enabled);
 }
 
 TEST_CASE("app menu: ids map back to theme modes")
@@ -127,6 +151,6 @@ TEST_CASE("app menu: ids map back to theme modes")
 
 TEST_CASE("app menu: the ids do not clash with the tray's")
 {
-    for (int id : { AppMenuId::theme, AppMenuId::themeLight, AppMenuId::themeDark, AppMenuId::themeAuto, AppMenuId::login })
+    for (int id : { AppMenuId::settings, AppMenuId::theme, AppMenuId::themeLight, AppMenuId::themeDark, AppMenuId::themeAuto, AppMenuId::login })
         CHECK(id > TrayId::quit);
 }

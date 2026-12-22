@@ -36,9 +36,13 @@ struct Fix
     const theme::Palette& lastPalette() const { return *applied.back(); }
 };
 
-const TrayItem* find(const std::vector<TrayItem>& v, int id)
+const TrayItem* find(const std::vector<TrayItem>& v, int id) // anywhere in the tree (the items sit under "Settings")
 {
-    for (auto& i : v) if (i.id == id) return &i;
+    for (auto& i : v)
+    {
+        if (i.id == id) return &i;
+        if (auto* c = find(i.children, id)) return c;
+    }
     return nullptr;
 }
 }
@@ -175,31 +179,30 @@ TEST_CASE("app menu: unknown ids are ignored")
     CHECK(f.loginSets == 0);
 }
 
-TEST_CASE("app menu: the PopupMenu has Theme (submenu, one tick) and Launch at Login")
+TEST_CASE("app menu: the PopupMenu is one Settings submenu holding Theme (submenu, one tick) and Launch at Login")
 {
     Fix f;
     f.login = true;
     f.make();
     f.menu->choose(AppMenuId::themeDark);
-    const auto popup = f.menu->popupMenu();
-    juce::StringArray seen;
-    bool themeHasSub = false;
-    juce::PopupMenu::MenuItemIterator it(popup);
-    while (it.next())
+    auto labels = [](const juce::PopupMenu& m)
     {
-        auto& item = it.getItem();
-        seen.add(item.text + (item.isTicked ? " [on]" : ""));
-        if (item.text == "Theme" && item.subMenu != nullptr)
-        {
-            themeHasSub = true;
-            juce::StringArray sub;
-            juce::PopupMenu::MenuItemIterator si(*item.subMenu);
-            while (si.next()) sub.add(si.getItem().text + (si.getItem().isTicked ? " [on]" : ""));
-            CHECK(sub == juce::StringArray { "Light", "Dark [on]", "Auto (match macOS)" });
-        }
-    }
-    CHECK(themeHasSub);
-    CHECK(seen.contains("Launch at Login [on]"));
+        juce::StringArray out;
+        juce::PopupMenu::MenuItemIterator it(m);
+        while (it.next()) out.add(it.getItem().text + (it.getItem().isTicked ? " [on]" : "") + (it.getItem().subMenu != nullptr ? " >" : ""));
+        return out;
+    };
+    auto sub = [](const juce::PopupMenu& m, const juce::String& name) -> juce::PopupMenu
+    {
+        juce::PopupMenu::MenuItemIterator it(m);
+        while (it.next()) if (it.getItem().text == name && it.getItem().subMenu != nullptr) return *it.getItem().subMenu;
+        return {};
+    };
+    const auto popup = f.menu->popupMenu();
+    CHECK(labels(popup) == juce::StringArray { "Settings >" });
+    const auto settings = sub(popup, "Settings");
+    CHECK(labels(settings) == juce::StringArray { "Theme >", "Launch at Login [on]" });
+    CHECK(labels(sub(settings, "Theme")) == juce::StringArray { "Light", "Dark [on]", "Auto (match macOS)" });
 }
 
 TEST_CASE("app menu: as a MenuBarModel it adds no menus of its own and routes selections to choose()")

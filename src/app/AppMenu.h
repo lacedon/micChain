@@ -6,7 +6,7 @@
 
 namespace micchain
 {
-// The app's settings in the macOS app menu (next to the Apple menu): Theme (Light / Dark / Auto) and Launch at Login. It is a
+// The app settings in the macOS app menu (next to the Apple menu), under one "Settings" item: Theme (Light / Dark / Auto) and Launch at Login. It is a
 // MenuBarModel with no menus of its own: Main.cpp installs it with setMacMainMenu(menu, &menu.popupMenu()) and re-installs on
 // onChanged, because JUCE copies the extra items (their ticks) when they are set.
 // Everything OS-specific comes in through Hooks so the logic is testable.

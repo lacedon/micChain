@@ -25,13 +25,14 @@ namespace TrayId { enum { open = 1, quit, presetBase = 100 }; } // preset i has 
 
 std::vector<TrayItem> buildTrayMenuModel(const TrayState&);
 
-// The settings in the macOS app menu (next to the Apple menu): Theme (Light / Dark / Auto, one ticked) and Launch at Login.
+// The settings in the macOS app menu (next to the Apple menu), all under one "Settings" item so they are easy to find:
+// Settings > Theme > (Light / Dark / Auto, one ticked), and Settings > Launch at Login.
 struct AppMenuState
 {
     theme::ThemeMode themeMode = theme::ThemeMode::automatic;
     bool launchAtLogin = false;
 };
-namespace AppMenuId { enum { theme = 200, themeLight, themeDark, themeAuto, login }; }
+namespace AppMenuId { enum { theme = 200, themeLight, themeDark, themeAuto, login, settings }; }
 std::vector<TrayItem> buildAppMenuModel(const AppMenuState&);
 std::optional<theme::ThemeMode> themeModeForAppMenuId(int id); // nullopt for any id that is not one of the three theme items
 }

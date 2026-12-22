@@ -78,10 +78,10 @@ Status (read-only), Presets (switch the current preset), Open MicChain, Quit.
 
 ### Settings
 
-The settings are in the app menu (the one next to the Apple menu, named after the app):
+The settings are under **Settings** in the app menu (the one next to the Apple menu, named after the app):
 
-- **Theme**: Light, Dark, or Auto (match macOS). Auto follows the system appearance live. The choice is saved in `settings.xml` next to the presets.
-- **Launch at Login**: ticked while MicChain is a login item. macOS owns this setting, so it also follows changes made in System Settings.
+- **Settings > Theme**: Light, Dark, or Auto (match macOS). Auto follows the system appearance live. The choice is saved in `settings.xml` next to the presets.
+- **Settings > Launch at Login**: ticked while MicChain is a login item. macOS owns this setting, so it also follows changes made in System Settings.
 
 ### Plugins
 
