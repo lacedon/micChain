@@ -87,8 +87,7 @@ Inspector::Inspector()
                    "Testing level sets only this volume.");
     bhHelp.setTip("BlackHole is a free virtual audio device.\n"
                   "MicChain sends the processed mic to it.\n"
-                  "In Zoom, Teams or OBS, pick \"BlackHole 2ch\" as the microphone.\n"
-                  "Or in Terminal: brew install blackhole-2ch");
+                  "In Zoom, Teams or OBS, pick \"BlackHole 2ch\" as the microphone.");
     bhButton.onClick = [this] { if (openUrl) openUrl(blackHoleUrl); };
 }
 Inspector::~Inspector() { if (controller) controller->removeChangeListener(this); }
