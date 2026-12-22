@@ -55,7 +55,7 @@ TEST_CASE("tray menu: no Listening or Compare items (the main window owns those)
         INFO(i.label);
         CHECK_FALSE(i.label.startsWith("Listening"));
         CHECK_FALSE(i.label.startsWith("Compare"));
-        CHECK(((i.id >= -1 && i.id <= TrayId::quit) || i.id >= TrayId::presetBase - 1));
+        CHECK(((i.id >= -1 && i.id <= TrayId::update) || i.id >= TrayId::presetBase - 1));
     }
 }
 
@@ -97,11 +97,42 @@ TEST_CASE("tray menu: Launch at Login lives in the app menu, not the tray")
 TEST_CASE("app menu: the Settings menu holds Theme (a submenu) and Launch at Login")
 {
     auto m = buildAppMenuModel({ theme::ThemeMode::dark, true });
-    REQUIRE(m.size() == 2);
+    REQUIRE(m.size() == 5); // no update known
     CHECK(m[0].label == "Theme");
     CHECK(m[0].id == AppMenuId::theme);
     CHECK(m[1].label == "Launch at Login");
     CHECK(m[1].id == AppMenuId::login);
+    CHECK(m[2].id == 0);
+    CHECK(m[3].label == "Check for Updates...");
+    CHECK(m[4].label == "Check Automatically");
+}
+
+TEST_CASE("app menu: a known update appears above Check for Updates, disabled while downloading")
+{
+    AppMenuState s;
+    s.updateLabel = "Update to v0.2.0";
+    s.updateEnabled = true;
+    s.autoCheck = false;
+    auto m = buildAppMenuModel(s);
+    REQUIRE(m.size() == 6);
+    CHECK(m[3].label == "Update to v0.2.0");
+    CHECK(m[3].id == AppMenuId::update);
+    CHECK(m[3].enabled);
+    CHECK_FALSE(m[5].ticked);
+    s.updateEnabled = false;
+    CHECK_FALSE(buildAppMenuModel(s)[3].enabled);
+}
+
+TEST_CASE("tray menu: a known update has its own item")
+{
+    TrayState s;
+    CHECK(find(buildTrayMenuModel(s), TrayId::update) == nullptr);
+    s.updateLabel = "Update to v0.2.0";
+    s.updateEnabled = true;
+    const auto d = mac::describeTrayMenu(buildTrayMenuModel(s));
+    CHECK(d.contains("Update to v0.2.0"));
+    s.updateEnabled = false;
+    CHECK_FALSE(find(buildTrayMenuModel(s), TrayId::update)->enabled);
 }
 
 TEST_CASE("app menu: Theme submenu with Light, Dark and Auto, exactly one ticked")

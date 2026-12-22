@@ -11,6 +11,8 @@ struct TrayState
     juce::String status;
     juce::StringArray presets;
     juce::String currentPreset;
+    juce::String updateLabel; // empty: no update item
+    bool updateEnabled = false;
 };
 
 struct TrayItem
@@ -21,18 +23,20 @@ struct TrayItem
     std::vector<TrayItem> children;
 };
 
-namespace TrayId { enum { open = 1, quit, presetBase = 100 }; } // preset i has id presetBase + i
+namespace TrayId { enum { open = 1, quit, update, presetBase = 100 }; } // preset i has id presetBase + i
 
 std::vector<TrayItem> buildTrayMenuModel(const TrayState&);
 
 // The items of the "Settings" menu bar item (a menu of its own, like Terminal's Shell): Theme > (Light / Dark / Auto, one ticked)
-// and Launch at Login.
+// Launch at Login and the update items.
 struct AppMenuState
 {
     theme::ThemeMode themeMode = theme::ThemeMode::automatic;
     bool launchAtLogin = false;
+    juce::String updateLabel; // empty: no update item
+    bool updateEnabled = false, autoCheck = true;
 };
-namespace AppMenuId { enum { theme = 200, themeLight, themeDark, themeAuto, login }; }
+namespace AppMenuId { enum { theme = 200, themeLight, themeDark, themeAuto, login, update, checkUpdates, autoCheck }; }
 std::vector<TrayItem> buildAppMenuModel(const AppMenuState&);
 std::optional<theme::ThemeMode> themeModeForAppMenuId(int id); // nullopt for any id that is not one of the three theme items
 }

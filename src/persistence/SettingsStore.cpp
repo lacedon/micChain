@@ -6,6 +6,7 @@ namespace
 {
 using Mode = theme::ThemeMode;
 const char* const themeKey = "themeMode";
+const char* const autoCheckKey = "autoCheckUpdates";
 
 const char* toText(Mode m) { return m == Mode::light ? "light" : m == Mode::dark ? "dark" : "auto"; }
 
@@ -23,11 +24,20 @@ theme::ThemeMode SettingsStore::themeMode() const
     return text == "light" ? Mode::light : text == "dark" ? Mode::dark : Mode::automatic;
 }
 
-bool SettingsStore::setThemeMode(Mode m)
+bool SettingsStore::autoCheckUpdates() const
+{
+    const auto root = readRoot(file());
+    return root == nullptr || root->getStringAttribute(autoCheckKey) != "false";
+}
+
+bool SettingsStore::setThemeMode(Mode m) { return set(themeKey, toText(m)); }
+bool SettingsStore::setAutoCheckUpdates(bool on) { return set(autoCheckKey, on ? "true" : "false"); }
+
+bool SettingsStore::set(const juce::String& key, const juce::String& value)
 {
     auto root = readRoot(file());
     if (root == nullptr) root = std::make_unique<juce::XmlElement>("settings");
-    root->setAttribute(themeKey, toText(m));
+    root->setAttribute(key, value);
     if (!base.createDirectory()) return false;
     return root->writeTo(file());
 }

@@ -23,6 +23,8 @@ public:
     void setOutputNote(const juce::String& s) { content.inspector.setOutputNote(s); content.canvas.setOutputNote(s); }
     void setLevelMeters(const micchain::Meter* in, const micchain::Meter* out) { content.canvas.setLevelMeters(in, out); }
     micchain::HeaderBar& header() { return content.header; }
+    void setUpdate(const juce::String& label, bool clickable) { content.setUpdate(label, clickable); }
+    void onUpdateClicked(std::function<void()> f) { content.onUpdateClicked = std::move(f); }
     void lookAndFeelChanged() override { setBackgroundColour(juce::Colour(micchain::theme::current().surface)); }
     bool keyPressed(const juce::KeyPress& k) override { return content.canvas.handleShortcut(k) || DocumentWindow::keyPressed(k); }
     void closeButtonPressed() override { setVisible(false); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
@@ -78,9 +80,18 @@ public:
             inspector.setController(&c);
             inspector.setRegistry(&r);
             addChildComponent(addPanel);
+            version.onClick = [this] { if (onUpdateClicked) onUpdateClicked(); };
             addAndMakeVisible(version); // added last: stays above every body screen
             tooltips.setOpaque(false); // TooltipWindow forces opaque; the LookAndFeel paints radius-4 corners that must stay clear
         }
+        // Shows an update beside the version: an "update" link if clickable, else the label (download progress). Empty: version only.
+        void setUpdate(const juce::String& label, bool clickable)
+        {
+            version.set(label, clickable);
+            resized();
+        }
+        std::function<void()> onUpdateClicked;
+
         // Sidebar + the shown body screen follow the model hub's model. Never fires a callback.
         void setModel(const micchain::HeaderBar::Model& m)
         {
@@ -149,18 +160,43 @@ public:
             const int w = (int) std::ceil(juce::GlyphArrangement::getStringWidth(version.font, version.text)) + 1;
             version.setBounds(getWidth() - 12 - w, getHeight() - 24, w, 15);
         }
-        // The app version, ink @25% like the Home watermark, 12 Regular like the footer's values. Click-through.
+        // The app version, ink @25% like the Home watermark, 12 Regular like the footer's values. Click-through, except while it
+        // offers an update: then an underlined "update" link in ink follows the version.
         struct VersionLabel : juce::Component
         {
             VersionLabel() { setInterceptsMouseClicks(false, false); }
+            void set(const juce::String& update, bool clickable)
+            {
+                link = update.isNotEmpty() && clickable;
+                extra = link ? juce::String("update") : update;
+                text = micchain::appVersionLabel() + (extra.isNotEmpty() ? " " + extra : juce::String());
+                setInterceptsMouseClicks(link, false);
+                setMouseCursor(link ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+                repaint();
+            }
+            void click() { if (link && onClick) onClick(); }
+            void mouseUp(const juce::MouseEvent& e) override { if (getLocalBounds().contains(e.getPosition())) click(); }
             void paint(juce::Graphics& g) override
             {
-                g.setColour(juce::Colour(micchain::theme::current().watermark));
+                const auto& p = micchain::theme::current();
+                auto area = getLocalBounds().toFloat();
+                if (extra.isNotEmpty())
+                {
+                    const auto f = link ? font.withStyle(juce::Font::underlined) : font;
+                    g.setColour(juce::Colour(p.ink));
+                    g.setFont(f);
+                    g.drawText(extra, area, juce::Justification::centredRight, false);
+                    area.removeFromRight(juce::GlyphArrangement::getStringWidth(f, " " + extra));
+                }
+                g.setColour(juce::Colour(p.watermark));
                 g.setFont(font);
-                g.drawText(text, getLocalBounds().toFloat(), juce::Justification::centredRight, false);
+                g.drawText(micchain::appVersionLabel(), area, juce::Justification::centredRight, false);
             }
-            const juce::String text = micchain::appVersionLabel();
+            std::function<void()> onClick;
+            juce::String text = micchain::appVersionLabel(); // everything shown: the version, then `extra`
+            juce::String extra;
             const juce::Font font = micchain::theme::font(micchain::theme::fontBody);
+            bool link = false;
         } version;
         void showMenu()
         {

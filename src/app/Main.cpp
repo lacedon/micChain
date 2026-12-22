@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 #include "MenuBar.h"
 #include "AppMenu.h"
+#include "AppUpdates.h"
 #include "platform/mac/StatusItem.h"
 #include "platform/mac/LoginItem.h"
 #include "platform/mac/DeviceWatcher.h"
@@ -38,6 +39,7 @@ public:
         window = std::make_unique<MainWindow>(controller, registry, store, knownPlugins, scanner, pluginsFile());
         window->setLevelMeters(&engine.inputMeter(), &engine.outputMeter());
         statusText = "Starting...";
+        setupUpdates();
         setupHeader();
         applyStatus(start());
         watcher = std::make_unique<micchain::mac::DeviceWatcher>([this] { onDevicesChanged(); });
@@ -51,6 +53,7 @@ public:
     {
         stopTimer();
         juce::Desktop::getInstance().removeDarkModeSettingListener(&darkModeListener);
+        updates.reset();
         juce::MenuBarModel::setMacMainMenu(nullptr);
         appMenu.reset();
         consumerWatcher.reset();
@@ -80,13 +83,31 @@ private:
             for (int i = 0; i < desktop.getNumComponents(); ++i)
                 if (auto* c = desktop.getComponent(i)) c->sendLookAndFeelChange(); // windows, popups, tooltips
         };
+        h.updateLabel = [this] { return updates != nullptr ? updates->menuLabel() : juce::String(); };
+        h.updateEnabled = [this] { return updates != nullptr && updates->canStart(); };
+        h.startUpdate = [this] { if (updates != nullptr) updates->start(); };
+        h.checkForUpdates = [this] { if (updates != nullptr) updates->check(); };
         h.showError = [](const juce::String& e) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "MicChain", e); };
         appMenu = std::make_unique<micchain::AppMenu>(settings, std::move(h));
         // The Settings menu is a menu bar item of its own (next to the app menu); JUCE rebuilds it from the model when the items change.
-        appMenu->onChanged = [this] { juce::MessageManager::callAsync([safe = juce::WeakReference<MicChainApp>(this)] { if (safe != nullptr && safe->appMenu != nullptr) safe->appMenu->menuItemsChanged(); }); };
+        appMenu->onChanged = [this] { refreshAppMenu(); };
         darkModeListener.onChange = [this] { appMenu->osAppearanceChanged(); };
         juce::Desktop::getInstance().addDarkModeSettingListener(&darkModeListener);
         juce::MenuBarModel::setMacMainMenu(appMenu.get());
+    }
+    void refreshAppMenu() // async: it may be called from within the menu's own callback
+    {
+        juce::MessageManager::callAsync([safe = juce::WeakReference<MicChainApp>(this)] { if (safe != nullptr && safe->appMenu != nullptr) safe->appMenu->menuItemsChanged(); });
+    }
+    // Update checks, shown in the window's version label, the Settings menu and the status item. See AppUpdates.
+    void setupUpdates()
+    {
+        updates = std::make_unique<AppUpdates>(store.currentFile().getParentDirectory(), [this] { return settings.autoCheckUpdates(); }, [this]
+        {
+            window->setUpdate(updates->menuLabel(), updates->canStart());
+            refreshAppMenu();
+        });
+        window->onUpdateClicked([this] { updates->start(); });
     }
     struct DarkModeListener : juce::DarkModeSettingListener
     {
@@ -101,6 +122,7 @@ private:
         s.status = running ? "Running" : trayStatus;
         s.presets = store.presetNames();
         s.currentPreset = currentPreset;
+        if (updates != nullptr) { s.updateLabel = updates->menuLabel(); s.updateEnabled = updates->canStart(); }
         return s;
     }
     void onTrayChoice(int id, const juce::String& preset)
@@ -108,6 +130,7 @@ private:
         using namespace micchain;
         if (id == TrayId::quit) quit();
         else if (id == TrayId::open) window->showWindow();
+        else if (id == TrayId::update) { if (updates != nullptr) updates->start(); }
         else if (preset.isNotEmpty() && presetsUsable())
         {
             juce::StringArray warnings;
@@ -134,6 +157,7 @@ private:
     {
         engine.collectGarbage();
         const auto now = juce::Time::getMillisecondCounter();
+        if (updates != nullptr && (lastUpdateTick == 0 || now - lastUpdateTick >= 60000)) { lastUpdateTick = now; updates->tick(); }
         if (autoOn() && now - lastAutoTick >= 500) { lastAutoTick = now; feedAuto(); }
     }
 
@@ -406,7 +430,8 @@ private:
     micchain::AutoListen autoListen;
     bool consumer = false; // last flag from consumerWatcher
     juce::String consumerBundle, consumerUid;
-    juce::uint32 lastAutoTick = 0;
+    juce::uint32 lastAutoTick = 0, lastUpdateTick = 0;
+    std::unique_ptr<AppUpdates> updates;
     std::unique_ptr<micchain::mac::ConsumerWatcher> consumerWatcher;
     juce::String trayStatus, currentPreset, preferredUid, monitorUid;
     juce::String sinkPref; // saved output preference; empty = BlackHole. Never rewritten by fallbacks
