@@ -203,7 +203,7 @@ TEST_CASE("app menu: the PopupMenu has Theme (submenu, one tick) and Launch at L
     f.make();
     f.menu->choose(AppMenuId::themeDark);
     const auto popup = f.menu->popupMenu();
-    CHECK(labels(popup) == juce::StringArray { "Theme >", "Launch at Login [on]" });
+    CHECK(labels(popup) == juce::StringArray { "Theme >", "Launch at Login [on]", "", "Check for Updates...", "Check Automatically [on]" });
     CHECK(labels(sub(popup, "Theme")) == juce::StringArray { "Light", "Dark [on]", "Auto (match macOS)" });
 }
 
@@ -213,7 +213,8 @@ TEST_CASE("app menu: it is its own menu bar item called Settings (like Terminal'
     f.login = true;
     f.make();
     CHECK(f.menu->getMenuBarNames() == juce::StringArray { "Settings" });
-    CHECK(labels(f.menu->getMenuForIndex(0, "Settings")) == juce::StringArray { "Theme >", "Launch at Login [on]" });
+    CHECK(labels(f.menu->getMenuForIndex(0, "Settings"))
+          == juce::StringArray { "Theme >", "Launch at Login [on]", "", "Check for Updates...", "Check Automatically [on]" });
     CHECK(labels(f.menu->getMenuForIndex(1, "")).isEmpty()); // no other menus
     f.menu->choose(AppMenuId::themeLight);
     CHECK(labels(sub(f.menu->getMenuForIndex(0, "Settings"), "Theme")) == juce::StringArray { "Light [on]", "Dark", "Auto (match macOS)" }); // rebuilt on every open
@@ -227,4 +228,24 @@ TEST_CASE("app menu: selections in the Settings menu are routed to choose()")
     CHECK(f.menu->themeMode() == Mode::dark);
     f.menu->menuItemSelected(AppMenuId::login, 0);
     CHECK(f.login);
+}
+
+TEST_CASE("app menu: the update items call the updater, and Check Automatically is saved")
+{
+    Fix f;
+    int checks = 0, starts = 0;
+    auto h = f.hooks();
+    h.updateLabel = [] { return juce::String("Update to v0.2.0"); };
+    h.updateEnabled = [] { return true; };
+    h.checkForUpdates = [&] { ++checks; };
+    h.startUpdate = [&] { ++starts; };
+    AppMenu menu(f.store, h);
+    CHECK(labels(menu.popupMenu()).contains("Update to v0.2.0"));
+    menu.choose(AppMenuId::checkUpdates);
+    menu.choose(AppMenuId::update);
+    CHECK(checks == 1);
+    CHECK(starts == 1);
+    menu.choose(AppMenuId::autoCheck);
+    CHECK_FALSE(f.store.autoCheckUpdates());
+    CHECK_FALSE(find(menu.model(), AppMenuId::autoCheck)->ticked);
 }

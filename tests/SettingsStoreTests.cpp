@@ -67,3 +67,16 @@ TEST_CASE("settings: setThemeMode fails (false) when the file cannot be written"
     CHECK(s.themeMode() == Mode::automatic);
     t.dir.deleteFile();
 }
+
+TEST_CASE("settings: automatic update checks are on by default and the choice round-trips beside the theme")
+{
+    TempDir t;
+    SettingsStore s(t.dir);
+    CHECK(s.autoCheckUpdates());
+    CHECK(s.setThemeMode(Mode::dark));
+    CHECK(s.setAutoCheckUpdates(false));
+    CHECK_FALSE(SettingsStore(t.dir).autoCheckUpdates());
+    CHECK(SettingsStore(t.dir).themeMode() == Mode::dark);
+    CHECK(s.setAutoCheckUpdates(true));
+    CHECK(SettingsStore(t.dir).autoCheckUpdates());
+}

@@ -151,3 +151,29 @@ TEST_CASE("Content: scrolled body content and scrollbars end above the version l
         }
     }
 }
+
+TEST_CASE("Content: the version label keeps the version and adds a clickable update link", "[ui][window]")
+{
+    ContentRig f;
+    auto& w = f.build();
+    auto& v = w.version;
+    const auto plain = v.getWidth();
+    int clicks = 0;
+    w.onUpdateClicked = [&] { ++clicks; };
+    w.setUpdate("Update to v0.2.0", true);
+    CHECK(v.text == appVersionLabel() + " update"); // the menus name the new version
+    CHECK(v.getWidth() >= juce::GlyphArrangement::getStringWidth(v.font, v.text));
+    CHECK(v.getWidth() > plain);
+    CHECK(v.getRight() == w.getWidth() - 12);
+    CHECK(w.getComponentAt(v.getBounds().getCentre()) == &v);
+    v.click();
+    CHECK(clicks == 1);
+    w.setUpdate("Downloading update... 40%", false);
+    CHECK(v.text == appVersionLabel() + " Downloading update... 40%");
+    CHECK(w.getComponentAt(v.getBounds().getCentre()) != &v);
+    v.click();
+    CHECK(clicks == 1);
+    w.setUpdate({}, false);
+    CHECK(v.text == appVersionLabel());
+    CHECK(v.getWidth() == plain);
+}

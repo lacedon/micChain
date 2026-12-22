@@ -19,6 +19,7 @@ Latency target: under 10 ms from mic in to virtual device out at a 64-sample buf
 - **Presets** (whole chain, saved by name) and **autosave** of the current chain and settings in `~/Library/Application Support/MicChain`.
 - **Light and dark themes** (or follow macOS), and **launch at login**, both in the Settings menu. A status item (top right) keeps the presets close. The audio keeps running when the window is closed.
 - **Device hot-plug and sleep/wake handling:** the audio path is rebuilt when devices change or the Mac wakes.
+- **Updates from inside the app**, from this repository's GitHub releases.
 - **Live latency and CPU readouts.**
 
 ## Requirements
@@ -74,7 +75,7 @@ Selecting the **Input** tile shows the microphone and **Listening Mode** (Off / 
 
 ### Menu bar
 
-Status (read-only), Presets (switch the current preset), Open MicChain, Quit.
+Status (read-only), Update to vX.Y.Z (when there is one), Presets (switch the current preset), Open MicChain, Quit.
 
 ### Settings
 
@@ -82,6 +83,17 @@ The settings are in the **Settings** menu in the menu bar (between the app menu 
 
 - **Theme**: Light, Dark, or Auto (match macOS). Auto follows the system appearance live. The choice is saved in `settings.xml` next to the presets.
 - **Launch at Login**: ticked while MicChain is a login item. macOS owns this setting, so it also follows changes made in System Settings.
+
+### Updates
+
+MicChain asks GitHub for the latest release at launch and once a day. This is the only network request it makes, and it sends no data about you beyond what any HTTPS request does. Turn it off with **Settings → Check Automatically**; **Settings → Check for Updates...** checks on demand.
+
+When a newer release exists, an **update** link appears next to the version in the bottom-right corner of the window, and **Update to vX.Y.Z** appears in the Settings menu and in the status item menu. Clicking any of them downloads the release, checks its SHA-256, signature, version and architecture, and asks before restarting into it. If MicChain cannot replace itself (no write access, or macOS is running it from a read-only location), the zip is saved to Downloads for you to install by hand.
+
+- Only stable releases are offered. Local builds never check automatically.
+- The checksum catches a damaged download. It does not protect against a compromised GitHub account.
+- macOS may ask for microphone access again after an update (see Troubleshooting).
+- v0.1.0 and earlier have no updater: install the next release by hand.
 
 ### Plugins
 

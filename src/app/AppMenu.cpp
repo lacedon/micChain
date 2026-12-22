@@ -26,7 +26,13 @@ void AppMenu::apply()
 
 std::vector<TrayItem> AppMenu::model() const
 {
-    return buildAppMenuModel({ mode, hooks.loginEnabled && hooks.loginEnabled() });
+    AppMenuState s;
+    s.themeMode = mode;
+    s.launchAtLogin = hooks.loginEnabled && hooks.loginEnabled();
+    s.updateLabel = hooks.updateLabel ? hooks.updateLabel() : juce::String();
+    s.updateEnabled = hooks.updateEnabled && hooks.updateEnabled();
+    s.autoCheck = store.autoCheckUpdates();
+    return buildAppMenuModel(s);
 }
 
 juce::PopupMenu AppMenu::popupMenu() const { return toPopup(model()); }
@@ -49,6 +55,13 @@ void AppMenu::choose(int id)
         const bool on = hooks.loginEnabled && hooks.loginEnabled();
         const auto err = hooks.setLoginEnabled ? hooks.setLoginEnabled(!on) : juce::String();
         if (err.isNotEmpty() && hooks.showError) hooks.showError("Launch at login failed: " + err);
+    }
+    else if (id == AppMenuId::update) { if (hooks.startUpdate) hooks.startUpdate(); }
+    else if (id == AppMenuId::checkUpdates) { if (hooks.checkForUpdates) hooks.checkForUpdates(); }
+    else if (id == AppMenuId::autoCheck)
+    {
+        if (!store.setAutoCheckUpdates(!store.autoCheckUpdates()) && hooks.showError)
+            hooks.showError("Could not save the update setting to " + store.file().getFullPathName() + ".");
     }
     else return;
     if (onChanged) onChanged();

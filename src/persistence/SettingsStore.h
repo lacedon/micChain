@@ -13,8 +13,12 @@ public:
     juce::File file() const { return base.getChildFile("settings.xml"); }
     theme::ThemeMode themeMode() const; // automatic if the file is missing, corrupt or holds an unknown value
     bool setThemeMode(theme::ThemeMode); // false if the file cannot be written; other attributes of the file are kept
+    bool autoCheckUpdates() const;        // true unless switched off
+    bool setAutoCheckUpdates(bool);       // same rules as setThemeMode
+
 
 private:
+    bool set(const juce::String& key, const juce::String& value);
     juce::File base;
 };
 }
