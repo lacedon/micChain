@@ -15,17 +15,24 @@ set(MICCHAIN_JUCE_DEFS
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_PLUGINHOST_AU=1 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
 
+# Inter fonts (SIL OFL, assets/fonts/OFL.txt) and UI icons; accessed via src/ui/Theme.h (theme::font / theme::icon).
+juce_add_binary_data(micchain_assets HEADER_NAME MicChainAssets.h NAMESPACE MicChainAssets SOURCES
+    assets/fonts/Inter-Regular.ttf assets/fonts/Inter-Bold.ttf
+    assets/ui-icons/checkbox-on.svg assets/ui-icons/checkbox-off.svg assets/ui-icons/drag-handle.svg
+    assets/ui-icons/dropdown-chevron.svg assets/ui-icons/edit.svg assets/ui-icons/remove.svg)
+
 add_library(micchain_core STATIC src/core/Placeholder.cpp src/platform/mac/AggregateDevice.mm src/platform/mac/LoginItem.mm src/platform/mac/StatusItem.mm src/platform/mac/DeviceWatcher.mm src/platform/mac/BlackHoleConsumers.mm src/engine/AutoListen.cpp src/engine/DeviceDecision.cpp src/app/MenuBar.cpp
     src/engine/Engine.cpp src/engine/Latency.cpp src/engine/Routing.cpp src/engine/DeviceSetup.cpp src/engine/Onset.cpp
     src/engine/Meter.cpp src/engine/NodeBase.cpp src/engine/NodeRegistry.cpp src/engine/Chain.cpp src/engine/ChainController.cpp
     src/nodes/GainNode.cpp src/nodes/GateNode.cpp src/nodes/CompressorNode.cpp src/nodes/LimiterNode.cpp src/nodes/EqNode.cpp src/nodes/BuiltInNodes.cpp
     src/engine/PluginScanner.cpp src/engine/PluginNode.cpp src/engine/PlaceholderNode.cpp src/persistence/ChainSerializer.cpp src/persistence/PresetStore.cpp src/persistence/AutoSaver.cpp
-    src/ui/NodeTile.cpp src/ui/NodeCanvas.cpp src/ui/EqCurveEditor.cpp src/ui/Inspector.cpp src/ui/PluginEditorWindow.cpp src/ui/PluginScanJob.cpp src/ui/HeaderBar.cpp)
+    src/ui/NodeTile.cpp src/ui/NodeCanvas.cpp src/ui/EqCurveEditor.cpp src/ui/Inspector.cpp src/ui/PluginEditorWindow.cpp src/ui/PluginScanJob.cpp src/ui/HeaderBar.cpp
+    src/ui/Theme.cpp src/ui/MicChainLookAndFeel.cpp src/ui/AddChainPanel.cpp)
 target_include_directories(micchain_core PUBLIC src)
 target_compile_definitions(micchain_core PUBLIC ${MICCHAIN_JUCE_DEFS})
 target_link_libraries(micchain_core PUBLIC
     juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_gui_extra
-    PRIVATE juce::juce_recommended_config_flags)
+    PRIVATE micchain_assets juce::juce_recommended_config_flags)
 target_link_libraries(micchain_core PUBLIC "-framework CoreAudio" "-framework CoreFoundation" "-framework ServiceManagement" "-framework AppKit" "-framework CoreAudioKit")
 
 juce_add_gui_app(MicChain
@@ -63,7 +70,7 @@ target_link_libraries(micchain_scanner PRIVATE "-framework CoreAudioKit" juce::j
 enable_testing()
 add_executable(micchain_tests tests/SmokeTests.cpp tests/AggregateDeviceTests.cpp
     tests/LatencyTests.cpp tests/RoutingTests.cpp tests/EngineTests.cpp tests/OnsetTests.cpp tests/NodeTests.cpp
-    tests/AllocHook.cpp tests/ChainTests.cpp tests/RtSafetyTests.cpp tests/ChainSwapTests.cpp tests/GainNodeTests.cpp tests/GateNodeTests.cpp tests/CompressorNodeTests.cpp tests/LimiterNodeTests.cpp tests/EqNodeTests.cpp tests/DefaultChainTests.cpp tests/ChainControllerTests.cpp tests/NodeCanvasTests.cpp tests/InspectorTests.cpp tests/PersistenceTests.cpp tests/MenuBarTests.cpp tests/DeviceDecisionTests.cpp tests/DeviceWatcherTests.cpp tests/AutoListenTests.cpp tests/BlackHoleConsumersTests.cpp tests/PluginScannerTests.cpp tests/PluginNodeTests.cpp tests/PluginUiTests.cpp tests/HeaderBarTests.cpp tests/Main.cpp)
+    tests/AllocHook.cpp tests/ChainTests.cpp tests/RtSafetyTests.cpp tests/ChainSwapTests.cpp tests/GainNodeTests.cpp tests/GateNodeTests.cpp tests/CompressorNodeTests.cpp tests/LimiterNodeTests.cpp tests/EqNodeTests.cpp tests/DefaultChainTests.cpp tests/ChainControllerTests.cpp tests/NodeCanvasTests.cpp tests/InspectorTests.cpp tests/PersistenceTests.cpp tests/MenuBarTests.cpp tests/DeviceDecisionTests.cpp tests/DeviceWatcherTests.cpp tests/AutoListenTests.cpp tests/BlackHoleConsumersTests.cpp tests/PluginScannerTests.cpp tests/PluginNodeTests.cpp tests/PluginUiTests.cpp tests/HeaderBarTests.cpp tests/LookAndFeelTests.cpp tests/AddChainTests.cpp tests/MainWindowTests.cpp src/app/MainWindow.cpp tests/SnapshotTests.cpp tests/Main.cpp)
 target_link_libraries(micchain_tests PRIVATE micchain_core Catch2::Catch2)
 add_dependencies(micchain_tests micchain_scanner)
 target_compile_definitions(micchain_tests PRIVATE MICCHAIN_SCANNER_PATH="$<TARGET_FILE:micchain_scanner>")

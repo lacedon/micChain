@@ -295,13 +295,13 @@ TEST_CASE("EqCurveEditor: paints (curve + handles) without crashing")
     SUCCEED();
 }
 
-TEST_CASE("Inspector: shows 'Editing: <name>' title, cleared with no node")
+TEST_CASE("Inspector: shows 'MicChain: <name>' title, cleared with no node")
 {
     Fix f; f.c.insert(0, "compressor");
     Inspector ins; ins.setSize(400, 400); ins.setController(&f.c); ins.setRegistry(&f.r);
     CHECK(ins.titleText().isEmpty());
     ins.showEntry(f.c.entryId(0));
-    CHECK(ins.titleText() == "Editing: " + f.r.displayName("compressor"));
+    CHECK(ins.titleText() == "MicChain: " + f.r.displayName("compressor"));
     ins.setNode(nullptr);
     CHECK(ins.titleText().isEmpty());
 }
@@ -321,25 +321,80 @@ TEST_CASE("Inspector: scrolls vertically when controls do not fit, not when they
     CHECK(ins.control("gain") != nullptr);
 }
 
-TEST_CASE("Inspector: mic panel lists input devices without BlackHole, preselects current, fires uid, refresh is silent")
+TEST_CASE("Inspector: input panel lists input devices without BlackHole, preselects current, fires uid, refresh is silent")
 {
-    std::vector<mac::DeviceInfo> devs { { "u1", "Maono Fairy", 1, 0 }, { "bh", "BlackHole 2ch", 2, 2 }, { "spk", "Speakers", 0, 2 }, { "u2", "Scarlett", 2, 0 } };
-    Inspector ins; ins.setSize(400, 300);
+    HeaderBar::Model m;
+    m.devices = { { "u1", "Maono Fairy", 1, 0 }, { "bh", "BlackHole 2ch", 2, 2 }, { "spk", "Speakers", 0, 2 }, { "u2", "Scarlett", 2, 0 } };
+    m.micUid = "u2"; m.sinkUid = "bh"; m.status = "Running";
+    Inspector ins; ins.setSize(500, 300);
     juce::StringArray got;
     ins.onMicChanged = [&](juce::String u) { got.add(u); };
-    ins.showMic(devs, "u2", "bh");
-    CHECK(ins.titleText() == "Editing: Microphone");
+    ins.showInput(m);
+    CHECK(ins.titleText() == "MicChain: Input");
     auto& cb = ins.micBox();
     CHECK(cb.getNumItems() == 2);
     CHECK(cb.getItemText(0) == "Maono Fairy");
     CHECK(cb.getText() == "Scarlett");
-    ins.setMicModel(devs, "u1", "bh");
+    CHECK(cb.getBounds() == juce::Rectangle<int>(128, 63, 500 - 128 - 12, 18)); // first row y 62, dropdown 18 px centred
+    m.micUid = "u1"; ins.setInputModel(m);
     CHECK(cb.getText() == "Maono Fairy");
     CHECK(got.isEmpty());
     cb.setSelectedItemIndex(1, juce::sendNotificationSync);
     CHECK(got == juce::StringArray { "u2" });
     ins.setNode(nullptr);
     CHECK(ins.titleText().isEmpty());
+}
+
+TEST_CASE("Inspector: Listening Mode items carry the live status, Auto disabled when unavailable, refresh never fires")
+{
+    HeaderBar::Model m;
+    m.listenMode = ListenMode::Auto; m.status = "Auto: waiting for an app to use BlackHole";
+    Inspector ins; ins.setSize(500, 300);
+    std::vector<ListenMode> got;
+    ins.onListenModeChanged = [&](ListenMode x) { got.push_back(x); };
+    ins.showInput(m);
+    auto& lb = ins.listenBox();
+    REQUIRE(lb.getNumItems() == 3);
+    CHECK(lb.getText() == "Auto: waiting for an app to use BlackHole");
+    CHECK(lb.getItemText(0) == "Off");
+    CHECK(lb.getItemText(1) == "On");
+    CHECK(lb.getY() == 62 + 26 + 1); // dropdown rows: 26 px pitch (design box y 89)
+    CHECK(lb.getTooltip().isNotEmpty());
+
+    m.listenMode = ListenMode::On; m.status = "Running | Speakers may echo"; ins.setInputModel(m);
+    CHECK(lb.getText() == "On: running");
+    CHECK(lb.getItemText(2) == "Auto");
+    CHECK(lb.isItemEnabled(3));
+
+    m.autoAvailable = false; ins.setInputModel(m);
+    CHECK(lb.getItemText(2) == "Auto (needs a virtual output)");
+    CHECK_FALSE(lb.isItemEnabled(3));
+    m.listenMode = ListenMode::Auto; ins.setInputModel(m);
+    CHECK(lb.getText() == "Auto: needs a virtual output like BlackHole, running as On");
+    CHECK(got.empty());
+
+    m.autoAvailable = true; m.listenMode = ListenMode::On; ins.setInputModel(m);
+    lb.setSelectedId(1, juce::sendNotificationSync);
+    REQUIRE(got.size() == 1);
+    CHECK(got[0] == ListenMode::Off);
+}
+
+TEST_CASE("Inspector: input Error note shows only for an Error: status")
+{
+    HeaderBar::Model m; m.status = "Running";
+    Inspector ins; ins.setSize(500, 300);
+    ins.showInput(m);
+    CHECK(ins.inputNote().isEmpty());
+    m.status = "Error: device lost"; ins.setInputModel(m); // arrives while the screen is open
+    CHECK(ins.inputNote() == "Error: device lost");
+    juce::Component* noteLabel = nullptr;
+    for (auto* c : ins.getChildren())
+        if (auto* l = dynamic_cast<juce::Label*>(c); l != nullptr && l->getText() == "Error: device lost") noteLabel = l;
+    REQUIRE(noteLabel != nullptr);
+    CHECK(noteLabel->getHeight() > 0);
+    CHECK(noteLabel->getY() >= ins.listenBox().getBottom());
+    m.status = "Running"; ins.setInputModel(m);
+    CHECK(noteLabel->getHeight() == 0);
 }
 
 TEST_CASE("Inspector: output panel mirrors the header model, fires uid / first channel, refresh is silent, note shows")
@@ -353,7 +408,7 @@ TEST_CASE("Inspector: output panel mirrors the header model, fires uid / first c
     ins.onSinkChanged = [&](juce::String u) { sinks.add(u); };
     ins.onSinkChannelChanged = [&](int c) { chs.push_back(c); };
     ins.showOutput(m);
-    CHECK(ins.titleText() == "Editing: Output");
+    CHECK(ins.titleText() == "MicChain: Output");
     auto& cb = ins.outputBox(); auto& ch = ins.channelBox();
     CHECK(cb.getNumItems() == 3);
     CHECK(cb.getItemText(2) == "AirPods (Bluetooth)");
@@ -371,5 +426,88 @@ TEST_CASE("Inspector: output panel mirrors the header model, fires uid / first c
     ins.setOutputNote("Not 2 channels");
     CHECK(ins.outputNote() == "Not 2 channels");
     ins.setNode(nullptr);
+    CHECK(ins.titleText().isEmpty());
+}
+
+TEST_CASE("Inspector: Output rows (Testing output, Testing level, Buffer size) fire their callbacks; setOutputModel fires none")
+{
+    HeaderBar::Model m;
+    m.devices = { { "u1", "Mic", 1, 0 }, { "bh", "BlackHole 2ch", 2, 2 }, { "hp", "Headphones", 0, 2 } };
+    m.micUid = "u1"; m.sinkUid = "bh"; m.bufferSize = 128; m.monitorGainDb = -24.f;
+    Inspector ins; ins.setSize(500, 400);
+    int fired = 0;
+    juce::StringArray mons; std::vector<float> gains; std::vector<int> bufs;
+    ins.onSinkChanged = [&](juce::String) { ++fired; };
+    ins.onSinkChannelChanged = [&](int) { ++fired; };
+    ins.onMonitorChanged = [&](juce::String u) { mons.add(u); };
+    ins.onMonitorGainChanged = [&](float db) { gains.push_back(db); };
+    ins.onBufferSizeChanged = [&](int n) { bufs.push_back(n); };
+    ins.showOutput(m);
+    auto& mon = ins.monitorBox(); auto& buf = ins.bufferBox(); auto& lvl = ins.monitorLevel();
+    CHECK(mon.getItemText(0) == "None");
+    CHECK(mon.getText() == "None");
+    CHECK(buf.getText() == "128");
+    CHECK_FALSE(lvl.isVisible()); // monitor = None
+    CHECK(buf.getY() == 62 + 3 * 26 + 1); // Output, Channels, Testing output, (no level) Buffer size
+
+    m.monitorUid = "hp"; m.bufferSize = 64; m.monitorGainDb = -30.f;
+    ins.setOutputModel(m);
+    CHECK(mon.getText() == "Headphones");
+    CHECK(lvl.isVisible());
+    CHECK(lvl.getValue() == Approx(-30.0));
+    CHECK(lvl.getTextFromValue(-24.0) == "-24 dB");
+    CHECK(buf.getText() == "64");
+    CHECK(lvl.getY() == 62 + 2 * 26 + 27); // dropdown -> slider: 27
+    CHECK(buf.getY() == 62 + 2 * 26 + 2 * 27 + 1);
+    CHECK(fired == 0); CHECK(mons.isEmpty()); CHECK(gains.empty()); CHECK(bufs.empty());
+
+    mon.setSelectedItemIndex(0, juce::sendNotificationSync);
+    CHECK(mons == juce::StringArray { "" });
+    lvl.setValue(-12.0, juce::sendNotificationSync);
+    REQUIRE(gains.size() == 1); CHECK(gains[0] == Approx(-12.f));
+    buf.setSelectedId(2, juce::sendNotificationSync);
+    REQUIRE(bufs.size() == 1); CHECK(bufs[0] == 128);
+
+    m.monitorUid = ""; ins.setOutputModel(m);
+    CHECK_FALSE(lvl.isVisible());
+}
+
+TEST_CASE("Inspector: rows follow the design grid (label x 12, control x 128 .. right-12, from y 62, slider pitch 28, slider -> dropdown 27)")
+{
+    Fix f; f.c.insert(0, "compressor");
+    Inspector ins; ins.setController(&f.c); ins.setSize(506, 658);
+    ins.showEntry(f.c.entryId(0));
+    auto pos = [&](const char* id) { auto* c = ins.control(id); return ins.getLocalArea(c, c->getLocalBounds()); };
+    CHECK(pos("threshold") == juce::Rectangle<int>(128, 62, 506 - 140, 20));
+    CHECK(pos("ratio").getY() == 90);
+    CHECK(as<juce::Slider>(ins.control("ratio"))->getTextBoxWidth() == 65);
+    auto* det = as<juce::ComboBox>(ins.control("detector"));
+    REQUIRE(det);
+    CHECK(det->getHeight() == 18);
+    CHECK(ins.getLocalArea(det, det->getLocalBounds()).getY() == 62 + 5 * 28 + 27 + 1); // after 6 sliders; design box y 230
+}
+
+TEST_CASE("Inspector: bool params are a checkbox in the control column with the label in the label column")
+{
+    micchain::GainNode g;
+    Inspector ins; ins.setSize(500, 300);
+    ins.setNode(&g);
+    auto* t = as<juce::ToggleButton>(ins.control("invert"));
+    REQUIRE(t);
+    CHECK(t->getButtonText().isEmpty());
+    CHECK(ins.getLocalArea(t, t->getLocalBounds()).getX() == 128);
+}
+
+TEST_CASE("Inspector: plugin message and missing-plugin screens")
+{
+    Inspector ins; ins.setSize(500, 300);
+    ins.showPluginMessage("AUFilter");
+    CHECK(ins.titleText() == "MicChain: AUFilter");
+    CHECK(ins.messageText() == "External plugin. Plugin's setting will open in new window.");
+    ins.showMissing("Missing: Gone", "Not installed");
+    CHECK(ins.titleText() == "MicChain: Missing: Gone");
+    CHECK(ins.messageText() == "This plugin could not be loaded.\nNot installed\nReinstall the plugin, or remove this node. Its saved state is kept.");
+    ins.setNode(nullptr);
+    CHECK(ins.messageText().isEmpty());
     CHECK(ins.titleText().isEmpty());
 }

@@ -1,0 +1,9 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="35" height="164" viewBox="0 0 35 164" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Levels">
+<line id="Line 1" x1="4" y1="4.00001" x2="4.00001" y2="160" stroke-width="8" stroke-linecap="round" stroke="#253122"/>
+<line id="Line 4" x1="4.00001" y1="160" x2="4" y2="95" stroke-width="8" stroke-linecap="round" stroke="#F8ED43"/>
+<line id="Line 2" x1="18" y1="4" x2="18" y2="160" stroke-width="8" stroke-linecap="round" stroke="#253122"/>
+<line id="Line 5" x1="18" y1="160" x2="18" y2="95" stroke-width="8" stroke-linecap="round" stroke="#F48067"/>
+<line id="Line 3" x1="31" y1="4" x2="31" y2="160" stroke-width="8" stroke-linecap="round" stroke="#253122"/>
+</g>
+</svg>

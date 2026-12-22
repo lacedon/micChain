@@ -1,22 +1,62 @@
 #pragma once
 #include <memory>
 #include <vector>
+#include "engine/Meter.h"
 #include "engine/PluginNode.h"
+#include "ui/HeaderBar.h"
 #include "ui/NodeTile.h"
 
 namespace micchain
 {
-// Target (final) index when a dragged tile is dropped at x: index of the tile whose centre is closest to x
-// (so before-first -> 0, after-last -> size-1; empty -> 0). tileBounds = node tiles in chain order, dragged tile included.
-int dropIndexForX(int x, const std::vector<juce::Rectangle<int>>& tileBounds);
+// Target (final) index when a dragged tile is dropped at y: index of the tile whose centre is closest to y
+// (so above-first -> 0, below-last -> size-1; empty -> 0). tileBounds = node tiles in chain order, dragged tile included.
+int dropIndexForY(int y, const std::vector<juce::Rectangle<int>>& tileBounds);
 
-// "Plugins" submenu model: usable effects (isUsableEffect) grouped by manufacturer (groups sorted by manufacturer, empty -> "Unknown",
-// entries sorted by name). typeId = "plugin:" + createIdentifierString().
+// Plugin list model (Add Chain screen): usable effects (isUsableEffect) grouped by manufacturer (groups sorted by manufacturer,
+// empty -> "Other", entries sorted by name). typeId = "plugin:" + createIdentifierString().
 struct PluginMenuEntry { juce::String label, typeId; };
 struct PluginMenuGroup { juce::String manufacturer; std::vector<PluginMenuEntry> entries; };
 std::vector<PluginMenuGroup> buildPluginMenuModel(const juce::KnownPluginList&);
 
-// Row: [Mic] [+] tile [+] tile ... [+] [Output]. Always size()+1 plus buttons (slot i inserts at index i).
+// Bold key + regular value on one line (footer "Latency: 5.8ms" / "CPU: 2.8%"), with a tooltip.
+class KeyValueView : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    KeyValueView(juce::String k, bool right) : key(std::move(k)), alignRight(right) {}
+    void set(const juce::String& v, juce::Colour c = juce::Colour(theme::ink)) { if (v != value || c != colour) { value = v; colour = c; repaint(); } }
+    const juce::String& text() const { return value; }
+    juce::Colour valueColour() const { return colour; }
+    void paint(juce::Graphics& g) override { theme::drawKeyValue(g, getLocalBounds().toFloat(), key, value, colour, alignRight); }
+
+private:
+    juce::String key, value;
+    juce::Colour colour { theme::ink };
+    bool alignRight;
+};
+
+// Looks like a dropdown row but opens whatever onShowMenu shows (the preset PopupMenu); call hidePopup() when that menu closes
+// so the "open" (pressed) look ends.
+class MenuBox : public juce::ComboBox
+{
+public:
+    std::function<void()> onShowMenu;
+    void showPopup() override { if (onShowMenu) onShowMenu(); else hidePopup(); }
+};
+
+// "+ Add Chain" CTA (§5.6): accent fill, hover brighter, pressed darker without shadow (the shadow is painted by the parent).
+class AddChainButton : public juce::Button
+{
+public:
+    AddChainButton() : juce::Button("+ Add Chain") { setTitle("Add Chain"); setMouseCursor(juce::MouseCursor::PointingHandCursor); }
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+    void buttonStateChanged() override { if (auto* p = getParentComponent()) p->repaint(getBounds().expanded(8)); }
+};
+
+// The sidebar (REDESIGN_PLAN §3 / §5), 320 px wide, top to bottom: Input tile, "Processing is on" + Presets, the chain list
+// (vertical Viewport, tiles 64 px at an 80 px pitch), "+ Add Chain", Output tile, footer Latency / CPU.
+// Selection: exactly one of Input (sourceEntryId), a node (its entry id), Output (sinkEntryId), Add Chain (addChainEntryId) or
+// nothing (invalidId = Home). Every user selection fires onOpen(id); when the selected node is removed the selection clears and
+// onOpen(invalidId) fires (back to Home).
 class NodeCanvas : public juce::Component, private juce::ChangeListener, private juce::Timer
 {
 public:
@@ -26,38 +66,47 @@ public:
     int numNodeTiles() const;                         // == controller.size()
     NodeTile* nodeTile(int index) const;              // nullptr if out of range
     NodeTile* tileForEntry(ChainController::EntryId) const;
-    NodeTile* sourceTile() const;                     // "Mic"
+    NodeTile* sourceTile() const;                     // "Input"
     NodeTile* sinkTile() const;                       // "Output"
-    int numPlusButtons() const;
-    juce::Button* plusButton(int slot) const;         // clicking it shows buildAddMenu() and calls insertFromMenu
+    void dropTile(ChainController::EntryId, int yInList); // controller.move(id, dropIndexForY(...)) if the index differs
 
-    // Menu id of plugin item k (k = index in the flattened buildPluginMenuModel order) is pluginMenuBase + k.
-    static constexpr int pluginMenuBase = 1000;
-    void setKnownPlugins(const juce::KnownPluginList* l) { known = l; } // nullptr = no Plugins submenu
-    // Built-ins as before + (when known list has usable effects) a "Plugins" submenu > manufacturer submenu > plugin items.
-    juce::PopupMenu buildAddMenu() const;             // item i (result id i+1) = registry.displayName(ids()[i])
-    void insertFromMenu(int slot, int menuResult);    // menuResult 0 (dismissed) / out of range: no-op; else controller.insert(slot, ids()[menuResult-1])
-    void dropTile(ChainController::EntryId, int xInCanvas); // controller.move(id, dropIndexForX(...)) if index differs
+    static constexpr ChainController::EntryId sourceEntryId = -100;   // reserved id: the Input tile
+    static constexpr ChainController::EntryId sinkEntryId = -101;     // reserved id: the Output tile
+    static constexpr ChainController::EntryId addChainEntryId = -102; // reserved id: "+ Add Chain"
+    void setSourceName(const juce::String& micName);  // Input tile value; empty -> "No microphone"
+    void setSinkName(const juce::String& deviceName); // Output tile value; empty -> "No output"
+    // Mic/output names, Listening value, processing checkbox, footer. Never fires a callback.
+    void setModel(const HeaderBar::Model&);
+    void setOutputNote(const juce::String& note) { sink->setWarning(note); } // non-empty -> Output tile warning stroke
+    void setLevelMeters(const Meter* input, const Meter* output) { inMeter = input; outMeter = output; } // engine meters (may be null)
 
-    static constexpr ChainController::EntryId sourceEntryId = -100; // reserved id: the Mic tile
-    void setSourceName(const juce::String& micName);  // Mic tile subtitle; empty -> "No microphone"
-
-    static constexpr ChainController::EntryId sinkEntryId = -101;   // reserved id: the Output tile
-    void setSinkName(const juce::String& deviceName); // Output tile subtitle; empty -> "No output"
-
-    void setSelectedEntry(ChainController::EntryId); // invalidId clears; unknown id clears
+    void setSelectedEntry(ChainController::EntryId); // invalidId clears; unknown id clears. Never fires onOpen.
     ChainController::EntryId selectedEntry() const { return selected; }
+    std::function<void(ChainController::EntryId)> onOpen;
 
-    std::function<void(ChainController::EntryId)> onOpen; // forwarded from tiles
+    // Processing checkbox: checked = processed (= !rawCompare). User toggles (click or R) fire onProcessingChanged(processing).
+    juce::ToggleButton processingToggle;
+    std::function<void(bool)> onProcessingChanged;
+    bool handleShortcut(const juce::KeyPress&);       // "R" without modifiers toggles processing; true if handled
+    MenuBox presetsBox;                               // set presetsBox.onShowMenu; disable with setPresetsEnabled
+    void setPresetsEnabled(bool);
+    AddChainButton addButton;                         // click selects addChainEntryId
+    KeyValueView latencyView { "Latency:", false }, cpuView { "CPU:", true }; // value red when over budget; tooltip = breakdown
+    juce::Viewport& chainView() { return list; }
 
-    // Width needed for every slot at fixed tile width. Put the canvas in a juce::Viewport (horizontal bar only) and call
-    // fitToViewport(): the canvas is then max(contentWidth, viewport width) wide, so it scrolls instead of squashing tiles.
-    int contentWidth() const;
-    void fitToViewport();                             // no-op without a parent Viewport (also called on every rebuild)
-
+    void paint(juce::Graphics&) override;
     void resized() override;
 
 private:
+    struct ListContent : juce::Component
+    {
+        NodeCanvas& owner;
+        explicit ListContent(NodeCanvas& o) : owner(o) {}
+        void paint(juce::Graphics&) override; // tile shadows + empty-state text
+    };
+    struct DragShadow : juce::Component { void paint(juce::Graphics&) override; };
+    void select(ChainController::EntryId);            // user selection: setSelectedEntry + onOpen
+    void layoutTiles();
     void scrollTileIntoView(const NodeTile&);
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void timerCallback() override;
@@ -65,10 +114,12 @@ private:
 
     ChainController& controller;
     const NodeRegistry& registry;
-    const juce::KnownPluginList* known = nullptr;
+    const Meter *inMeter = nullptr, *outMeter = nullptr;
     ChainController::EntryId selected = ChainController::invalidId;
     std::unique_ptr<NodeTile> source, sink;
     std::vector<std::unique_ptr<NodeTile>> tiles;
-    std::vector<std::unique_ptr<juce::TextButton>> plus;
+    juce::Viewport list;
+    ListContent content { *this };
+    DragShadow dragShadow;
 };
 }

@@ -3,6 +3,8 @@
 
 #include "persistence/ChainSerializer.h"
 #include "persistence/PresetStore.h"
+#include "engine/PlaceholderNode.h"
+#include "ui/AddChainPanel.h"
 #include "ui/HeaderBar.h"
 #include "ui/Inspector.h"
 #include "ui/NodeCanvas.h"
@@ -13,24 +15,14 @@ class MainWindow : public juce::DocumentWindow
 {
 public:
     MainWindow(micchain::ChainController&, const micchain::NodeRegistry&, micchain::PresetStore&,
-               juce::KnownPluginList&, micchain::PluginScanner&, juce::File pluginsXml);
-    void setPresetsEnabled(bool e) { content.header.presetsButton.setEnabled(e); }
-    // Keeps Mic/Output tile names and the inspector's mic/output panels in step with the header's model.
-    void setModel(const micchain::HeaderBar::Model& m)
-    {
-        juce::String mic, out;
-        for (auto& d : m.devices) { if (d.uid == m.micUid) mic = d.name; if (d.uid == m.sinkUid) out = d.name; }
-        content.canvas.setSourceName(mic);
-        content.canvas.setSinkName(out);
-        content.inspector.setMicModel(m.devices, m.micUid, m.sinkUid);
-        content.inspector.setOutputModel(m);
-    }
-    void setOutputNote(const juce::String& s) { content.inspector.setOutputNote(s); }
-    void setSinkHandlers(std::function<void(juce::String)> sink, std::function<void(int)> ch)
-    { content.inspector.onSinkChanged = std::move(sink); content.inspector.onSinkChannelChanged = std::move(ch); }
-    void setMicChangedHandler(std::function<void(juce::String)> f) { content.inspector.onMicChanged = std::move(f); }
+               juce::KnownPluginList&, micchain::PluginScanner&, juce::File pluginsXml, bool show = true); // show=false: tests
+    void setPresetsEnabled(bool e) { content.canvas.setPresetsEnabled(e); }
+    // Keeps the sidebar (tiles, processing checkbox, footer) and the inspector's mic/output panels in step with the header's model.
+    void setModel(const micchain::HeaderBar::Model& m) { content.setModel(m); }
+    void setOutputNote(const juce::String& s) { content.inspector.setOutputNote(s); content.canvas.setOutputNote(s); }
+    void setLevelMeters(const micchain::Meter* in, const micchain::Meter* out) { content.canvas.setLevelMeters(in, out); }
     micchain::HeaderBar& header() { return content.header; }
-    bool keyPressed(const juce::KeyPress& k) override { return content.header.handleShortcut(k) || DocumentWindow::keyPressed(k); }
+    bool keyPressed(const juce::KeyPress& k) override { return content.canvas.handleShortcut(k) || DocumentWindow::keyPressed(k); }
     void closeButtonPressed() override { setVisible(false); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
     void showWindow()
     {
@@ -46,44 +38,108 @@ public:
         });
     }
 
-private:
+    // Body screens (REDESIGN_PLAN §4). Exactly one is shown; it follows the sidebar selection (NodeCanvas::selectedEntry()).
+    enum class Screen { home, input, node, output, addChain };
+    static Screen screenFor(micchain::ChainController::EntryId id)
+    {
+        using C = micchain::NodeCanvas;
+        return id == micchain::ChainController::invalidId ? Screen::home : id == C::sourceEntryId ? Screen::input
+             : id == C::sinkEntryId ? Screen::output : id == C::addChainEntryId ? Screen::addChain : Screen::node;
+    }
+
+    // The window content: sidebar (NodeCanvas) + body screens. Public so tests can build and snapshot it without a window
+    // (showEditorWindows=false keeps plugin editor windows off the desktop).
     struct Content : juce::Component
     {
+        static constexpr int sidebarW = 320;
         Content(micchain::ChainController& c, const micchain::NodeRegistry& r, micchain::PresetStore& s,
-                juce::KnownPluginList& k, micchain::PluginScanner& sc, juce::File xml)
-            : controller(c), store(s), canvas(c, r), editors(c), scanJob(k, sc, xml)
+                juce::KnownPluginList& k, micchain::PluginScanner& sc, juce::File xml, bool showEditorWindows = true)
+            : controller(c), store(s), canvas(c, r), addPanel(r, k), editors(c, showEditorWindows), scanJob(k, sc, xml)
         {
-            canvas.setKnownPlugins(&k);
-            header.scanButton.onClick = [this] { scanJob.start(); };
-            scanJob.onStatus = [this](const juce::String& t)
-            {
-                auto& scan = header.scanButton;
-                scan.setButtonText(scanJob.isScanning() ? t : "Scan Plugins");
-                scan.setEnabled(!scanJob.isScanning());
-                if (!scanJob.isScanning()) scan.setTooltip(t);
-            };
-            header.presetsButton.onClick = [this] { showMenu(); };
-            addAndMakeVisible(header);
-            canvasView.setViewedComponent(&canvas, false);
-            canvasView.setScrollBarsShown(false, true);
-            addAndMakeVisible(canvasView);
-            addAndMakeVisible(inspector);
+            addPanel.onScan = [this] { scanJob.start(); };
+            addPanel.onAdd = [this](const juce::String& typeId) { appendNode(typeId); };
+            scanJob.onStatus = [this](const juce::String& t) { addPanel.setScanStatus(scanJob.isScanning(), t); };
+            // body controls end up in the model hub's callbacks (wired by Main.cpp)
+            inspector.onMicChanged = [this](juce::String u) { if (header.onMicChanged) header.onMicChanged(u); };
+            inspector.onListenModeChanged = [this](micchain::ListenMode m) { if (header.onListenModeChanged) header.onListenModeChanged(m); };
+            inspector.onSinkChanged = [this](juce::String u) { if (header.onSinkChanged) header.onSinkChanged(u); };
+            inspector.onSinkChannelChanged = [this](int ch) { if (header.onSinkChannelChanged) header.onSinkChannelChanged(ch); };
+            inspector.onMonitorChanged = [this](juce::String u) { if (header.onMonitorChanged) header.onMonitorChanged(u); };
+            inspector.onMonitorGainChanged = [this](float db) { if (header.onMonitorGainChanged) header.onMonitorGainChanged(db); };
+            inspector.onBufferSizeChanged = [this](int n) { if (header.onBufferSizeChanged) header.onBufferSizeChanged(n); };
+            canvas.presetsBox.onShowMenu = [this] { showMenu(); };
+            canvas.onProcessingChanged = [this](bool on) { if (header.onRawCompareChanged) header.onRawCompareChanged(!on); };
+            canvas.onOpen = [this](micchain::ChainController::EntryId id) { showBody(id); };
+            addAndMakeVisible(canvas);
+            addChildComponent(inspector);
             inspector.setController(&c);
             inspector.setRegistry(&r);
-            canvas.onOpen = [this](int id)
+            addChildComponent(addPanel);
+            tooltips.setOpaque(false); // TooltipWindow forces opaque; the LookAndFeel paints radius-4 corners that must stay clear
+        }
+        // Sidebar + the shown body screen follow the model hub's model. Never fires a callback.
+        void setModel(const micchain::HeaderBar::Model& m)
+        {
+            canvas.setModel(m);
+            inspector.setInputModel(m);
+            inspector.setOutputModel(m);
+        }
+
+        // Selects a sidebar item (or invalidId = Home) and shows its body screen.
+        void select(micchain::ChainController::EntryId id) { canvas.setSelectedEntry(id); showBody(canvas.selectedEntry()); }
+        // Add Chain item click: append before Output, then select the new node and show its screen.
+        void appendNode(const juce::String& typeId)
+        {
+            const auto id = controller.insert(controller.size(), typeId);
+            if (id != micchain::ChainController::invalidId) select(id);
+        }
+        // The body switch. Called for every sidebar selection change, including invalidId when the selected node was removed.
+        void showBody(micchain::ChainController::EntryId id)
+        {
+            screen = screenFor(id);
+            inspector.showEntry(micchain::ChainController::invalidId); // forget the bound entry (else it re-binds on changes)
+            inspector.setNode(nullptr);
+            inspector.setVisible(screen == Screen::input || screen == Screen::output || screen == Screen::node);
+            addPanel.setVisible(screen == Screen::addChain);
+            switch (screen)
             {
-                if (id == micchain::NodeCanvas::sourceEntryId) inspector.showMic(header.currentDevices(), header.currentMicUid(), header.currentModel().sinkUid);
-                else if (id == micchain::NodeCanvas::sinkEntryId) inspector.showOutput(header.currentModel());
-                else if (!editors.open(id)) inspector.showEntry(id);
-            };
+                case Screen::home: break; // watermark, painted below
+                case Screen::input: inspector.showInput(header.currentModel()); break;
+                case Screen::output: inspector.showOutput(header.currentModel()); break;
+                case Screen::node:
+                {
+                    auto* tile = canvas.tileForEntry(id);
+                    const auto name = tile != nullptr ? tile->getDisplayName() : juce::String();
+                    if (auto* ph = dynamic_cast<micchain::PlaceholderNode*>(controller.liveNode(id))) inspector.showMissing(name, ph->reason());
+                    else if (editors.open(id)) inspector.showPluginMessage(name); // opens or raises the editor window
+                    else inspector.showEntry(id);                                // built-in, or a plugin without a GUI
+                    break;
+                }
+                case Screen::addChain: addPanel.refresh(); break;
+            }
+            repaint();
+        }
+        Screen screen = Screen::home;
+
+        void paint(juce::Graphics& g) override
+        {
+            using namespace micchain;
+            g.fillAll(juce::Colour(theme::surface));
+            const auto body = getLocalBounds().withTrimmedLeft(sidebarW).toFloat();
+            theme::drawShadow(g, getLocalBounds().withWidth(sidebarW).toFloat(), theme::sidebarEdgeShadow(), 0.f);
+            if (screen == Screen::home)
+            {
+                g.setColour(juce::Colour(theme::watermark));
+                g.setFont(theme::font(theme::fontWatermark, true));
+                g.drawText("MicChain", body.translated(0.f, 8.f), juce::Justification::centred, false); // design: 8 px below centre
+            }
         }
         void resized() override
         {
             auto b = getLocalBounds();
-            header.setBounds(b.removeFromTop(64));
-            canvasView.setBounds(b.removeFromTop(150));
-            canvas.fitToViewport();
+            canvas.setBounds(b.removeFromLeft(sidebarW));
             inspector.setBounds(b);
+            addPanel.setBounds(b);
         }
         void showMenu()
         {
@@ -93,10 +149,11 @@ private:
             m.addSeparator();
             m.addItem(1000, "Save as...");
             m.addItem(1001, "Delete current", current.isNotEmpty());
-            m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(header.presetsButton), [safe = juce::Component::SafePointer<Content>(this), names](int r)
+            m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(canvas.presetsBox), [safe = juce::Component::SafePointer<Content>(this), names](int r)
             {
                 if (safe == nullptr) return;
                 auto& c = *safe;
+                c.canvas.presetsBox.hidePopup(); // ends the "open" look
                 if (r >= 1 && r <= names.size())
                 {
                     juce::StringArray warnings;
@@ -138,9 +195,13 @@ private:
         micchain::PresetStore& store;
         juce::String current;
         micchain::NodeCanvas canvas;
-        juce::Viewport canvasView;
         micchain::Inspector inspector;
+        micchain::AddChainPanel addPanel;
         micchain::PluginEditorManager editors;
         micchain::PluginScanJob scanJob;
-    } content;
+        juce::TooltipWindow tooltips { nullptr, 700 }; // desktop tooltip window: without one no setTooltip text ever shows
+    };
+
+private:
+    Content content;
 };

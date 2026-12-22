@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <vector>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -10,13 +11,24 @@
 namespace micchain
 {
 struct LatencyText { juce::String text; bool overBudget = false; };
-// "Latency 5.8 ms" (1 decimal); overBudget = in.overBudget(). `in.nodeLatencySamples` must already hold the live chain's latency.
+// "5.8ms" (1 decimal, the "Latency:" key is drawn separately); overBudget = in.overBudget(). `in.nodeLatencySamples` must already hold the live chain's latency.
 LatencyText formatLatency(const LatencyInputs& in);
-// "CPU 0.3 %": cpu is the AudioDeviceManager::getCpuUsage() fraction (0..1) x 100, 1 decimal.
+// "Buffers 2 x 64 + input .. + output .. + chain .. samples @ 48.0 kHz" (the latency tooltip).
+juce::String latencyBreakdown(const LatencyInputs& in);
+// "0.3%": cpu is the AudioDeviceManager::getCpuUsage() fraction (0..1) x 100, 1 decimal (the "CPU:" key is drawn separately).
 juce::String formatCpu(double cpuFraction);
+
+// Listening Mode dropdown items Off / On / Auto (REDESIGN_PLAN §4.2): the current mode's item carries the live status, the others
+// just the mode name. Auto is disabled (and says why) when !autoAvailable.
+struct ListenItem { juce::String label; bool enabled = true; };
+std::array<ListenItem, 3> listenItemLabels(ListenMode mode, const juce::String& status, bool autoAvailable);
+// The Listening Mode dropdown tooltip (explains the modes; prefixed with why Auto is unavailable when !autoAvailable).
+juce::String listenTooltip(bool autoAvailable);
 
 // Input-capable devices except the sink, in device order (the mic picker list; shared by header and inspector).
 std::vector<mac::DeviceInfo> micCandidates(const std::vector<mac::DeviceInfo>& all, const juce::String& sinkUid);
+// Headphone monitor ("Testing output") candidates: output-capable, not the mic, not the sink.
+std::vector<mac::DeviceInfo> monitorCandidates(const std::vector<mac::DeviceInfo>& all, const juce::String& micUid, const juce::String& sinkUid);
 // Fills `box` with `devs` (Bluetooth ones suffixed " (Bluetooth)"; `withNone` = "None" first with an empty uid) and selects selectedUid
 // (none -> first item). `uids` mirrors the items. Never fires onChange; leaves the box alone when nothing changed (keeps open popups).
 void fillDevicePicker(juce::ComboBox& box, juce::StringArray& uids, const std::vector<mac::DeviceInfo>& devs,
@@ -24,7 +36,8 @@ void fillDevicePicker(juce::ComboBox& box, juce::StringArray& uids, const std::v
 // Channel-pair items of the sink (channelPairLabels of its output channel count; unknown sink -> empty); selects the pair of firstChannel.
 void fillChannelPicker(juce::ComboBox& box, const std::vector<mac::DeviceInfo>& all, const juce::String& sinkUid, int firstChannel);
 
-// Header bar. Pure view: all app state comes in via Model, all user actions leave via callbacks.
+// The app's model hub (no longer shown in the window; the sidebar = NodeCanvas, the body = Inspector). Main.cpp's pollModel builds the
+// Model ~4 Hz (timer -> refresh) and the callbacks below are where user actions from every view end up.
 // setModel() / refresh() update the controls WITHOUT firing any callback; only user changes fire them.
 class HeaderBar : public juce::Component, private juce::Timer
 {
@@ -59,7 +72,7 @@ public:
     std::function<void(int)> onSinkChannelChanged;                    // 0-based first channel of the chosen pair
     std::function<void(float)> onMonitorGainChanged;                  // dB
     std::function<void(int)> onBufferSizeChanged;
-    std::function<void(bool)> onRawCompareChanged;                    // user toggled A/B (button or shortcut)
+    std::function<void(bool)> onRawCompareChanged;                    // user toggled processing (sidebar checkbox or R): true = raw mic
     std::function<void(ListenMode)> onListenModeChanged;              // user picked a mode in listenPicker
 
     // Mic: input-capable, not the sink. Output: sinkCandidates (not the mic), Bluetooth suffixed; channelPicker: channel pairs of the sink.
@@ -67,21 +80,9 @@ public:
     juce::ComboBox micPicker, outputPicker, channelPicker, monitorPicker, bufferPicker;
     juce::ComboBox listenPicker;                    // items "Off","On","Auto" (ids 1..3 = ListenMode+1); accessible title "Listen mode"
     juce::Slider monitorSlider;                     // -60..0 dB
-    juce::Label latencyLabel, cpuLabel, statusLabel;
-    juce::TextButton abButton { "A/B: Processed" }; // toggle; orange when Raw
-    // "R" without modifiers toggles A/B (the window forwards unhandled keys here); true if handled.
-    bool handleShortcut(const juce::KeyPress& k)
-    {
-        if (k.getModifiers().isAnyModifierKeyDown() || k.getTextCharacter() != 'r') return false;
-        abButton.setToggleState(!abButton.getToggleState(), juce::dontSendNotification);
-        abButton.onClick(); // sync, unlike triggerClick()
-        return true;
-    }
-    juce::TextButton presetsButton { "Presets" }, scanButton { "Scan Plugins" };
 
 private:
     void timerCallback() override { refresh(); }
-    void resized() override;
     Model lastModel;
     juce::StringArray micUids, sinkUids, monitorUids; // UIDs behind the picker items, by index
 };

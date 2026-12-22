@@ -5,43 +5,12 @@
 #include "ui/NodeCanvas.h"
 #include "ui/PluginEditorWindow.h"
 #include "ui/PluginScanJob.h"
+#include "ContentFixture.h"
 using namespace micchain;
 using namespace micchain::test;
 
 namespace
 {
-// Editor-less fake plugin -> PluginEditorWindow must fall back to GenericAudioProcessorEditor.
-struct Fake : juce::AudioPluginInstance
-{
-    Fake() : juce::AudioPluginInstance(BusesProperties().withInput("In", juce::AudioChannelSet::mono(), true).withOutput("Out", juce::AudioChannelSet::mono(), true)) {}
-    void fillInPluginDescription(juce::PluginDescription& d) const override { d.name = "Fake"; d.pluginFormatName = "Fake"; d.fileOrIdentifier = "fake"; d.uniqueId = d.deprecatedUid = 7; }
-    const juce::String getName() const override { return "Fake"; }
-    void prepareToPlay(double, int) override {}
-    void releaseResources() override {}
-    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
-    double getTailLengthSeconds() const override { return 0; }
-    bool acceptsMidi() const override { return false; }
-    bool producesMidi() const override { return false; }
-    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
-    bool hasEditor() const override { return false; }
-    int getNumPrograms() override { return 0; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram(int) override {}
-    const juce::String getProgramName(int) override { return {}; }
-    void changeProgramName(int, const juce::String&) override {}
-    void getStateInformation(juce::MemoryBlock&) override {}
-    void setStateInformation(const void*, int) override {}
-};
-
-juce::PluginDescription desc(const juce::String& name, const juce::String& maker, bool instrument = false, int ins = 1)
-{
-    juce::PluginDescription d;
-    d.name = name; d.manufacturerName = maker; d.pluginFormatName = "Fake"; d.fileOrIdentifier = name;
-    d.uniqueId = d.deprecatedUid = name.hashCode(); d.isInstrument = instrument; d.numInputChannels = ins; d.numOutputChannels = 1;
-    return d;
-}
-juce::String typeOf(const juce::PluginDescription& d) { return "plugin:" + d.createIdentifierString(); }
-
 const juce::PopupMenu::Item* findItem(const juce::PopupMenu& m, const juce::String& text, std::vector<juce::PopupMenu::Item>& store)
 {
     store.clear();
@@ -81,47 +50,15 @@ TEST_CASE("buildPluginMenuModel: usable effects only, grouped by manufacturer, s
     CHECK(buildPluginMenuModel(juce::KnownPluginList()).empty());
 }
 
-TEST_CASE("NodeCanvas add menu: built-ins kept, Plugins submenu grouped by manufacturer with ids from pluginMenuBase", "[plugin][ui]")
+TEST_CASE("buildPluginMenuModel: plugins without a manufacturer are grouped under \"Other\"", "[plugin][ui]")
 {
-    FakeRig f;
-    juce::KnownPluginList l; l.addType(desc("Verb", "Acme")); l.addType(desc("Alpha", "Beta"));
-    NodeCanvas canvas(f.c, f.r);
-    std::vector<juce::PopupMenu::Item> s;
-    {
-        auto m = canvas.buildAddMenu();
-        CHECK(findItem(m, "Gain", s) != nullptr);       // no known list -> no Plugins submenu
-        CHECK(findItem(m, "Plugins", s) == nullptr);
-    }
-    canvas.setKnownPlugins(&l);
-    auto m = canvas.buildAddMenu();
-    CHECK(findItem(m, "Gain", s) != nullptr);
-    auto* plugins = findItem(m, "Plugins", s);
-    REQUIRE(plugins != nullptr);
-    REQUIRE(plugins->subMenu != nullptr);
-    std::vector<juce::PopupMenu::Item> s2, s3;
-    auto* acme = findItem(*plugins->subMenu, "Acme", s2);
-    REQUIRE(acme != nullptr);
-    REQUIRE(acme->subMenu != nullptr);
-    auto* verb = findItem(*acme->subMenu, "Verb", s3);
-    REQUIRE(verb != nullptr);
-    CHECK(verb->itemID >= NodeCanvas::pluginMenuBase);
-    CHECK(findItem(*plugins->subMenu, "Beta", s2) != nullptr);
-}
-
-TEST_CASE("NodeCanvas::insertFromMenu: plugin menu id inserts plugin:<identifier>; built-ins and bad ids still work", "[plugin][ui]")
-{
-    FakeRig f;
-    juce::KnownPluginList l; auto d = desc("Verb", "Acme"); l.addType(d);
-    f.r.registerNode(typeOf(d), "Verb", [d] { return std::make_unique<PluginNode>(std::make_unique<Fake>(), d); });
-    NodeCanvas canvas(f.c, f.r);
-    canvas.setKnownPlugins(&l);
-    canvas.insertFromMenu(0, NodeCanvas::pluginMenuBase); // first (only) flattened entry
-    REQUIRE(f.c.size() == 1);
-    CHECK(f.c.typeId(0) == typeOf(d));
-    canvas.insertFromMenu(0, NodeCanvas::pluginMenuBase + 5); // out of range
-    CHECK(f.c.size() == 1);
-    canvas.insertFromMenu(1, 1);                              // built-in id 1
-    CHECK(f.c.size() == 2);
+    juce::KnownPluginList l;
+    l.addType(desc("Anon", "")); l.addType(desc("Verb", "Acme"));
+    auto m = buildPluginMenuModel(l);
+    REQUIRE(m.size() == 2);
+    CHECK(m[0].manufacturer == "Acme");
+    CHECK(m[1].manufacturer == "Other");
+    CHECK(m[1].entries[0].label == "Anon");
 }
 
 TEST_CASE("NodeTile: plugin tile shows the plugin name", "[plugin][ui]")
@@ -153,6 +90,19 @@ TEST_CASE("NodeTile: placeholder shows 'Missing: <name>', is marked missing and 
     CHECK(t->isMissing());
     CHECK(t->getTooltip() == ph->reason());
     CHECK_FALSE(canvas.nodeTile(0)->isMissing());
+    // missing tile: Enabled is disabled, Remove and Edit still work, meters stay empty
+    CHECK_FALSE(t->bypassButton().isEnabled());
+    CHECK(canvas.nodeTile(0)->bypassButton().isEnabled());
+    CHECK(t->removeButton().isEnabled());
+    CHECK(t->editButton().isEnabled());
+    t->updateMeters();
+    CHECK(t->inputLevel() == 0.f);
+    int opened = 0;
+    canvas.onOpen = [&](ChainController::EntryId) { ++opened; };
+    t->editButton().onClick();
+    CHECK(opened == 1);
+    t->removeButton().onClick();
+    CHECK(c.size() == 1);
 }
 
 TEST_CASE("PluginEditorManager: editor-less plugin gets a generic editor; one window per entry; built-ins get none", "[plugin][ui]")
@@ -256,4 +206,57 @@ TEST_CASE("PluginEditorWindow: generic editor window height is sane", "[plugin][
     PluginEditorManager m(f.c, false);
     REQUIRE(m.open(pid));
     CHECK(m.window(pid)->getHeight() <= juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea.getHeight());
+}
+
+TEST_CASE("Plugin tile: opens the editor window and shows the external-plugin message; clicking again re-raises it", "[plugin][ui]")
+{
+    ContentRig f;
+    const auto type = f.addPlugin("AUFilter", "Apple");
+    const auto pid = f.c.insert(0, type);
+    auto& w = f.build();
+    auto* tile = w.canvas.tileForEntry(pid);
+    REQUIRE(tile != nullptr);
+    tile->editButton().onClick();
+    CHECK(w.canvas.selectedEntry() == pid);
+    CHECK(w.screen == MainWindow::Screen::node);
+    CHECK(w.editors.isOpen(pid));
+    CHECK(w.inspector.titleText() == "MicChain: AUFilter");
+    CHECK(w.inspector.messageText() == "External plugin. Plugin's setting will open in new window.");
+    CHECK(w.inspector.node() == nullptr); // no parameter rows
+    w.editors.window(pid)->closeButtonPressed();
+    CHECK_FALSE(w.editors.isOpen(pid));
+    tile->editButton().onClick();          // selected tile clicked again: the window comes back
+    CHECK(w.editors.isOpen(pid));
+    CHECK(w.editors.numOpen() == 1);
+}
+
+TEST_CASE("Node tile without an editor window (editors.open false) falls back to the parameter screen", "[plugin][ui]")
+{
+    // PluginEditorManager::open() is false for anything that is not a live hosted plugin; the body then shows the params (§4.4).
+    ContentRig f;
+    const auto gid = f.c.insert(0, "gain");
+    auto& w = f.build();
+    w.canvas.tileForEntry(gid)->editButton().onClick();
+    CHECK_FALSE(w.editors.isOpen(gid));
+    CHECK(w.inspector.shownEntry() == gid);
+    CHECK(w.inspector.control("gain") != nullptr);
+    CHECK(w.inspector.messageText().isEmpty());
+}
+
+TEST_CASE("Missing plugin tile shows the missing-plugin screen with the reason", "[plugin][ui]")
+{
+    ContentRig f;
+    juce::AudioPluginFormatManager formats;
+    f.r.setFallback(makePluginFallback(f.known, formats));
+    juce::ValueTree s("Plugin");
+    s.setProperty("description", "<PLUGIN name=\"Gone\"/>", nullptr);
+    f.c.loadEntries({ { "plugin:AudioUnit-nosuch-deadbeef-appl", false, s } });
+    auto& w = f.build();
+    auto* ph = dynamic_cast<PlaceholderNode*>(f.c.liveNode(f.c.entryId(0)));
+    REQUIRE(ph != nullptr);
+    w.canvas.nodeTile(0)->editButton().onClick();
+    CHECK(w.inspector.titleText() == "MicChain: Missing: Gone");
+    CHECK(w.inspector.messageText().contains(ph->reason()));
+    CHECK(w.inspector.messageText().startsWith("This plugin could not be loaded."));
+    CHECK(w.editors.numOpen() == 0);
 }

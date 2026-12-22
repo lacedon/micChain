@@ -1,32 +1,102 @@
 #include "ui/Inspector.h"
 namespace micchain
 {
+void body::drawTitle(juce::Graphics& g, const juce::String& name)
+{
+    if (name.isEmpty()) return;
+    const auto f = theme::font(theme::fontTitle, true);
+    const juce::String prefix = "MicChain:";
+    const float w = juce::GlyphArrangement::getStringWidth(f, prefix) + 5.f; // the design's gap is a bit narrower than a space
+    const juce::Rectangle<float> r((float) pad, (float) titleY, 4000.f, (float) titleH);
+    g.setFont(f);
+    g.setColour(juce::Colour(theme::watermark));
+    g.drawText(prefix, r, juce::Justification::centredLeft, false);
+    g.setColour(juce::Colour(theme::ink));
+    g.drawText(name, r.withTrimmedLeft(w), juce::Justification::centredLeft, false);
+}
+
+namespace
+{
+void styleLabel(juce::Label& l, bool bold, juce::Colour c = juce::Colour(theme::ink))
+{
+    l.setFont(theme::font(theme::fontLabel, bold));
+    l.setBorderSize({});
+    l.setJustificationType(juce::Justification::centredLeft);
+    l.setColour(juce::Label::textColourId, c);
+    l.setAccessible(false);
+}
+// Like HeaderBar's fillBox: rebuilds the items only when a label or enabled state changed; never fires onChange.
+void fillItems(juce::ComboBox& box, const std::array<ListenItem, 3>& items, int selectedId)
+{
+    bool same = box.getNumItems() == (int) items.size();
+    for (int i = 0; same && i < (int) items.size(); ++i)
+        same = box.getItemText(i) == items[(size_t) i].label && box.isItemEnabled(i + 1) == items[(size_t) i].enabled;
+    if (!same)
+    {
+        box.clear(juce::dontSendNotification);
+        for (int i = 0; i < (int) items.size(); ++i) box.addItem(items[(size_t) i].label, i + 1);
+        for (int i = 0; i < (int) items.size(); ++i) box.setItemEnabled(i + 1, items[(size_t) i].enabled);
+    }
+    box.setSelectedId(selectedId, juce::dontSendNotification);
+}
+juce::String statusHead(const juce::String& s) { return s.upToFirstOccurrenceOf(" | ", false, false); } // pollModel appends " | notes"
+}
+
 Inspector::Inspector()
 {
-    title.setFont(juce::FontOptions(16.f, juce::Font::bold));
     vp.setViewedComponent(&panel, false);
     vp.setScrollBarsShown(true, false);
+    vp.setScrollBarThickness(8);
+    for (auto* l : { &micLabel, &listenLabel, &outLabel, &chLabel, &monLabel, &levelLabel, &bufLabel }) styleLabel(*l, true);
+    micLabel.setText("Microphone", juce::dontSendNotification);
+    listenLabel.setText("Listening Mode", juce::dontSendNotification);
+    outLabel.setText("Output", juce::dontSendNotification);
+    chLabel.setText("Channels", juce::dontSendNotification);
+    monLabel.setText("Testing output", juce::dontSendNotification);
+    levelLabel.setText("Testing level", juce::dontSendNotification);
+    bufLabel.setText("Buffer size", juce::dontSendNotification);
+    for (auto* l : { &inNote, &note }) { styleLabel(*l, false, juce::Colour(theme::danger)); l->setJustificationType(juce::Justification::topLeft); }
+
     micPicker.setTitle("Microphone");
     micPicker.onChange = [this] { const auto i = micPicker.getSelectedItemIndex(); if (onMicChanged && i >= 0 && i < micUids.size()) onMicChanged(micUids[i]); };
+    listenPicker.setTitle("Listen mode");
+    listenPicker.onChange = [this] { const auto id = listenPicker.getSelectedId(); if (onListenModeChanged && id >= 1) onListenModeChanged((ListenMode) (id - 1)); };
+
     outPicker.setTitle("Output device"); chPicker.setTitle("Output channels");
-    note.setColour(juce::Label::textColourId, juce::Colours::orange);
+    monPicker.setTitle("Testing output"); bufPicker.setTitle("Buffer size"); monSlider.setTitle("Testing level");
     outPicker.onChange = [this] { const auto i = outPicker.getSelectedItemIndex(); if (onSinkChanged && i >= 0 && i < sinkUids.size()) onSinkChanged(sinkUids[i]); };
     chPicker.onChange = [this] { const auto i = chPicker.getSelectedItemIndex(); if (onSinkChannelChanged && i >= 0) onSinkChannelChanged(i * 2); };
+    monPicker.onChange = [this] { const auto i = monPicker.getSelectedItemIndex(); if (onMonitorChanged && i >= 0 && i < monitorUids.size()) onMonitorChanged(monitorUids[i]); };
+    bufPicker.addItem("64", 1); bufPicker.addItem("128", 2);
+    bufPicker.onChange = [this] { if (onBufferSizeChanged && bufPicker.getSelectedId() > 0) onBufferSizeChanged(bufPicker.getText().getIntValue()); };
+    monSlider.setRange(-60.0, 0.0);
+    monSlider.setTextValueSuffix(" dB");
+    monSlider.setNumDecimalPlacesToDisplay(0);
+    monSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 65, 20);
+    monSlider.onValueChange = [this] { if (onMonitorGainChanged) onMonitorGainChanged((float) monSlider.getValue()); };
 }
 Inspector::~Inspector() { if (controller) controller->removeChangeListener(this); }
 
-void Inspector::setNode(NodeBase* n)
+void Inspector::clear(Mode m)
 {
     rows.clear(); // attachments first: they reference the old node's params
     eq.reset();
     panel.removeAllChildren();
     removeAllChildren();
-    micMode = outMode = false;
+    lines.clear();
+    titleName.clear();
+    current = nullptr;
+    mode = m;
+    repaint();
+}
+
+void Inspector::setNode(NodeBase* n)
+{
+    clear(n ? Mode::node : Mode::none);
     current = n;
-    if (n == nullptr) { title.setText({}, juce::dontSendNotification); return; }
+    if (n == nullptr) return;
     auto name = registry ? registry->displayName(n->getTypeId()) : juce::String();
-    title.setText("Editing: " + (name.isEmpty() ? n->getName() : name), juce::dontSendNotification);
-    addAndMakeVisible(title);
+    titleName = name.isEmpty() ? n->getName() : name;
     addAndMakeVisible(vp);
     if (n->getTypeId() == "eq") { eq = std::make_unique<EqCurveEditor>(n->apvts, n->getSampleRate() > 0 ? n->getSampleRate() : 48000.0); addAndMakeVisible(*eq); }
     for (auto* ap : n->getParameters())
@@ -35,11 +105,12 @@ void Inspector::setNode(NodeBase* n)
         if (p == nullptr) continue;
         auto r = std::make_unique<Row>();
         auto text = p->getName(64) + (p->getLabel().isEmpty() ? "" : " (" + p->getLabel() + ")");
+        styleLabel(r->label, true);
         r->label.setText(text, juce::dontSendNotification);
         juce::Component* c = nullptr;
         if (dynamic_cast<juce::AudioParameterBool*>(p))
         {
-            auto b = std::make_unique<juce::ToggleButton>(text);
+            auto b = std::make_unique<juce::ToggleButton>(); // label column carries the text
             r->ba = std::make_unique<juce::ButtonParameterAttachment>(*p, *b);
             c = b.get(); r->ctl = std::move(b);
         }
@@ -53,58 +124,97 @@ void Inspector::setNode(NodeBase* n)
         else
         {
             auto s = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
+            s->setTextBoxStyle(juce::Slider::TextBoxRight, false, 65, 20);
             r->sa = std::make_unique<juce::SliderParameterAttachment>(*p, *s);
             c = s.get(); r->ctl = std::move(s);
         }
         c->setComponentID(p->paramID);
         c->setTitle(text);
         c->setHelpText(text);
-        r->label.setComponentID({});
-        r->label.setAccessible(false);
-        if (!r->ba) panel.addAndMakeVisible(r->label); // toggle shows its own text
+        panel.addAndMakeVisible(r->label);
         panel.addAndMakeVisible(*c);
         rows.push_back(std::move(r));
     }
     resized();
 }
 
-void Inspector::showMic(const std::vector<mac::DeviceInfo>& devices, const juce::String& micUid, const juce::String& sinkUid)
+void Inspector::showInput(const HeaderBar::Model& m)
 {
     entry = ChainController::invalidId;
-    setNode(nullptr);
-    micMode = true;
-    title.setText("Editing: Microphone", juce::dontSendNotification);
-    addAndMakeVisible(title);
-    addAndMakeVisible(micPicker);
-    setMicModel(devices, micUid, sinkUid);
+    clear(Mode::input);
+    titleName = "Input";
+    for (auto* c : std::initializer_list<juce::Component*> { &micLabel, &micPicker, &listenLabel, &listenPicker, &inNote }) addAndMakeVisible(*c);
+    setInputModel(m);
     resized();
 }
 
-void Inspector::setMicModel(const std::vector<mac::DeviceInfo>& devices, const juce::String& micUid, const juce::String& sinkUid)
+void Inspector::setInputModel(const HeaderBar::Model& m)
 {
-    if (!micMode) return;
-    fillDevicePicker(micPicker, micUids, micCandidates(devices, sinkUid), {}, micUid);
+    if (mode != Mode::input) return;
+    fillDevicePicker(micPicker, micUids, micCandidates(m.devices, m.sinkUid), {}, m.micUid);
+    fillItems(listenPicker, listenItemLabels(m.listenMode, statusHead(m.status), m.autoAvailable), (int) m.listenMode + 1);
+    listenPicker.setTooltip(listenTooltip(m.autoAvailable));
+    const auto status = statusHead(m.status);
+    const auto noteText = status.startsWith("Error:") ? status : juce::String();
+    if (noteText == inNote.getText()) return;
+    inNote.setText(noteText, juce::dontSendNotification);
+    resized(); // the note's height follows its text
 }
 
 void Inspector::showOutput(const HeaderBar::Model& m)
 {
     entry = ChainController::invalidId;
-    setNode(nullptr);
-    outMode = true;
-    title.setText("Editing: Output", juce::dontSendNotification);
-    addAndMakeVisible(title);
-    addAndMakeVisible(outPicker);
-    addAndMakeVisible(chPicker);
-    addAndMakeVisible(note);
+    clear(Mode::output);
+    titleName = "Output";
+    for (auto* c : std::initializer_list<juce::Component*> { &outLabel, &outPicker, &chLabel, &chPicker, &monLabel, &monPicker,
+                                                             &levelLabel, &monSlider, &bufLabel, &bufPicker, &note })
+        addAndMakeVisible(*c);
     setOutputModel(m);
     resized();
 }
 
 void Inspector::setOutputModel(const HeaderBar::Model& m)
 {
-    if (!outMode) return;
+    if (mode != Mode::output) return;
     fillDevicePicker(outPicker, sinkUids, sinkCandidates(m.devices, m.micUid), m.bluetoothUids, m.sinkUid);
     fillChannelPicker(chPicker, m.devices, m.sinkUid, m.sinkChannel);
+    fillDevicePicker(monPicker, monitorUids, monitorCandidates(m.devices, m.micUid, m.sinkUid), m.bluetoothUids, m.monitorUid, true);
+    monSlider.setValue(m.monitorGainDb, juce::dontSendNotification);
+    bufPicker.setSelectedId(m.bufferSize == 128 ? 2 : 1, juce::dontSendNotification);
+    const bool level = monPicker.getSelectedItemIndex() > 0; // item 0 = None
+    if (level != monSlider.isVisible()) { levelLabel.setVisible(level); monSlider.setVisible(level); resized(); }
+}
+
+void Inspector::setOutputNote(const juce::String& s)
+{
+    if (s == note.getText()) return;
+    note.setText(s, juce::dontSendNotification);
+    if (mode == Mode::output) resized();
+}
+
+void Inspector::showPluginMessage(const juce::String& pluginName)
+{
+    entry = ChainController::invalidId;
+    clear(Mode::message);
+    titleName = pluginName;
+    lines.push_back({ "External plugin. Plugin's setting will open in new window.", true, juce::Colour(theme::ink) });
+}
+
+void Inspector::showMissing(const juce::String& tileName, const juce::String& reason)
+{
+    entry = ChainController::invalidId;
+    clear(Mode::message);
+    titleName = tileName;
+    lines.push_back({ "This plugin could not be loaded.", true, juce::Colour(theme::ink) });
+    if (reason.isNotEmpty()) lines.push_back({ reason, false, juce::Colour(theme::danger) });
+    lines.push_back({ "Reinstall the plugin, or remove this node. Its saved state is kept.", false, juce::Colour(theme::ink) });
+}
+
+juce::String Inspector::messageText() const
+{
+    juce::StringArray s;
+    for (auto& l : lines) s.add(l.text);
+    return s.joinIntoString("\n");
 }
 
 NodeBase* Inspector::node() const { return current; }
@@ -134,28 +244,72 @@ ChainController::EntryId Inspector::shownEntry() const { return entry; }
 
 void Inspector::changeListenerCallback(juce::ChangeBroadcaster*) { if (entry != ChainController::invalidId) showEntry(entry); }
 
+void Inspector::paint(juce::Graphics& g)
+{
+    body::drawTitle(g, titleName);
+    int y = body::firstRowY;
+    for (auto& l : lines)
+    {
+        g.setColour(l.colour);
+        g.setFont(theme::font(theme::fontLabel, l.bold));
+        g.drawText(l.text, body::pad, y, getWidth() - 2 * body::pad, body::rowH, juce::Justification::centredLeft, true);
+        y += body::rowH;
+    }
+}
+
 void Inspector::resized()
 {
-    auto b = getLocalBounds().reduced(8);
-    title.setBounds(b.removeFromTop(24));
-    if (outMode)
+    using namespace body;
+    const int ctlW = juce::jmax(0, getWidth() - controlX - pad);
+    // One row: label in the label column, control in the control column (dropdowns are 18 px, centred in the 20 px row).
+    auto place = [&](juce::Label& label, juce::Component& c, int y)
     {
-        outPicker.setBounds(b.removeFromTop(28).reduced(2));
-        chPicker.setBounds(b.removeFromTop(28).reduced(2));
-        note.setBounds(b.removeFromTop(40).reduced(2));
+        label.setBounds(pad, y, labelW, rowH);
+        if (dynamic_cast<juce::ComboBox*>(&c)) c.setBounds(controlX, y + 1, ctlW, rowH - 2);
+        else if (dynamic_cast<juce::ToggleButton*>(&c)) c.setBounds(controlX, y, 24, rowH);
+        else c.setBounds(controlX, y, ctlW, rowH);
+    };
+    // Rows stack with an 8 px gap between the controls' boxes (20 px, dropdowns 18 px): pitch 28 between sliders, 26 between
+    // dropdowns, 27 between the two kinds. nextY(y, prev, next) is the row y after the row at y.
+    auto boxH = [](const juce::Component* c) { return dynamic_cast<const juce::ComboBox*>(c) ? rowH - 2 : rowH; };
+    auto nextY = [&](int y, const juce::Component* prev, const juce::Component* next) { return y + (boxH(prev) + boxH(next)) / 2 + rowGap; };
+    if (mode == Mode::input || mode == Mode::output)
+    {
+        int y = firstRowY;
+        const juce::Component* prev = nullptr;
+        auto row = [&](juce::Label& l, juce::Component& c)
+        {
+            if (!c.isVisible()) return;
+            if (prev) y = nextY(y, prev, &c);
+            place(l, c, y);
+            prev = &c;
+        };
+        auto noteAt = [&](juce::Label& n)
+        {
+            const int numLines = juce::StringArray::fromLines(n.getText()).size();
+            n.setBounds(pad, prev ? nextY(y, prev, nullptr) : y, getWidth() - 2 * pad, n.getText().isEmpty() ? 0 : numLines * 16 + 2);
+        };
+        if (mode == Mode::input) { row(micLabel, micPicker); row(listenLabel, listenPicker); noteAt(inNote); }
+        else
+        {
+            row(outLabel, outPicker); row(chLabel, chPicker); row(monLabel, monPicker); row(levelLabel, monSlider); row(bufLabel, bufPicker);
+            noteAt(note);
+        }
         return;
     }
-    if (micMode) { micPicker.setBounds(b.removeFromTop(28).reduced(2)); return; }
-    if (eq) eq->setBounds(b.removeFromTop(juce::jmin(220, b.getHeight() / 2)));
-    vp.setBounds(b);
-    const int rowH = 24, n = (int) rows.size();
-    const int w = b.getWidth() - vp.getScrollBarThickness();
-    panel.setSize(w, juce::jmax(n * rowH, 1));
-    for (int i = 0; i < n; ++i)
+    int top = firstRowY;
+    if (eq)
     {
-        auto cell = juce::Rectangle<int>(0, i * rowH, panel.getWidth(), rowH).reduced(2, 1);
-        if (!rows[(size_t) i]->ba) rows[(size_t) i]->label.setBounds(cell.removeFromLeft(cell.getWidth() / 3));
-        rows[(size_t) i]->ctl->setBounds(cell);
+        eq->setBounds(pad, top, getWidth() - 2 * pad, juce::jmin(220, getHeight() / 2));
+        top = eq->getBottom() + 16;
     }
+    vp.setBounds(0, top, getWidth(), juce::jmax(0, getHeight() - top));
+    int y = 0;
+    for (size_t i = 0; i < rows.size(); ++i)
+    {
+        if (i > 0) y = nextY(y, rows[i - 1]->ctl.get(), rows[i]->ctl.get());
+        place(rows[i]->label, *rows[i]->ctl, y);
+    }
+    panel.setSize(vp.getWidth(), juce::jmax(rows.empty() ? 0 : y + rowH + rowGap, 1));
 }
 }

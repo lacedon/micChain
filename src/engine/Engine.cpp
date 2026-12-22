@@ -73,7 +73,10 @@ void Engine::audioDeviceAboutToStart(juce::AudioIODevice* d)
 {
     if (d != nullptr) prepare(d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples());
 }
-void Engine::audioDeviceStopped() {}
+void Engine::audioDeviceStopped()
+{
+    for (Meter* m : { &inMeter, &outMeter }) { m->peak.store(0.f); m->rms.store(0.f); }
+}
 
 // Lifetime proof: the audio thread dereferences only current/fading/stuck, which it took from `pending` via exchange
 // (so nobody else holds them) and which are cleared *before/atomically with* being pushed to the graveyard (retire()).
@@ -127,6 +130,7 @@ void Engine::audioDeviceIOCallbackWithContext(const float* const* in, int numIn,
     for (int start = 0; start < numSamples; start += maxBlock) // callbacks > maxBlock are chunked, never overrun scratch
     {
         const int len = std::min(maxBlock, numSamples - start);
+        inMeter.update(in[ic] + start, len);
         processChunk(in[ic] + start, work.data(), len);
         // Raw path has no chain latency, so with latent plugins the A/B switch also shifts timing.
         const float rawTarget = rawCompare.load() ? 1.f : 0.f;
@@ -136,6 +140,7 @@ void Engine::audioDeviceIOCallbackWithContext(const float* const* in, int numIn,
                 rawMix = rawMix < rawTarget ? std::min(rawTarget, rawMix + rawStep) : std::max(rawTarget, rawMix - rawStep);
                 work[(size_t) i] += (in[ic][start + i] - work[(size_t) i]) * rawMix;
             }
+        outMeter.update(work.data(), len);
         for (int i = 0; i < n; ++i)
         {
             const int oc = outCh[(size_t) i].load();

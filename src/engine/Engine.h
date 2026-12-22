@@ -5,6 +5,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <memory>
 #include "engine/Chain.h"
+#include "engine/Meter.h"
 #include "engine/Routing.h"
 
 namespace micchain
@@ -42,6 +43,10 @@ public:
     ~Engine() override; // device must be stopped; frees every chain
 
     long long callbackCount() const { return count.load(); }
+    // Last-block levels, read from any thread (UI). input = mic block before the chain; output = final block sent to the
+    // sink (after chain + raw-compare mix, before monitor gain). Both reset to 0 in audioDeviceStopped().
+    const Meter& inputMeter() const { return inMeter; }
+    const Meter& outputMeter() const { return outMeter; }
 
     void audioDeviceAboutToStart(juce::AudioIODevice*) override;
     void audioDeviceStopped() override;
@@ -58,6 +63,7 @@ private:
     std::atomic<bool> rawCompare { false };
     float rawMix = 0.f, rawStep = 1.f / 480.f; // audio thread: 0 = processed, 1 = raw
     std::atomic<long long> count { 0 };
+    Meter inMeter, outMeter; // updated on the audio thread (atomics only)
 
     static constexpr size_t graveyardSize = 64;
     // Ownership: a Chain* lives in exactly one of: pending (message->audio), current/fading/stuck (audio thread only),

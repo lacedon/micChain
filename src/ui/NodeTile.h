@@ -2,58 +2,98 @@
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "engine/ChainController.h"
+#include "ui/Theme.h"
 
 namespace micchain
 {
 // dB scale -60..0 -> 0..1, clamped (0 / negative / NaN-free input -> 0).
 float meterLevelToProportion(float linearPeak);
 
-// One tile in the chain row. Fixed tiles (Mic / Output) have entryId == invalidId, no node, and hide bypass/remove.
+// 16 px icon button (remove, enabled checkbox) with a 2 px-padded hover/pressed background, or (column = true) the tile's edit
+// column: 24 px icon, pressed fills the whole column (hover is painted by the tile). `off` = icon when toggled off.
+class IconButton : public juce::Button
+{
+public:
+    IconButton(theme::Icon on, theme::Icon off, bool column = false);
+    explicit IconButton(theme::Icon i, bool column = false) : IconButton(i, i, column) {}
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+
+private:
+    std::unique_ptr<juce::Drawable> onIcon, offIcon;
+    bool column;
+};
+
+// One sidebar tile (REDESIGN_PLAN §5.1 / §5.4 / §5.7). Kind::node tiles carry a chain entry; Kind::input / Kind::output are the fixed
+// tiles (entryId == invalidId, no node, no handle/remove/enabled; their level comes from setLevel).
 class NodeTile : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    NodeTile(ChainController::EntryId id, const juce::String& displayName, NodeBase* node);
+    enum class Kind { node, input, output };
+    static constexpr int handleW = 28, editX = 260;
+
+    NodeTile(ChainController::EntryId id, const juce::String& displayName, NodeBase* node, Kind = Kind::node);
 
     ChainController::EntryId getEntryId() const { return entryId; }
     const juce::String& getDisplayName() const { return name; }
+    Kind kind() const { return tileKind; }
     void setNode(NodeBase* n); // live node changes on every rebuild
-    // True for a PlaceholderNode (plugin that could not be loaded): name is "Missing: <plugin name>", greyed/red look, tooltip = reason().
+    // True for a PlaceholderNode (plugin that could not be loaded): name is "Missing: <plugin name>" in danger, Enabled disabled,
+    // tooltip = reason().
     bool isMissing() const;
+    bool isBypassed() const { return bypassed; }
     void setSelected(bool);
     bool isSelected() const { return selected; }
-    void setSubtitle(const juce::String& s) { subtitleText = s; setTooltip(s); repaint(); } // second line (Mic tile: device name); tooltip = full text
-    const juce::String& subtitle() const { return subtitleText; }
     bool isFixed() const { return entryId == ChainController::invalidId; }
 
-    juce::ToggleButton& bypassButton() { return bypass; }  // componentID "bypass"; syncs its toggle state from the node
-    juce::TextButton& removeButton() { return remove; }    // componentID "remove"
+    // Fixed tiles. Line 1 value ("Input: <mic>" / "Output: <device>"); tooltip = full text unless an error/warning is set.
+    void setSubtitle(const juce::String& s);
+    const juce::String& subtitle() const { return subtitleText; }
+    // Input line 2; non-empty error -> value in danger. Tooltip = mic name + "\n" + (error, else status) when one is set.
+    void setListening(const juce::String& value, const juce::String& errorStatus = {}, const juce::String& status = {});
+    const juce::String& listening() const { return listenText; }
+    void setWarning(const juce::String& note); // Output: non-empty -> 1 px danger stroke, tooltip = note
+    bool hasWarning() const { return warning.isNotEmpty(); }
+    void setLevel(float level01);              // fixed tiles' meter (0..1)
+
+    juce::Button& bypassButton() { return bypass; } // componentID "bypass"; toggle state = enabled = !bypassed (synced from the node)
+    juce::Button& removeButton() { return remove; } // componentID "remove"
+    juce::Button& editButton() { return edit; }     // componentID "edit"; click = onOpen
 
     // Reads the node's meters (no-op for fixed tiles). Called by the canvas timer; also callable directly.
     void updateMeters();
-    float inputLevel() const { return inLevel; }   // 0..1 via meterLevelToProportion(inputMeter.peak)
+    float inputLevel() const { return inLevel; }   // 0..1 via meterLevelToProportion(inputMeter.peak); fixed tiles: setLevel
     float outputLevel() const { return outLevel; } // 0..1 via meterLevelToProportion(outputMeter.peak)
     float gainReductionLevel() const { return grLevel; } // 0..1, gainReduction dB / 24 clamped
 
-    std::function<void(ChainController::EntryId)> onOpen;                   // mouseUp without drag
-    std::function<void(ChainController::EntryId, bool)> onBypassChanged;    // bypass button clicked
+    std::function<void(ChainController::EntryId)> onOpen;                   // click (not on handle/remove/enabled) or edit button
+    std::function<void(ChainController::EntryId, bool)> onBypassChanged;    // enabled checkbox clicked: (id, bypassed)
     std::function<void(ChainController::EntryId)> onRemove;                 // remove button clicked
-    std::function<void(NodeTile&, int xInParent)> onDragMoved;              // mouseDrag
-    std::function<void(NodeTile&, int xInParent)> onDropped;                // mouseUp after a drag
+    std::function<void(NodeTile&, int yInParent)> onDragMoved;              // handle drag; y = tile centre
+    std::function<void(NodeTile&, int yInParent)> onDropped;                // mouseUp after a handle drag
+    bool isDragging() const { return dragging; }
 
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override { repaint(); }
+    juce::MouseCursor getMouseCursor() override;
     void paint(juce::Graphics&) override;
+    void paintOverChildren(juce::Graphics&) override;
     void resized() override;
 
 private:
+    void updateTooltip();
+    void applyBypassLook();
     ChainController::EntryId entryId;
-    juce::String name, subtitleText;
+    juce::String name, subtitleText, listenText, listenError, listenStatus, warning;
     NodeBase* node;
-    juce::ToggleButton bypass;
-    juce::TextButton remove;
-    bool selected = false;
-    int dragStartX = 0;
+    Kind tileKind;
+    IconButton bypass { theme::Icon::checkboxOn, theme::Icon::checkboxOff }, remove { theme::Icon::remove }, edit { theme::Icon::edit, true };
+    juce::Component handle; // accessibility only ("Reorder <name>"); mouse goes to the tile
+    std::unique_ptr<juce::Drawable> dots = theme::icon(theme::Icon::dragHandle);
+    bool selected = false, bypassed = false, dragging = false, handleDown = false;
+    int grabY = 0; // mouse-down y within the tile
     float inLevel = 0.f, outLevel = 0.f, grLevel = 0.f;
 };
 }

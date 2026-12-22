@@ -16,6 +16,7 @@
 #include "nodes/BuiltInNodes.h"
 #include "persistence/AutoSaver.h"
 #include "persistence/ChainSerializer.h"
+#include "ui/MicChainLookAndFeel.h"
 
 class MicChainApp : public juce::JUCEApplication, private juce::Timer
 {
@@ -25,12 +26,15 @@ public:
 
     void initialise(const juce::String&) override
     {
+        lookAndFeel = std::make_unique<micchain::MicChainLookAndFeel>();
+        juce::LookAndFeel::setDefaultLookAndFeel(lookAndFeel.get()); // before any window is created
         formats.addFormat(new juce::AudioUnitPluginFormat());
         formats.addFormat(new juce::VST3PluginFormat());
         micchain::loadKnownPlugins(knownPlugins, pluginsFile());
         registry = micchain::NodeRegistry::builtIn(); // copy: the shared built-in registry stays plugin-free
         registry.setFallback(micchain::makePluginFallback(knownPlugins, formats));
         window = std::make_unique<MainWindow>(controller, registry, store, knownPlugins, scanner, pluginsFile());
+        window->setLevelMeters(&engine.inputMeter(), &engine.outputMeter());
         statusText = "Starting...";
         setupHeader();
         applyStatus(start());
@@ -52,6 +56,8 @@ public:
         stop();
         tray.reset();
         window.reset();
+        juce::LookAndFeel::setDefaultLookAndFeel(nullptr); // every component is gone; detach before freeing it
+        lookAndFeel.reset();
     }
 
 private:
@@ -213,8 +219,7 @@ private:
             for (auto& extra : { autoNote, warn }) if (extra.isNotEmpty()) m.status << " | " << extra;
             window->setOutputNote((autoNote.isNotEmpty() && warn.isNotEmpty() ? autoNote + "\n" : autoNote) + warn);
             m.listenMode = mode;
-            m.rawCompare = engine.isRawCompare();
-            if (m.rawCompare) m.status = "RAW (comparing) | " + m.status;
+            m.rawCompare = engine.isRawCompare(); // shown by the sidebar's Processing checkbox
             window->setModel(m);
             return m;
         };
@@ -224,12 +229,10 @@ private:
             if (autoSaver != nullptr) autoSaver->setInputDeviceUid(uid);
             if (running) onDevicesChanged();
         };
-        window->setMicChangedHandler(h.onMicChanged); // Mic tile's inspector panel uses the same handler
         h.onRawCompareChanged = [this](bool on) { engine.setRawCompare(on); };
         h.onListenModeChanged = [this](micchain::ListenMode m) { setMode(m); };
         h.onSinkChanged = [this](juce::String uid) { setSink(uid); };
         h.onSinkChannelChanged = [this](int c) { setSinkChannel(c); };
-        window->setSinkHandlers(h.onSinkChanged, h.onSinkChannelChanged);
         h.onMonitorChanged = [this](juce::String uid) { setMonitorDevice(uid); };
         h.onMonitorGainChanged = [this](float db) { setMonitorGainDb(db); };
         h.onBufferSizeChanged = [this](int n)
@@ -374,6 +377,7 @@ private:
         active = {};
     }
 
+    std::unique_ptr<micchain::MicChainLookAndFeel> lookAndFeel; // declared before window: outlives it
     std::unique_ptr<MainWindow> window;
     std::unique_ptr<micchain::mac::StatusItem> tray; // created in initialise(): the status item needs a running NSApplication
     bool running = false;
