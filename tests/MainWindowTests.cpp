@@ -1,0 +1,153 @@
+#include <catch2/catch_test_macros.hpp>
+#include "ContentFixture.h"
+using namespace micchain;
+using namespace micchain::test;
+
+TEST_CASE("Content: removing the selected node goes Home with the inspector cleared", "[ui][window]")
+{
+    ContentRig f;
+    f.c.insert(0, "gain");
+    const auto comp = f.c.insert(1, "compressor");
+    auto& w = f.build();
+    w.select(comp);
+    REQUIRE(w.screen == MainWindow::Screen::node);
+    REQUIRE(w.inspector.control("threshold") != nullptr);
+
+    f.c.remove(comp);
+    CHECK(w.canvas.selectedEntry() == ChainController::invalidId);
+    CHECK(w.screen == MainWindow::Screen::home);
+    CHECK_FALSE(w.inspector.isVisible());
+    CHECK(w.inspector.node() == nullptr);
+    CHECK(w.inspector.shownEntry() == ChainController::invalidId);
+    CHECK(w.inspector.control("threshold") == nullptr); // rows (and their parameter attachments) are gone
+    CHECK(w.inspector.titleText().isEmpty());
+    f.c.insert(1, "gate"); // a later rebuild must not re-bind the inspector to anything
+    CHECK(w.screen == MainWindow::Screen::home);
+    CHECK(w.inspector.node() == nullptr);
+}
+
+TEST_CASE("Content: Processing checkbox and R fire onRawCompareChanged(!processing); the model's rawCompare syncs the checkbox", "[ui][window]")
+{
+    ContentRig f;
+    auto& w = f.build();
+    std::vector<bool> raw;
+    w.header.onRawCompareChanged = [&](bool r) { raw.push_back(r); };
+    auto& box = w.canvas.processingToggle;
+    REQUIRE(box.getToggleState());
+
+    box.setToggleState(false, juce::dontSendNotification); // a user click
+    box.onClick();
+    CHECK(raw == std::vector<bool> { true });
+    CHECK(w.canvas.handleShortcut(juce::KeyPress('r', {}, 'r')));
+    CHECK(raw == std::vector<bool> { true, false });
+    CHECK(box.getToggleState());
+
+    HeaderBar::Model m;
+    m.rawCompare = true;
+    w.header.pollModel = [&] { w.setModel(m); return m; };
+    w.header.refresh();
+    CHECK_FALSE(box.getToggleState());
+    CHECK(box.getButtonText() == "Processing is off (raw mic)");
+    m.rawCompare = false;
+    w.header.refresh();
+    CHECK(box.getToggleState());
+    CHECK(raw.size() == 2); // model sync never fires
+}
+
+TEST_CASE("MainWindow: opens at 826x720, min 826x560", "[ui][window]")
+{
+    ContentRig f;
+    MainWindow win(f.c, f.r, f.store, f.known, f.scanner, f.dir.getChildFile("plugins.xml"), false);
+    CHECK_FALSE(win.isVisible());
+    CHECK(win.getContentComponent()->getWidth() == 826);
+    CHECK(win.getContentComponent()->getHeight() == 720);
+    REQUIRE(win.getConstrainer() != nullptr);
+    CHECK(win.getConstrainer()->getMinimumWidth() == 826);
+    CHECK(win.getConstrainer()->getMinimumHeight() == 560);
+}
+
+TEST_CASE("Content: has a tooltip window, non-opaque so its rounded corners stay clear", "[ui][window]")
+{
+    ContentRig f;
+    auto& w = f.build();
+    CHECK_FALSE(w.tooltips.isOpaque());
+}
+
+TEST_CASE("Content: version label bottom-right on every screen, click-through, follows resizes", "[ui][window]")
+{
+    CHECK(appVersionLabel() == "v" + juce::String(JUCE_APPLICATION_VERSION_STRING));
+    ContentRig f;
+    f.c.insert(0, "compressor");
+    auto& w = f.build();
+    auto& v = w.version;
+    CHECK(v.text == appVersionLabel());
+    CHECK(v.getParentComponent() == &w);
+    CHECK(w.getIndexOfChildComponent(&v) == w.getNumChildComponents() - 1); // on top of the body screens
+    bool self = true, kids = true;
+    v.getInterceptsMouseClicks(self, kids);
+    CHECK_FALSE(self);
+    CHECK_FALSE(kids);
+    CHECK(v.getRight() == 826 - 12);
+    CHECK(v.getY() == 696);
+    CHECK(v.getHeight() == 15);
+    CHECK(v.getY() == w.canvas.latencyView.getY()); // same line as the sidebar footer
+    for (auto id : { NodeCanvas::sourceEntryId, f.c.entryId(0), NodeCanvas::sinkEntryId, NodeCanvas::addChainEntryId })
+    {
+        w.select(id);
+        CHECK(v.isVisible());
+        CHECK(w.getComponentAt(v.getBounds().getCentre()) != &v); // clicks reach what is under it
+    }
+    w.setSize(1000, 800);
+    CHECK(v.getRight() == 1000 - 12);
+    CHECK(v.getBottom() == 800 - 24 + 15);
+}
+
+TEST_CASE("Content: scrolled body content and scrollbars end above the version label", "[ui][window]")
+{
+    ContentRig f;
+    for (int i = 0; i < 30; ++i) f.addPlugin("Plugin " + juce::String(i), "Apple"); // a long Add Chain list
+    const auto eq = f.c.insert(0, "eq");
+    auto& w = f.build();
+    auto& v = w.version;
+    // every visible leaf component, clipped by its ancestors, in Content coordinates
+    std::function<void(juce::Component&, juce::Rectangle<int>, std::vector<std::pair<juce::Component*, juce::Rectangle<int>>>&)> leaves;
+    leaves = [&](juce::Component& c, juce::Rectangle<int> clip, auto& out)
+    {
+        const auto r = w.getLocalArea(&c, c.getLocalBounds()).getIntersection(clip);
+        if (&c == &v || !c.isVisible() || r.isEmpty()) return;
+        if (c.getNumChildComponents() == 0) out.push_back({ &c, r });
+        for (auto* k : c.getChildren()) leaves(*k, r, out);
+    };
+    for (int h : { 720, 560 })
+    {
+        w.setSize(826, h);
+        for (auto id : { eq, NodeCanvas::addChainEntryId, NodeCanvas::sinkEntryId })
+        {
+            w.select(id);
+            if (id == NodeCanvas::addChainEntryId && !w.addPanel.isExpanded("Apple")) w.addPanel.groupButton("Apple")->onClick();
+            int viewports = 0;
+            for (auto* screen : { (juce::Component*) &w.inspector, (juce::Component*) &w.addPanel })
+            {
+                if (!screen->isVisible()) continue;
+                CHECK(screen->getBottom() <= v.getY() - 4);
+                for (auto* k : screen->getChildren())
+                    if (auto* vp = dynamic_cast<juce::Viewport*>(k); vp != nullptr && vp->isVisible())
+                    {
+                        ++viewports;
+                        vp->setViewPosition(0, 100000); // scrolled to the bottom
+                        CHECK(w.getLocalArea(vp, vp->getLocalBounds()).getBottom() <= v.getY() - 4);
+                        if (id != NodeCanvas::sinkEntryId) CHECK(vp->getVerticalScrollBar().isVisible()); // really overflows
+                    }
+            }
+            if (id != NodeCanvas::sinkEntryId) CHECK(viewports > 0);
+            std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> found;
+            leaves(w, w.getLocalBounds(), found);
+            CHECK(found.size() > 5);
+            for (auto& [c, r] : found)
+            {
+                INFO(h << " " << c->getName() << " " << typeid(*c).name() << " " << r.toString());
+                CHECK_FALSE(r.intersects(v.getBounds()));
+            }
+        }
+    }
+}

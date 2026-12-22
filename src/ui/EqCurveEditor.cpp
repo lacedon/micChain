@@ -1,5 +1,6 @@
 #include "ui/EqCurveEditor.h"
 #include <cmath>
+#include "ui/Theme.h"
 namespace micchain
 {
 namespace
@@ -78,14 +79,18 @@ void EqCurveEditor::scrollBandQ(int band, float d)
 void EqCurveEditor::paint(juce::Graphics& g)
 {
     const auto w = (float) getWidth(), h = (float) getHeight();
-    g.fillAll(juce::Colours::black.withAlpha(0.4f));
-    g.setColour(juce::Colours::white.withAlpha(0.15f));
+    const juce::Colour ink(theme::ink);
+    juce::Path clip;
+    clip.addRoundedRectangle(getLocalBounds().toFloat(), theme::radius);
+    g.reduceClipRegion(clip);
+    g.fillAll(ink.withAlpha(0.1f));
+    g.setColour(ink.withAlpha(0.15f));
     for (double f : { 20., 50., 100., 200., 500., 1000., 2000., 5000., 10000., 20000. }) g.drawVerticalLine((int) freqToX(f, w), 0.f, h);
     for (int db = -18; db <= 18; db += 6) g.drawHorizontalLine((int) gainToY(db, h), 0.f, w);
-    g.setColour(juce::Colours::white.withAlpha(0.4f));
+    g.setColour(ink.withAlpha(0.4f));
     g.drawHorizontalLine((int) gainToY(0, h), 0.f, w);
-    g.setColour(juce::Colours::white.withAlpha(0.6f));
-    g.setFont(11.f);
+    g.setColour(ink.withAlpha(0.6f));
+    g.setFont(theme::font(10.f));
     for (auto [f, t] : { std::pair { 100., "100" }, { 1000., "1k" }, { 10000., "10k" } })
         g.drawText(t, (int) freqToX(f, w) + 2, (int) h - 14, 30, 12, juce::Justification::left);
     for (int db : { -12, -6, 0, 6, 12 })
@@ -106,14 +111,15 @@ void EqCurveEditor::paint(juce::Graphics& g)
         const auto y = gainToY(juce::jlimit(-kRangeDb, kRangeDb, EqNode::magnitudeDb(specs, xToFreq((float) x, w), sampleRate)), h);
         x == 0 ? path.startNewSubPath(0.f, y) : path.lineTo((float) x, y);
     }
-    g.setColour(juce::Colours::orange);
+    g.setColour(ink);
     g.strokePath(path, juce::PathStrokeType(2.f));
     for (int b = 0; b < EqNode::kNumBands; ++b)
         if (specs[(size_t) b].on)
         {
-            auto p = handlePosition(b);
-            g.setColour(b == dragged ? juce::Colours::white : juce::Colours::yellow);
-            g.fillEllipse(p.x - 5, p.y - 5, 10, 10);
+            const auto r = juce::Rectangle<float>(12.f, 12.f).withCentre(handlePosition(b));
+            g.setColour(juce::Colour(b == dragged ? theme::select : theme::accent));
+            g.fillEllipse(r);
+            if (b == dragged) { g.setColour(ink); g.drawEllipse(r.reduced(0.5f), 1.f); }
         }
 }
 

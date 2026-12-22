@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to (re)build and upload, e.g. v0.0.2"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-latest # arm64
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      MICCHAIN_VERSION: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Install tools
+        run: |
+          command -v ninja >/dev/null || brew install ninja
+          command -v cmake >/dev/null || brew install cmake
+          cmake --version; ninja --version
+
+      - name: Cache FetchContent downloads (JUCE, Catch2)
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/_deps/*-src
+            build/_deps/*-subbuild
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Build arm64 (Release)
+        run: scripts/build.sh Release
+
+      - name: Test (arm64; hardware tests skip themselves)
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Build x86_64 (Release, cross-compiled)
+        run: |
+          cmake -S . -B build-x86_64 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+            -DMICCHAIN_VERSION="$MICCHAIN_VERSION" \
+            -DFETCHCONTENT_SOURCE_DIR_JUCE="$PWD/build/_deps/juce-src" \
+            -DFETCHCONTENT_SOURCE_DIR_CATCH2="$PWD/build/_deps/catch2-src"
+          cmake --build build-x86_64 --target MicChain
+
+      - name: Sign, verify, zip
+        run: |
+          scripts/package.sh build/MicChain_artefacts/Release/MicChain.app "$TAG" arm64 dist
+          scripts/package.sh build-x86_64/MicChain_artefacts/Release/MicChain.app "$TAG" x86_64 dist
+          (cd dist && shasum -a 256 MicChain-*.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: Upload to release
+        run: gh release upload "$TAG" dist/MicChain-*.zip dist/SHA256SUMS.txt --clobber

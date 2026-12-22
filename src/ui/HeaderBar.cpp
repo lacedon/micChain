@@ -1,17 +1,42 @@
 #include "HeaderBar.h"
 namespace micchain
 {
-LatencyText formatLatency(const LatencyInputs& in) { return { "Latency " + juce::String(in.totalMs(), 1) + " ms", in.overBudget() }; }
-juce::String formatCpu(double f) { return "CPU " + juce::String(f * 100.0, 1) + " %"; }
+LatencyText formatLatency(const LatencyInputs& in) { return { juce::String(in.totalMs(), 1) + "ms", in.overBudget() }; }
+juce::String latencyBreakdown(const LatencyInputs& in)
+{
+    return "Buffers 2 x " + juce::String(in.bufferSize) + " + input " + juce::String(in.inputDeviceLatency + in.inputSafetyOffset)
+         + " + output " + juce::String(in.outputDeviceLatency + in.outputSafetyOffset) + " + chain " + juce::String(in.nodeLatencySamples)
+         + " samples @ " + juce::String(in.sampleRate / 1000.0, 1) + " kHz";
+}
+juce::String formatCpu(double f) { return juce::String(f * 100.0, 1) + "%"; }
+std::array<ListenItem, 3> listenItemLabels(ListenMode mode, const juce::String& status, bool autoAvailable)
+{
+    std::array<ListenItem, 3> out { { { "Off" }, { "On" }, { "Auto" } } };
+    if (mode == ListenMode::Off) out[0].label = "Off: microphone released";
+    if (mode == ListenMode::On) out[1].label = status.startsWith("Running") ? juce::String("On: running") : "On: " + status;
+    if (!autoAvailable) out[2] = { mode == ListenMode::Auto ? "Auto: needs a virtual output like BlackHole, running as On" : "Auto (needs a virtual output)", false };
+    else if (mode == ListenMode::Auto) out[2].label = status;
+    return out;
+}
 std::vector<mac::DeviceInfo> micCandidates(const std::vector<mac::DeviceInfo>& all, const juce::String& sinkUid)
 {
     std::vector<mac::DeviceInfo> out;
     for (auto& d : all) if (d.numInputChannels > 0 && d.uid != sinkUid) out.push_back(d);
     return out;
 }
+juce::String listenTooltip(bool autoAvailable)
+{
+    const juce::String tip = "Off releases the microphone; On holds it; Auto holds it only while another app reads BlackHole.";
+    return autoAvailable ? tip : "Auto needs a virtual output like BlackHole. " + tip;
+}
+std::vector<mac::DeviceInfo> monitorCandidates(const std::vector<mac::DeviceInfo>& all, const juce::String& micUid, const juce::String& sinkUid)
+{
+    std::vector<mac::DeviceInfo> out;
+    for (auto& d : all) if (d.numOutputChannels > 0 && d.uid != micUid && d.uid != sinkUid) out.push_back(d);
+    return out;
+}
 namespace
 {
-const juce::String listenTip = "Off releases the microphone; On holds it; Auto holds it only while another app reads BlackHole.";
 void fillBox(juce::ComboBox& box, const juce::StringArray& labels, int selected)
 {
     juce::StringArray cur;
@@ -59,15 +84,9 @@ HeaderBar::HeaderBar()
     bufferPicker.onChange = [this] { if (onBufferSizeChanged) onBufferSizeChanged(bufferPicker.getText().getIntValue()); };
     listenPicker.addItem("Off", 1); listenPicker.addItem("On", 2); listenPicker.addItem("Auto", 3);
     listenPicker.setTitle("Listen mode");
-    listenPicker.setTooltip(listenTip);
+    listenPicker.setTooltip(listenTooltip(true));
     listenPicker.onChange = [this] { const auto id = listenPicker.getSelectedId(); if (onListenModeChanged && id >= 1) onListenModeChanged((ListenMode) (id - 1)); };
-    abButton.setClickingTogglesState(true);
-    abButton.setTitle("Compare with raw microphone");
-    abButton.setTooltip("Compare with raw microphone (R)");
-    abButton.setColour(juce::TextButton::buttonOnColourId, juce::Colours::orange);
-    abButton.setColour(juce::TextButton::textColourOnId, juce::Colours::black);
-    abButton.onClick = [this] { abButton.setButtonText(abButton.getToggleState() ? "A/B: Raw" : "A/B: Processed"); if (onRawCompareChanged) onRawCompareChanged(abButton.getToggleState()); };
-    for (auto* c : std::initializer_list<juce::Component*> { &abButton, &micPicker, &outputPicker, &channelPicker, &monitorPicker, &bufferPicker, &monitorSlider, &latencyLabel, &cpuLabel, &statusLabel, &presetsButton, &scanButton, &listenPicker })
+    for (auto* c : std::initializer_list<juce::Component*> { &micPicker, &outputPicker, &channelPicker, &monitorPicker, &bufferPicker, &monitorSlider, &listenPicker })
         addAndMakeVisible(*c);
     startTimerHz(4);
 }
@@ -75,47 +94,15 @@ HeaderBar::~HeaderBar() = default;
 void HeaderBar::setModel(const Model& m)
 {
     lastModel = m;
-    std::vector<mac::DeviceInfo> monitors;
-    for (auto& d : m.devices) if (d.numOutputChannels > 0 && d.uid != m.micUid && d.uid != m.sinkUid) monitors.push_back(d);
     fillDevicePicker(micPicker, micUids, micCandidates(m.devices, m.sinkUid), {}, m.micUid);
     fillDevicePicker(outputPicker, sinkUids, sinkCandidates(m.devices, m.micUid), m.bluetoothUids, m.sinkUid);
     fillChannelPicker(channelPicker, m.devices, m.sinkUid, m.sinkChannel);
-    fillDevicePicker(monitorPicker, monitorUids, monitors, m.bluetoothUids, m.monitorUid, true);
+    fillDevicePicker(monitorPicker, monitorUids, monitorCandidates(m.devices, m.micUid, m.sinkUid), m.bluetoothUids, m.monitorUid, true);
     monitorSlider.setValue(m.monitorGainDb, juce::dontSendNotification);
     bufferPicker.setSelectedItemIndex(m.bufferSize == 128 ? 1 : 0, juce::dontSendNotification);
-    const auto l = formatLatency(m.latency);
-    latencyLabel.setText(l.text, juce::dontSendNotification);
-    if (l.overBudget) latencyLabel.setColour(juce::Label::textColourId, juce::Colours::red);
-    else latencyLabel.removeColour(juce::Label::textColourId);
-    const auto& in = m.latency;
-    latencyLabel.setTooltip("Buffers 2 x " + juce::String(in.bufferSize) + " + input " + juce::String(in.inputDeviceLatency + in.inputSafetyOffset)
-                            + " + output " + juce::String(in.outputDeviceLatency + in.outputSafetyOffset) + " + chain " + juce::String(in.nodeLatencySamples)
-                            + " samples @ " + juce::String(in.sampleRate / 1000.0, 1) + " kHz");
-    cpuLabel.setText(formatCpu(m.cpu), juce::dontSendNotification);
-    statusLabel.setText(m.status, juce::dontSendNotification);
-    abButton.setToggleState(m.rawCompare, juce::dontSendNotification);
-    abButton.setButtonText(m.rawCompare ? "A/B: Raw" : "A/B: Processed");
     listenPicker.setItemEnabled(3, m.autoAvailable);
-    listenPicker.setTooltip(m.autoAvailable ? listenTip : "Auto needs a virtual output like BlackHole. " + listenTip);
+    listenPicker.setTooltip(listenTooltip(m.autoAvailable));
     listenPicker.setSelectedId((int) m.listenMode + 1, juce::dontSendNotification);
 }
 void HeaderBar::refresh() { if (pollModel) setModel(pollModel()); }
-void HeaderBar::resized()
-{
-    auto b = getLocalBounds().reduced(2);
-    auto row1 = b.removeFromTop(b.getHeight() / 2), row2 = b;
-    listenPicker.setBounds(row1.removeFromLeft(120).reduced(2));
-    outputPicker.setBounds(row1.removeFromLeft(200).reduced(2));
-    channelPicker.setBounds(row1.removeFromLeft(80).reduced(2));
-    presetsButton.setBounds(row1.removeFromRight(90).reduced(2));
-    scanButton.setBounds(row1.removeFromRight(120).reduced(2));
-    statusLabel.setBounds(row1);
-    micPicker.setBounds(row2.removeFromLeft(200).reduced(2));
-    monitorPicker.setBounds(row2.removeFromLeft(200).reduced(2));
-    monitorSlider.setBounds(row2.removeFromLeft(160).reduced(2));
-    bufferPicker.setBounds(row2.removeFromLeft(70).reduced(2));
-    latencyLabel.setBounds(row2.removeFromLeft(140));
-    cpuLabel.setBounds(row2.removeFromLeft(100));
-    abButton.setBounds(row2.removeFromRight(130).reduced(2));
-}
 }

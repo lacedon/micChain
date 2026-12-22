@@ -1,0 +1,187 @@
+#include "ui/AddChainPanel.h"
+#include "ui/Inspector.h"
+
+namespace micchain
+{
+namespace
+{
+constexpr int viewTop = 52;          // the list scrolls below the fixed title
+constexpr int itemW = 172, itemH = 23, itemPitch = 31, listY = 65 - viewTop;
+}
+
+void OutlinedButton::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    auto& lf = getLookAndFeel();
+    lf.drawButtonBackground(g, *this, juce::Colours::transparentBlack, over, down);
+    g.setColour(juce::Colour(theme::ink).withMultipliedAlpha(isEnabled() ? 1.f : theme::disabledAlpha));
+    g.setFont(theme::font(theme::fontLabel, true));
+    g.drawText(getButtonText(), getLocalBounds().withTrimmedLeft(8).withTrimmedRight(4), juce::Justification::centredLeft, true);
+}
+
+void AccentButton::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    const auto accent = juce::Colour(theme::accent);
+    const float alpha = isEnabled() ? 1.f : theme::disabledAlpha;
+    g.setColour((down ? accent.darker(0.1f) : over ? accent.brighter(0.1f) : accent).withMultipliedAlpha(alpha));
+    g.fillRoundedRectangle(getLocalBounds().toFloat(), theme::radius);
+    g.setColour(juce::Colour(theme::ink).withMultipliedAlpha(alpha));
+    g.setFont(theme::font(theme::fontLabel, true));
+    g.drawText(getButtonText(), getLocalBounds().withTrimmedLeft(8).withTrimmedRight(4), juce::Justification::centredLeft, true);
+}
+
+void AddChainPanel::Content::paint(juce::Graphics& g)
+{
+    if (owner.scan.isVisible() && owner.scan.hasShadow()) theme::drawShadow(g, owner.scan.getBounds().toFloat(), theme::ctaShadow());
+}
+
+juce::String AddChainPanel::pluginsHelpText()
+{
+    // Matches PluginScanner::defaultCandidates (AU: every component registered with macOS; VST3: JUCE's default folders)
+    // and isUsableEffect (effects only).
+    // One fact per line: paths and "N ms" never wrap (LookAndFeelTests checks every help tip fits its lines).
+    return "Scan Plugins finds AU and VST3 effects (instruments are skipped).\n"
+           "AU: every Audio Unit registered with macOS\n"
+           "VST3: /Library/Audio/Plug-Ins/VST3\n"
+           "VST3: ~/Library/Audio/Plug-Ins/VST3\n"
+           "Each plugin opens in its own editor window.";
+}
+
+void AddChainPanel::GroupButton::paintButton(juce::Graphics& g, bool over, bool)
+{
+    const auto f = theme::font(theme::fontBody);
+    const float w = juce::GlyphArrangement::getStringWidth(f, getButtonText());
+    if (over) { g.setColour(juce::Colour(theme::hover)); g.fillRoundedRectangle(getLocalBounds().toFloat(), theme::radius); }
+    g.setColour(juce::Colour(theme::ink));
+    g.setFont(f);
+    g.drawText(getButtonText(), getLocalBounds(), juce::Justification::centredLeft, true);
+    // chevron: down when expanded, right when collapsed
+    const float cx = w + 6.f, cy = (float) getHeight() * 0.5f;
+    juce::Path p;
+    if (open) { p.startNewSubPath(cx - 3.5f, cy - 1.5f); p.lineTo(cx, cy + 2.f); p.lineTo(cx + 3.5f, cy - 1.5f); }
+    else { p.startNewSubPath(cx - 1.5f, cy - 3.5f); p.lineTo(cx + 2.f, cy); p.lineTo(cx - 1.5f, cy + 3.5f); }
+    g.strokePath(p, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+AddChainPanel::AddChainPanel(const NodeRegistry& r, const juce::KnownPluginList& k) : registry(r), plugins(k)
+{
+    for (auto* l : { &heading, &noPlugins })
+    {
+        l->setBorderSize({});
+        l->setJustificationType(juce::Justification::centredLeft);
+        l->setColour(juce::Label::textColourId, juce::Colour(theme::ink));
+        content.addChildComponent(*l);
+    }
+    heading.setFont(theme::font(theme::fontLabel, true));
+    heading.setText("Plugins", juce::dontSendNotification);
+    heading.setVisible(true);
+    help.setTip(pluginsHelpText());
+    content.addAndMakeVisible(help);
+    noPlugins.setFont(theme::font(theme::fontBody));
+    noPlugins.setText("No plugins found.", juce::dontSendNotification);
+    scan.onClick = [this] { if (onScan) onScan(); };
+    content.addAndMakeVisible(scan);
+    vp.setViewedComponent(&content, false);
+    vp.setScrollBarsShown(true, false);
+    vp.setScrollBarThickness(8);
+    addAndMakeVisible(vp);
+    refresh();
+}
+
+void AddChainPanel::refresh()
+{
+    for (auto& [b, _] : groups) content.removeChildComponent(b.get());
+    for (auto& i : items) content.removeChildComponent(i.get());
+    groups.clear();
+    items.clear();
+    auto add = [this](const juce::String& label, const juce::String& typeId)
+    {
+        auto& b = *items.emplace_back(std::make_unique<OutlinedButton>("+ " + label));
+        b.setTitle("Add " + label);
+        b.onClick = [this, typeId] { if (onAdd) onAdd(typeId); };
+        content.addAndMakeVisible(b);
+        return &b;
+    };
+    for (auto& id : registry.ids())
+        if (!id.startsWith("plugin:")) add(registry.displayName(id), id);
+    numBuiltIns = items.size();
+    for (auto& grp : buildPluginMenuModel(plugins))
+    {
+        auto& [btn, entries] = groups.emplace_back(std::make_unique<GroupButton>(grp.manufacturer), std::vector<OutlinedButton*> {});
+        btn->setTitle(grp.manufacturer + " plugins");
+        btn->onClick = [this, m = grp.manufacturer]
+        {
+            if (!expanded.erase(m)) expanded.insert(m);
+            resized(); // only visibility and positions change: the clicked button stays alive
+        };
+        content.addAndMakeVisible(*btn);
+        for (auto& e : grp.entries) entries.push_back(add(e.label, e.typeId));
+    }
+    noPlugins.setVisible(groups.empty());
+    if (!scanning) scan.setButtonText(groups.empty() ? "Scan Plugins" : "Rescan");
+    resized();
+}
+
+void AddChainPanel::setScanStatus(bool isScanning, const juce::String& text)
+{
+    scanning = isScanning;
+    scan.setEnabled(!scanning);
+    if (scanning) scan.setButtonText(text);
+    else { scan.setTooltip(text); refresh(); }
+    resized();
+}
+
+OutlinedButton* AddChainPanel::itemButton(const juce::String& text) const
+{
+    for (auto& i : items) if (i->isVisible() && i->getButtonText() == text) return i.get();
+    return nullptr;
+}
+
+juce::Button* AddChainPanel::groupButton(const juce::String& m) const
+{
+    for (auto& [b, _] : groups) if (b->getButtonText() == m) return b.get();
+    return nullptr;
+}
+
+void AddChainPanel::paint(juce::Graphics& g) { body::drawTitle(g, "Add Chain"); }
+
+void AddChainPanel::resized()
+{
+    vp.setBounds(0, viewTop, getWidth(), juce::jmax(0, getHeight() - viewTop));
+    int y = listY;
+    for (size_t i = 0; i < numBuiltIns; ++i, y += itemPitch) items[i]->setBounds(body::pad, y, itemW, itemH);
+    y += 12 - (itemPitch - itemH); // heading 12 px below the last built-in
+    const auto bold = theme::font(theme::fontLabel, true);
+    const int headW = (int) std::ceil(juce::GlyphArrangement::getStringWidth(bold, "Plugins")) + 2;
+    heading.setBounds(body::pad, y, headW, 16);
+    help.setBounds(heading.getRight() + 2, heading.getBounds().getCentreY() - theme::HelpIcon::size / 2, theme::HelpIcon::size, theme::HelpIcon::size);
+    y += 17;
+    if (groups.empty())
+    {
+        noPlugins.setBounds(body::pad, y, 300, 20);
+        scan.setBounds(body::pad, y + 24, itemW, itemH);
+        y += 24 + itemPitch;
+    }
+    else
+    {
+        const int w = scanning ? juce::jmax(64, (int) juce::GlyphArrangement::getStringWidth(bold, scan.getButtonText()) + 16) : 64;
+        scan.setBounds(help.getRight() + 6, heading.getY() - 1, w, 18);
+    }
+    const auto regular = theme::font(theme::fontBody);
+    for (auto& [btn, entries] : groups)
+    {
+        const bool open = isExpanded(btn->getButtonText());
+        btn->open = open;
+        btn->setBounds(20, y, (int) juce::GlyphArrangement::getStringWidth(regular, btn->getButtonText()) + 14, 20);
+        btn->repaint();
+        int iy = y + 21;
+        for (auto* e : entries)
+        {
+            e->setVisible(open);
+            if (open) { e->setBounds(24, iy, itemW, itemH); iy += itemPitch; }
+        }
+        y = open && !entries.empty() ? iy - itemPitch + 28 : y + 22;
+    }
+    content.setSize(vp.getWidth(), y + 12);
+    content.repaint();
+}
+}

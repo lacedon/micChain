@@ -4,15 +4,15 @@ A real-time microphone processor for macOS. Your mic goes through a visual chain
 
 Latency target: under 10 ms from mic in to virtual device out at a 64-sample buffer (the app shows the live figure and turns it red above 10 ms).
 
-![MicChain main window](docs/screenshots/gate-inspector.png)
+![MicChain main window: the chain in the sidebar, the selected Compressor's settings on the right](docs/screenshots/main-window.png)
 
 ## Features
 
 - **Built-in nodes:** Gain (±24 dB, phase invert), Noise Gate, 6-band parametric EQ with a draggable curve editor, Compressor, Limiter (soft-clip ceiling, optional 0–3 ms lookahead).
 - **Plugin hosting:** AU and VST3 effects. Plugin scanning runs in a separate helper process, so a crashing plugin can't take the app down.
-- **Visual chain:** drag tiles to reorder, `+` between tiles to insert a node, `x` to remove. Every tile has in/out meters, and gate/compressor/limiter show gain reduction.
+- **Visual chain** in a sidebar: drag tiles by their handle to reorder, **+ Add Chain** to append a node, the trash icon to remove. Every tile has in/out meters, and gate/compressor/limiter show gain reduction.
 - **Per-node bypass.** A bypassed node also stops adding its latency.
-- **A/B compare** with the raw mic: header button, `R` key, or the menu bar item.
+- **A/B compare** with the raw mic: the **Processing is on** checkbox or the `R` key.
 - **Listening mode:** *Off* releases the mic, *On* holds it, *Auto* opens the mic only while another app is reading the output device and releases it otherwise (no permanent orange mic indicator).
 - **Selectable output device and channel pair** (default BlackHole 2ch, channels 1–2).
 - **Headphone monitor** with its own level control.
@@ -38,51 +38,47 @@ Latency target: under 10 ms from mic in to virtual device out at a 64-sample buf
 
 ### Quick start
 
-1. Choose your microphone (second row, left picker).
-2. Choose **BlackHole 2ch** as the output (first row).
+1. Click the **Input** tile (top of the sidebar) and choose your microphone.
+2. Click the **Output** tile (bottom) and choose **BlackHole 2ch**.
 3. In Zoom/Teams/OBS, set the microphone to **BlackHole 2ch**.
-4. Click tiles to tweak nodes. Toggle **A/B** (or press `R`) to hear the raw mic against the processed one.
+4. Click tiles to tweak nodes. Uncheck **Processing is on** (or press `R`) to hear the raw mic against the processed one.
 
 ## Usage
 
 ### Main window
 
-![Header and chain](docs/screenshots/main-window.png)
+The sidebar on the left holds the chain, top to bottom: **Input** (microphone and listen mode, with its level meter) → the **Processing is on** checkbox and **Presets** → the nodes → **+ Add Chain** → **Output** (device and level meter) → **Latency** and **CPU**. The panel on the right shows whatever is selected in the sidebar.
 
-Header, first row: **Listen mode** (Off / On / Auto), **output device**, **output channel pair**, status text, **Scan Plugins**, **Presets**.
-Second row: **microphone**, **monitor device** (None by default) with its **level slider**, **buffer size** (64 or 128), **Latency**, **CPU**, and the **A/B** button.
+Hover the latency readout for the breakdown (buffers, device latency and safety offsets, chain latency).
 
-Hover the latency readout for the breakdown (buffers, device latency and safety offsets, chain latency). Auto is greyed out if the chosen output has no input side that other apps could read.
+### Chain
 
-### Chain canvas
+- Click a tile (or its sliders icon) to open its settings on the right. Hosted plugins open their own editor window.
+- Drag a tile by its handle (the dots on the left) to reorder it. Release to drop it in the nearest slot.
+- **+ Add Chain** lists the built-in nodes and the scanned plugins (grouped by manufacturer). A click appends the node before Output.
 
-Tiles run left to right: Mic → nodes → Output. The Mic and Output tiles show their device names.
+![Add Chain](docs/screenshots/add-chain.png)
 
-- Click a tile to open its inspector. Hosted plugins open their own editor window.
-- Drag a tile to reorder it. Release to drop it in the nearest slot.
-- `+` inserts a node there: a built-in node or one from the **Plugins** submenu (grouped by manufacturer).
-- **Bypass** checkbox and `x` (remove) are on each tile. A missing plugin shows as a disabled **Missing: <name>** placeholder tile. The chain still loads and the state is kept.
+- The checkbox on each tile enables the node; unchecked means bypassed (the tile fades). The trash icon removes it. A missing plugin shows as a disabled **Missing: <name>** placeholder tile. The chain still loads and the state is kept.
 - Meters on each tile: input, output, and gain reduction.
 
-### Inspector
+### Node settings
 
 Selecting a built-in node shows its sliders. The EQ shows a draggable curve with six bands.
 
 ![Noise Gate inspector](docs/screenshots/gate-inspector.png)
 
-Selecting the **Mic** or **Output** tile shows the device pickers.
+Selecting the **Input** tile shows the microphone and **Listening Mode** (Off / On / Auto; Auto is greyed out if the chosen output has no input side that other apps could read). The **Output** tile shows the output device, channel pair, headphone monitor (**Testing output**, None by default) with its level, and the buffer size (64 or 128).
 
 ![Output panel](docs/screenshots/output-panel.png)
 
 ### Menu bar
 
-Status, Listening Off/On/Auto, Compare (raw mic), Presets, Open MicChain, Launch at Login, Quit.
-
-![Menu bar menu](docs/screenshots/menubar-menu.png)
+Status (read-only), Presets (switch the current preset), Open MicChain, Launch at Login, Quit.
 
 ### Plugins
 
-Press **Scan Plugins** once. Found AU/VST3 effects appear under **Plugins** in each `+` menu. Plugin state is saved with the chain.
+Press **Scan Plugins** once (in **+ Add Chain**). Found AU/VST3 effects appear under **Plugins** there. Plugin state is saved with the chain.
 
 ## How it works
 
@@ -125,6 +121,8 @@ scripts/build.sh Release     # configure + build into ./build
 scripts/test.sh              # builds Debug and runs ctest (Catch2)
 ```
 
+The version comes from `git describe --tags` (e.g. `0.0.1-5-gabc123-dirty`), or `0.0.0-dev` without git. Override it with `MICCHAIN_VERSION=v1.2.3 scripts/build.sh` or `-DMICCHAIN_VERSION=v1.2.3`; release builds pass the tag.
+
 The app lands at `build/MicChain_artefacts/Release/MicChain.app` (Debug builds under `Debug/`). It is ad-hoc signed, with the scanner helper bundled.
 
 Command-line tools (in `build/micchain_<name>_artefacts/`):
@@ -134,7 +132,7 @@ Command-line tools (in `build/micchain_<name>_artefacts/`):
 
 ## Troubleshooting
 
-- **No sound in Zoom/OBS:** the output in MicChain must be BlackHole 2ch, and the app's microphone must also be BlackHole 2ch. Check that Listening isn't Off, and A/B isn't on Raw.
+- **No sound in Zoom/OBS:** the output in MicChain must be BlackHole 2ch, and the app's microphone must also be BlackHole 2ch. Check that Listening isn't Off, and **Processing is on** is checked (unchecked passes the raw mic).
 - **Orange mic indicator all the time:** set Listening to **Off** or **Auto**.
 - **Crackles or dropouts:** switch the buffer to 128. Heavy plugins also add latency and CPU.
 - **A plugin is missing:** its tile becomes a "Missing: …" placeholder. Reinstall the plugin and the node can be replaced. The chain still loads.

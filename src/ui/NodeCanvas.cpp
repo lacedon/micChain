@@ -4,13 +4,30 @@
 
 namespace micchain
 {
-namespace { constexpr int tileW = 120, plusW = 28, gap = 4, margin = 8; }
+namespace
+{
+constexpr int sideX = 16, tileW = 288, tileH = 64, pitch = 80, listTop = 110, slideMs = 120;
+juce::Rectangle<int> slotBounds(int i) { return { sideX, i * pitch, tileW, tileH }; }
+double easeOut(double startMs) // 0..1 progress of a slide started at startMs (0 = already done)
+{
+    const double p = juce::jlimit(0.0, 1.0, (juce::Time::getMillisecondCounterHiRes() - startMs) / slideMs);
+    return 1.0 - (1.0 - p) * (1.0 - p);
+}
+// Landing index for a dragged tile centred at y: nearest fixed slot (not the tiles' current, possibly sliding, bounds).
+// Shared by the live gap and the drop so they always agree.
+int landingIndex(int y, int n)
+{
+    std::vector<juce::Rectangle<int>> b;
+    for (int i = 0; i < n; ++i) b.push_back(slotBounds(i));
+    return dropIndexForY(y, b);
+}
+}
 
-int dropIndexForX(int x, const std::vector<juce::Rectangle<int>>& b)
+int dropIndexForY(int y, const std::vector<juce::Rectangle<int>>& b)
 {
     int best = 0, bestD = std::numeric_limits<int>::max();
     for (int i = 0; i < (int) b.size(); ++i)
-        if (const int d = std::abs(x - b[(size_t) i].getCentreX()); d < bestD) { bestD = d; best = i; }
+        if (const int d = std::abs(y - b[(size_t) i].getCentreY()); d < bestD) { bestD = d; best = i; }
     return best;
 }
 
@@ -19,7 +36,7 @@ std::vector<PluginMenuGroup> buildPluginMenuModel(const juce::KnownPluginList& l
     std::map<juce::String, std::vector<PluginMenuEntry>> by;
     for (auto& d : l.getTypes())
         if (isUsableEffect(d))
-            by[d.manufacturerName.isEmpty() ? "Unknown" : d.manufacturerName].push_back({ d.name, "plugin:" + d.createIdentifierString() });
+            by[d.manufacturerName.isEmpty() ? "Other" : d.manufacturerName].push_back({ d.name, "plugin:" + d.createIdentifierString() });
     std::vector<PluginMenuGroup> out;
     for (auto& [m, e] : by)
     {
@@ -27,6 +44,16 @@ std::vector<PluginMenuGroup> buildPluginMenuModel(const juce::KnownPluginList& l
         out.push_back({ m, std::move(e) });
     }
     return out;
+}
+
+void AddChainButton::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    const auto accent = juce::Colour(theme::accent);
+    g.setColour(down ? accent.darker(0.1f) : over ? accent.brighter(0.1f) : accent);
+    g.fillRoundedRectangle(getLocalBounds().toFloat(), theme::radius);
+    g.setColour(juce::Colour(theme::ink));
+    g.setFont(theme::font(theme::fontCta, true));
+    g.drawText(getButtonText(), getLocalBounds().translated(0, -1), juce::Justification::centred, false); // design: 1 px above centre
 }
 
 namespace
@@ -43,18 +70,41 @@ juce::String tileName(const NodeRegistry& r, const juce::String& typeId, NodeBas
     }
     return r.displayName(typeId);
 }
+juce::String listenName(ListenMode m) { return m == ListenMode::Off ? "Off" : m == ListenMode::On ? "On" : "Auto"; }
 }
 
 NodeCanvas::NodeCanvas(ChainController& c, const NodeRegistry& r) : controller(c), registry(r)
 {
-    source = std::make_unique<NodeTile>(ChainController::invalidId, "Mic", nullptr);
-    sink = std::make_unique<NodeTile>(ChainController::invalidId, "Output", nullptr);
-    source->onOpen = [this](ChainController::EntryId) { setSelectedEntry(sourceEntryId); if (onOpen) onOpen(sourceEntryId); };
-    sink->onOpen = [this](ChainController::EntryId) { setSelectedEntry(sinkEntryId); if (onOpen) onOpen(sinkEntryId); };
+    source = std::make_unique<NodeTile>(ChainController::invalidId, "Input", nullptr, NodeTile::Kind::input);
+    sink = std::make_unique<NodeTile>(ChainController::invalidId, "Output", nullptr, NodeTile::Kind::output);
+    source->onOpen = [this](ChainController::EntryId) { select(sourceEntryId); };
+    sink->onOpen = [this](ChainController::EntryId) { select(sinkEntryId); };
     setSourceName({});
     setSinkName({});
-    addAndMakeVisible(*source);
-    addAndMakeVisible(*sink);
+    source->setListening("On");
+
+    processingToggle.setButtonText("Processing is on");
+    processingToggle.setToggleState(true, juce::dontSendNotification);
+    processingToggle.setTitle("Process microphone (R toggles raw compare)");
+    processingToggle.setTooltip("Uncheck to hear the raw microphone (R)");
+    processingToggle.onClick = [this]
+    {
+        const bool on = processingToggle.getToggleState();
+        processingToggle.setButtonText(on ? "Processing is on" : "Processing is off (raw mic)");
+        if (onProcessingChanged) onProcessingChanged(on);
+    };
+    presetsBox.addItem("Presets", 1); // a real item: nothing-selected text would be drawn greyed
+    presetsBox.setSelectedId(1, juce::dontSendNotification);
+    presetsBox.setTitle("Presets");
+    addButton.onClick = [this] { select(addChainEntryId); };
+    latencyHelp.setTip(latencyHelpText());
+
+    list.setViewedComponent(&content, false);
+    list.setScrollBarsShown(true, false); // vertical only, and only on overflow
+    dragShadow.setInterceptsMouseClicks(false, false);
+    content.addChildComponent(dragShadow);
+    for (auto* x : std::initializer_list<juce::Component*> { source.get(), &processingToggle, &presetsBox, &list, &addButton, sink.get(), &latencyView, &latencyHelp, &cpuView })
+        addAndMakeVisible(*x);
     controller.addChangeListener(this);
     rebuild();
     startTimerHz(30);
@@ -71,94 +121,181 @@ NodeTile* NodeCanvas::tileForEntry(ChainController::EntryId id) const
 }
 NodeTile* NodeCanvas::sourceTile() const { return source.get(); }
 NodeTile* NodeCanvas::sinkTile() const { return sink.get(); }
-int NodeCanvas::numPlusButtons() const { return (int) plus.size(); }
-juce::Button* NodeCanvas::plusButton(int slot) const { return juce::isPositiveAndBelow(slot, (int) plus.size()) ? plus[(size_t) slot].get() : nullptr; }
 
-juce::PopupMenu NodeCanvas::buildAddMenu() const
+void NodeCanvas::dropTile(ChainController::EntryId id, int y)
 {
-    juce::PopupMenu m;
-    int i = 1;
-    for (auto& id : registry.ids()) m.addItem(i++, registry.displayName(id));
-    if (known != nullptr)
-    {
-        juce::PopupMenu plugins;
-        int k = pluginMenuBase;
-        for (auto& g : buildPluginMenuModel(*known))
-        {
-            juce::PopupMenu sub;
-            for (auto& e : g.entries) sub.addItem(k++, e.label);
-            plugins.addSubMenu(g.manufacturer, sub);
-        }
-        if (k > pluginMenuBase) m.addSubMenu("Plugins", plugins);
-    }
-    return m;
+    dragShadow.setVisible(false);
+    const int to = landingIndex(y, (int) tiles.size());
+    std::map<NodeTile*, int> was; // on-screen y before the drop; tile instances survive the rebuild
+    for (auto& t : tiles) was[t.get()] = t->getY();
+    dragFrom = dragTarget = -1;
+    if (to != controller.indexOf(id)) controller.move(id, to); // broadcasts synchronously -> rebuild -> layoutTiles
+    else layoutTiles();
+    // The final layout equals the gap layout, so only the dropped tile (and slides still running) move: continue from where they were.
+    for (auto& t : tiles)
+        if (const int y = t->getY(); was.count(t.get()) && was[t.get()] != y) { t->setTopLeftPosition(sideX, was[t.get()]); slideTo(*t, y); }
 }
 
-void NodeCanvas::insertFromMenu(int slot, int result)
+juce::Rectangle<int> NodeCanvas::dragGapBounds() const { return dragTarget >= 0 ? slotBounds(dragTarget) : juce::Rectangle<int>(); }
+
+juce::Rectangle<int> NodeCanvas::dragGhostBounds() const
 {
-    if (result >= pluginMenuBase)
+    const auto* t = nodeTile(dragFrom);
+    if (dragTarget < 0 || t == nullptr || !t->isDragging()) return {};
+    const auto gap = dragGapBounds();
+    return gap.withY(juce::roundToInt(ghostSlide.fromY + (gap.getY() - ghostSlide.fromY) * easeOut(ghostSlide.startMs)));
+}
+
+int NodeCanvas::visualSlot(int i) const
+{
+    if (dragFrom < 0) return i;
+    if (i == dragFrom) return dragTarget;
+    if (dragFrom < i && i <= dragTarget) return i - 1; // dragging down: the tiles it passed move up
+    if (dragTarget <= i && i < dragFrom) return i + 1; // dragging up: they move down
+    return i;
+}
+
+void NodeCanvas::dragMoved(NodeTile& tile, int centreY)
+{
+    if (dragFrom < 0 || nodeTile(dragFrom) != &tile)
     {
-        int k = pluginMenuBase;
-        if (known != nullptr)
-            for (auto& g : buildPluginMenuModel(*known))
-                for (auto& e : g.entries) if (k++ == result) { controller.insert(slot, e.typeId); return; }
+        for (int i = 0; i < (int) tiles.size(); ++i) if (tiles[(size_t) i].get() == &tile) dragFrom = i;
+        dragTarget = -1;
+        slides.erase(&tile); // re-grabbed mid drop slide: the pointer owns it now
+    }
+    const int to = landingIndex(centreY, (int) tiles.size());
+    if (to == dragTarget) return; // gap unchanged: leave running slides alone
+    const auto ghost = dragGhostBounds();
+    // first gap of a drag: appear in place; later: slide from where the ghost is now
+    ghostSlide = { ghost.isEmpty() ? slotBounds(to).getY() : ghost.getY(), 0,
+                   ghost.isEmpty() || !animated ? 0.0 : juce::Time::getMillisecondCounterHiRes() };
+    if (ghostSlide.startMs > 0 && !slideTimer.isTimerRunning()) slideTimer.startTimerHz(60);
+    dragTarget = to;
+    for (int i = 0; i < (int) tiles.size(); ++i)
+        if (i != dragFrom) slideTo(*tiles[(size_t) i], slotBounds(visualSlot(i)).getY());
+    content.repaint();
+}
+
+void NodeCanvas::slideTo(NodeTile& t, int y)
+{
+    auto it = slides.find(&t);
+    if (!animated || (it == slides.end() && t.getY() == y))
+    {
+        if (it != slides.end()) slides.erase(it);
+        t.setTopLeftPosition(sideX, y);
         return;
     }
-    const auto ids = registry.ids();
-    if (result >= 1 && result <= (int) ids.size()) controller.insert(slot, ids[(size_t) result - 1]);
+    if (it != slides.end() && it->second.toY == y) return;
+    slides[&t] = { t.getY(), y, juce::Time::getMillisecondCounterHiRes() };
+    if (!slideTimer.isTimerRunning()) slideTimer.startTimerHz(60);
 }
 
-void NodeCanvas::dropTile(ChainController::EntryId id, int x)
+void NodeCanvas::tickSlides()
 {
-    resized(); // snap tiles to their slots: the dragged tile's own bounds sit at x and would always be "closest"
-    std::vector<juce::Rectangle<int>> b;
-    for (auto& t : tiles) b.push_back(t->getBounds());
-    const int to = dropIndexForX(x, b);
-    if (to != controller.indexOf(id)) controller.move(id, to); // broadcasts -> rebuild
+    for (auto it = slides.begin(); it != slides.end();)
+    {
+        if (it->first->isDragging()) { it = slides.erase(it); continue; }
+        const double e = easeOut(it->second.startMs);
+        it->first->setTopLeftPosition(sideX, juce::roundToInt(it->second.fromY + (it->second.toY - it->second.fromY) * e));
+        it = e >= 1.0 ? slides.erase(it) : std::next(it);
+    }
+    if (slides.empty() && easeOut(ghostSlide.startMs) >= 1.0) slideTimer.stopTimer();
+    content.repaint(); // tile shadows and the ghost follow
 }
 
 void NodeCanvas::setSourceName(const juce::String& n) { source->setSubtitle(n.isEmpty() ? "No microphone" : n); }
-
 void NodeCanvas::setSinkName(const juce::String& n) { sink->setSubtitle(n.isEmpty() ? "No output" : n); }
+
+void NodeCanvas::setModel(const HeaderBar::Model& m)
+{
+    juce::String mic, out;
+    for (auto& d : m.devices) { if (d.uid == m.micUid) mic = d.name; if (d.uid == m.sinkUid) out = d.name; }
+    setSourceName(mic);
+    setSinkName(out);
+    const bool error = m.status.startsWith("Error:");
+    source->setListening(error ? "Error" : listenName(m.listenMode), error ? m.status : juce::String(), m.status); // tooltip: mic + full status
+    processingToggle.setToggleState(!m.rawCompare, juce::dontSendNotification);
+    processingToggle.setButtonText(m.rawCompare ? "Processing is off (raw mic)" : "Processing is on");
+    const auto l = formatLatency(m.latency);
+    latencyView.set(l.text, juce::Colour(l.overBudget ? theme::danger : theme::ink));
+    latencyView.setTooltip(latencyBreakdown(m.latency));
+    cpuView.set(formatCpu(m.cpu));
+    layoutFooter();
+}
+
+juce::String NodeCanvas::latencyHelpText()
+{
+    return "Delay from your mic to MicChain's output.\n"
+           "Under 10 ms: feels instant. Aim for this live.\n"
+           "10-20 ms: noticeable when you monitor yourself.\n"
+           "Over 20-30 ms: distracting, lip-sync drifts.";
+}
+
+void NodeCanvas::layoutFooter()
+{
+    const int y = getHeight() - 24, w = (int) std::ceil(theme::keyValueWidth("Latency:", latencyView.text())) + 1;
+    latencyView.setBounds(sideX, y, juce::jmin(w, tileW / 2), 15);
+    latencyHelp.setBounds(latencyView.getRight() + 3, latencyView.getBounds().getCentreY() - theme::HelpIcon::size / 2,
+                          theme::HelpIcon::size, theme::HelpIcon::size);
+}
+
+bool NodeCanvas::handleShortcut(const juce::KeyPress& k)
+{
+    if (k.getModifiers().isAnyModifierKeyDown() || k.getTextCharacter() != 'r') return false;
+    processingToggle.setToggleState(!processingToggle.getToggleState(), juce::dontSendNotification);
+    processingToggle.onClick(); // sync, unlike triggerClick()
+    return true;
+}
+
+void NodeCanvas::setPresetsEnabled(bool e)
+{
+    presetsBox.setEnabled(e);
+    presetsBox.setAlpha(e ? 1.f : theme::disabledAlpha);
+}
 
 void NodeCanvas::setSelectedEntry(ChainController::EntryId id)
 {
-    selected = id == sourceEntryId || id == sinkEntryId || tileForEntry(id) != nullptr ? id : ChainController::invalidId;
+    applySelection(id);
+    if (auto* t = tileForEntry(selected)) scrollTileIntoView(*t);
+}
+
+void NodeCanvas::applySelection(ChainController::EntryId id)
+{
+    const bool fixed = id == sourceEntryId || id == sinkEntryId || id == addChainEntryId;
+    selected = fixed || tileForEntry(id) != nullptr ? id : ChainController::invalidId;
     source->setSelected(selected == sourceEntryId);
     sink->setSelected(selected == sinkEntryId);
     for (auto& t : tiles) t->setSelected(t->getEntryId() == selected);
-    if (selected != ChainController::invalidId && selected != sourceEntryId && selected != sinkEntryId) scrollTileIntoView(*tileForEntry(selected));
 }
 
-int NodeCanvas::contentWidth() const
+void NodeCanvas::select(ChainController::EntryId id)
 {
-    const int items = 2 * ((int) tiles.size() + 1) + 1; // source, sink, tiles, and size()+1 plus buttons
-    return 2 * margin + (int) tiles.size() * tileW + 2 * tileW + ((int) tiles.size() + 1) * plusW + (items - 1) * gap;
-}
-
-void NodeCanvas::fitToViewport()
-{
-    if (auto* vp = findParentComponentOfClass<juce::Viewport>())
-        setSize(juce::jmax(contentWidth(), vp->getWidth()), juce::jmax(1, vp->getHeight() - vp->getScrollBarThickness()));
+    setSelectedEntry(id);
+    if (onOpen) onOpen(selected);
 }
 
 void NodeCanvas::scrollTileIntoView(const NodeTile& t)
 {
-    if (auto* vp = findParentComponentOfClass<juce::Viewport>())
-    {
-        const auto area = vp->getViewArea();
-        if (t.getX() < area.getX()) vp->setViewPosition(t.getX() - margin, 0);
-        else if (t.getRight() > area.getRight()) vp->setViewPosition(t.getRight() + margin - area.getWidth(), 0);
-    }
+    const auto area = list.getViewArea();
+    if (t.getY() < area.getY()) list.setViewPosition(0, t.getY());
+    else if (t.getBottom() > area.getBottom()) list.setViewPosition(0, t.getBottom() + 8 - area.getHeight());
 }
 
 void NodeCanvas::changeListenerCallback(juce::ChangeBroadcaster*) { rebuild(); }
-void NodeCanvas::timerCallback() { for (auto& t : tiles) t->updateMeters(); }
+
+void NodeCanvas::timerCallback()
+{
+    for (auto& t : tiles) t->updateMeters();
+    if (const auto g = dragGhostBounds(); !g.isEmpty()) content.repaint(g); // the ghost's meters stay live
+    source->setLevel(inMeter != nullptr ? meterLevelToProportion(inMeter->peak) : 0.f);
+    sink->setLevel(outMeter != nullptr ? meterLevelToProportion(outMeter->peak) : 0.f);
+}
 
 void NodeCanvas::rebuild()
 {
     std::vector<std::unique_ptr<NodeTile>> next;
     ChainController::EntryId added = ChainController::invalidId;
+    bool anyKept = false;
     for (int i = 0; i < controller.size(); ++i)
     {
         const auto id = controller.entryId(i);
@@ -167,59 +304,111 @@ void NodeCanvas::rebuild()
         if (t == nullptr)
         {
             t = std::make_unique<NodeTile>(id, tileName(registry, controller.typeId(i), controller.liveNode(id)), controller.liveNode(id));
-            t->onOpen = [this](ChainController::EntryId e) { setSelectedEntry(e); if (onOpen) onOpen(e); };
+            t->onOpen = [this](ChainController::EntryId e) { select(e); };
             t->onBypassChanged = [this](ChainController::EntryId e, bool b) { controller.setBypassed(e, b); };
             t->onRemove = [this](ChainController::EntryId e) { controller.remove(e); };
-            t->onDropped = [this](NodeTile& tile, int x) { dropTile(tile.getEntryId(), x); };
-            t->onDragMoved = [this](NodeTile&, int)
+            t->onDropped = [this](NodeTile& tile, int y) { dropTile(tile.getEntryId(), y); };
+            t->onDragMoved = [this](NodeTile& tile, int y)
             {
-                if (auto* vp = findParentComponentOfClass<juce::Viewport>())
-                {
-                    const auto p = vp->getLocalPoint(nullptr, juce::Desktop::getMousePosition());
-                    vp->autoScroll(p.x, p.y, 40, 12); // edge auto-scroll while dragging; fires per mouse move
-                }
+                dragMoved(tile, y);
+                dragShadow.setBounds(tile.getBounds().expanded(12));
+                dragShadow.setVisible(true);
+                dragShadow.toFront(false);
+                tile.toFront(false);
+                const auto p = list.getLocalPoint(nullptr, juce::Desktop::getMousePosition());
+                list.autoScroll(p.x, p.y, 40, 12); // edge auto-scroll while dragging; fires per mouse move
+                content.repaint();
             };
-            addAndMakeVisible(*t);
+            content.addAndMakeVisible(*t);
             added = id;
         }
+        else anyKept = true;
         t->setNode(controller.liveNode(id));
         t->updateMeters();
         next.push_back(std::move(t));
     }
+    slides.clear(); // before the old tiles go
     tiles = std::move(next); // unmatched old tiles are destroyed here
-
-    while ((int) plus.size() < controller.size() + 1)
-    {
-        auto b = std::make_unique<juce::TextButton>("+");
-        b->setTitle("Add node");
-        b->setTooltip("Add node here");
-        auto* raw = b.get();
-        b->onClick = [this, raw]
-        {
-            int slot = 0;
-            for (int i = 0; i < (int) plus.size(); ++i) if (plus[(size_t) i].get() == raw) slot = i;
-            buildAddMenu().showMenuAsync(juce::PopupMenu::Options().withTargetComponent(raw),
-                [safe = juce::Component::SafePointer<NodeCanvas>(this), slot](int r) { if (safe) safe->insertFromMenu(slot, r); });
-        };
-        addAndMakeVisible(*b);
-        plus.push_back(std::move(b));
-    }
-    plus.resize((size_t) controller.size() + 1);
-    fitToViewport();
-    resized(); // fitToViewport only lays out when the size changed
-    setSelectedEntry(selected); // re-apply by id; clears if removed
-    if (auto* t = tileForEntry(added)) scrollTileIntoView(*t);
+    dragFrom = dragTarget = -1; // a model change mid-drag closes the gap; the next drag move reopens it at the new indices
+    dragShadow.setVisible(false);
+    layoutTiles();
+    const auto before = selected;
+    applySelection(selected); // re-apply by id; clears if removed. No scroll: a reorder/remove keeps the view where it is
+    if (!anyKept) list.setViewPosition(0, 0); // whole-chain load (preset, restore, default): fresh ids, start at the top
+    else if (auto* t = tileForEntry(added)) scrollTileIntoView(*t);
+    if (before != selected && onOpen) onOpen(selected); // the selected node is gone: back to Home
     repaint();
+}
+
+void NodeCanvas::layoutTiles()
+{
+    const int n = (int) tiles.size();
+    content.setSize(juce::jmax(1, list.getWidth() - list.getScrollBarThickness()),
+                    juce::jmax(list.getHeight(), n > 0 ? n * pitch - (pitch - tileH) + 8 : 0)); // + room for the last shadow
+    slides.clear();
+    slideTimer.stopTimer();
+    for (int i = 0; i < n; ++i)
+        if (!tiles[(size_t) i]->isDragging()) tiles[(size_t) i]->setBounds(slotBounds(visualSlot(i)));
+    content.repaint();
+}
+
+void NodeCanvas::ListContent::paint(juce::Graphics& g)
+{
+    if (owner.tiles.empty())
+    {
+        g.setColour(juce::Colour(theme::ink).withAlpha(0.5f));
+        g.setFont(theme::font(theme::fontBody));
+        g.drawText("No processing nodes. Use + Add Chain to add one.", owner.list.getViewArea(), juce::Justification::centred, true);
+        return;
+    }
+    for (auto& t : owner.tiles)
+    {
+        if (t->isDragging()) continue; // DragShadow draws that one
+        auto s = theme::tileShadow();
+        if (t->isBypassed()) s.colour = s.colour.withMultipliedAlpha(0.5f);
+        // keep the shadow out from under the tile: a bypassed (50%) tile would show it through
+        const auto r = t->getBounds().toFloat();
+        juce::Path outside;
+        outside.addRectangle(r.expanded(16.f));
+        outside.addRoundedRectangle(r, theme::radius);
+        outside.setUsingNonZeroWinding(false);
+        juce::Graphics::ScopedSaveState save(g);
+        g.reduceClipRegion(outside);
+        theme::drawShadow(g, r, s);
+    }
+    // Landing ghost: the dragged tile painted live (its current look minus the bypass fade, so a bypassed tile's ghost is
+    // not doubly faded: selection stroke, meters; no hover or shadow while dragging) at ghostAlpha, over the shadows and
+    // under the tiles.
+    if (const auto gb = owner.dragGhostBounds(); !gb.isEmpty())
+    {
+        juce::Graphics::ScopedSaveState save(g);
+        g.setOrigin(gb.getPosition());
+        g.reduceClipRegion(gb.withZeroOrigin());
+        g.beginTransparencyLayer(ghostAlpha);
+        owner.nodeTile(owner.dragFrom)->paintUnfaded(g);
+        g.endTransparencyLayer();
+    }
+}
+
+void NodeCanvas::DragShadow::paint(juce::Graphics& g) { theme::drawShadow(g, getLocalBounds().reduced(12).toFloat(), theme::dragShadow()); }
+
+void NodeCanvas::paint(juce::Graphics& g)
+{
+    g.fillAll(juce::Colour(theme::sidebar));
+    if (!addButton.isDown()) theme::drawShadow(g, addButton.getBounds().toFloat(), theme::ctaShadow());
 }
 
 void NodeCanvas::resized()
 {
-    auto r = getLocalBounds().reduced(margin);
-    int x = r.getX();
-    auto place = [&](juce::Component& c, int w) { c.setBounds(x, r.getY(), w, r.getHeight()); x += w + gap; };
-    place(*source, tileW);
-    for (size_t i = 0; i < tiles.size(); ++i) { place(*plus[i], plusW); place(*tiles[i], tileW); }
-    place(*plus.back(), plusW);
-    place(*sink, tileW);
+    const int h = getHeight();
+    source->setBounds(sideX, 8, tileW, tileH);
+    processingToggle.setBounds(sideX, 80, 170, 18);
+    presetsBox.setBounds(sideX + tileW - 108, 80, 108, 18);
+    addButton.setBounds(sideX, h - 160, tileW, 46);
+    sink->setBounds(sideX, h - 96, tileW, tileH);
+    layoutFooter();
+    cpuView.setBounds(sideX + tileW / 2, h - 24, tileW / 2, 15);
+    list.setBounds(0, listTop, getWidth(), juce::jmax(0, addButton.getY() - 16 - listTop));
+    layoutTiles();
 }
 }

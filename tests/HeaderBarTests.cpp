@@ -43,7 +43,6 @@ LatencyInputs base()
     l.inputDeviceLatency = 48; l.inputSafetyOffset = 48; l.outputDeviceLatency = 24; l.outputSafetyOffset = 24; // 256+144 = 400 smp = 8.33 ms
     return l;
 }
-bool isRed(const juce::Label& l) { return l.findColour(juce::Label::textColourId) == juce::Colours::red; }
 }
 
 TEST_CASE("header: mic picker lists input-capable devices except the sink")
@@ -87,7 +86,7 @@ TEST_CASE("header: setModel updates controls without firing any callback")
     CHECK(f.bar.monitorPicker.getText() == "Speakers");
     CHECK(f.bar.monitorSlider.getValue() == Catch::Approx(-18.0));
     CHECK(f.bar.bufferPicker.getText() == "128");
-    CHECK(f.bar.statusLabel.getText() == "Running");
+    CHECK(f.bar.currentModel().status == "Running");
     f.m.bufferSize = 64; f.m.monitorUid = ""; f.bar.setModel(f.m);
     CHECK(f.c.total() == 0);
     CHECK(f.bar.bufferPicker.getText() == "64");
@@ -95,39 +94,27 @@ TEST_CASE("header: setModel updates controls without firing any callback")
 TEST_CASE("header: formatLatency text and over-budget flag")
 {
     auto r = formatLatency(base());
-    CHECK(r.text == "Latency 8.3 ms"); CHECK_FALSE(r.overBudget);
+    CHECK(r.text == "8.3ms"); CHECK_FALSE(r.overBudget);
     LatencyInputs l; l.bufferSize = 64; // 2.67 ms
-    CHECK(formatLatency(l).text == "Latency 2.7 ms");
+    CHECK(formatLatency(l).text == "2.7ms");
     auto o = base(); o.nodeLatencySamples = 144; // limiter 3 ms lookahead -> 11.33 ms
     r = formatLatency(o);
-    CHECK(r.text == "Latency 11.3 ms"); CHECK(r.overBudget);
+    CHECK(r.text == "11.3ms"); CHECK(r.overBudget);
+    CHECK(latencyBreakdown(o) == "Buffers 2 x 128 + input 96 + output 48 + chain 144 samples @ 48.0 kHz");
 }
-TEST_CASE("header: latency label is red only over 10 ms and has a breakdown tooltip")
+TEST_CASE("header: CPU format")
 {
-    Fix f; f.m.latency = base(); f.bar.setModel(f.m);
-    CHECK(f.bar.latencyLabel.getText() == "Latency 8.3 ms");
-    CHECK_FALSE(isRed(f.bar.latencyLabel));
-    CHECK(f.bar.latencyLabel.getTooltip().isNotEmpty());
-    f.m.latency.nodeLatencySamples = 144; f.bar.setModel(f.m);
-    CHECK(f.bar.latencyLabel.getText() == "Latency 11.3 ms");
-    CHECK(isRed(f.bar.latencyLabel));
-    f.m.latency.nodeLatencySamples = 0; f.bar.setModel(f.m);
-    CHECK_FALSE(isRed(f.bar.latencyLabel)); // colour resets
-}
-TEST_CASE("header: CPU label format")
-{
-    CHECK(formatCpu(0.003) == "CPU 0.3 %");
-    CHECK(formatCpu(0.25) == "CPU 25.0 %");
-    Fix f; f.m.cpu = 0.003; f.bar.setModel(f.m);
-    CHECK(f.bar.cpuLabel.getText() == "CPU 0.3 %");
+    CHECK(formatCpu(0.003) == "0.3%");
+    CHECK(formatCpu(0.028) == "2.8%");
+    CHECK(formatCpu(0.25) == "25.0%");
 }
 TEST_CASE("header: refresh pulls pollModel into the controls without callbacks")
 {
     Fix f; f.bar.setModel(f.m);
     f.bar.pollModel = [&] { auto m = f.m; m.cpu = 0.5; m.status = "Polled"; return m; };
     f.bar.refresh();
-    CHECK(f.bar.cpuLabel.getText() == "CPU 50.0 %");
-    CHECK(f.bar.statusLabel.getText() == "Polled");
+    CHECK(f.bar.currentModel().cpu == 0.5);
+    CHECK(f.bar.currentModel().status == "Polled");
     CHECK(f.c.total() == 0);
 }
 TEST_CASE("chain controller: totalLatencySamples reflects limiter lookahead after prepare")
@@ -154,14 +141,12 @@ TEST_CASE("header: latency readout drops when the limiter is bypassed (poll path
     rig.e.prepare(test::kSr, test::kBlock);
     Fix f; f.bar.setModel(f.m);
     f.bar.pollModel = [&] { auto m = f.m; m.latency.nodeLatencySamples = c.totalLatencySamples(); return m; };
-    f.bar.refresh();
-    const auto before = f.bar.latencyLabel.getText();
+    auto text = [&] { f.bar.refresh(); return formatLatency(f.bar.currentModel().latency).text; };
+    const auto before = text();
     c.setBypassed(id, true);
-    f.bar.refresh();
-    CHECK(f.bar.latencyLabel.getText() != before);
+    CHECK(text() != before);
     c.setBypassed(id, false);
-    f.bar.refresh();
-    CHECK(f.bar.latencyLabel.getText() == before);
+    CHECK(text() == before);
 }
 
 TEST_CASE("header: listen picker offers Off/On/Auto, mirrors the model silently")
@@ -247,31 +232,30 @@ TEST_CASE("header: Auto item greyed with a tooltip when the sink has no inputs")
     CHECK(f.bar.listenPicker.isItemEnabled(3));
 }
 
-TEST_CASE("header: A/B button reflects the model, fires only on user clicks, and has an accessible title")
+
+TEST_CASE("listenItemLabels: the current mode carries the status, the others only the name")
 {
-    Fix f; std::vector<bool> got;
-    f.bar.onRawCompareChanged = [&](bool on) { got.push_back(on); };
-    f.bar.setModel(f.m);
-    CHECK(f.bar.abButton.getButtonText() == "A/B: Processed");
-    CHECK(f.bar.abButton.getTitle() == "Compare with raw microphone");
-    f.m.rawCompare = true; f.bar.setModel(f.m);
-    CHECK(got.empty());
-    CHECK(f.bar.abButton.getToggleState());
-    CHECK(f.bar.abButton.getButtonText() == "A/B: Raw");
-    f.bar.abButton.setToggleState(false, juce::dontSendNotification); f.bar.abButton.onClick(); // what a click does
-    REQUIRE(got.size() == 1); CHECK_FALSE(got[0]);
-    f.m.rawCompare = false; f.bar.setModel(f.m);
-    CHECK_FALSE(f.bar.abButton.getToggleState());
-    CHECK(f.bar.abButton.getButtonText() == "A/B: Processed");
+    auto labels = [](ListenMode m, const juce::String& st, bool ok)
+    {
+        juce::StringArray out; for (auto& i : listenItemLabels(m, st, ok)) out.add(i.label); return out;
+    };
+    CHECK(labels(ListenMode::Off, "Stopped (mic released)", true) == juce::StringArray { "Off: microphone released", "On", "Auto" });
+    CHECK(labels(ListenMode::On, "Running: mic -> BlackHole 2ch, 48.0 kHz", true) == juce::StringArray { "Off", "On: running", "Auto" });
+    CHECK(labels(ListenMode::On, "Error: no microphone", true) == juce::StringArray { "Off", "On: Error: no microphone", "Auto" });
+    CHECK(labels(ListenMode::Auto, "Auto: waiting for an app to use BlackHole", true)
+          == juce::StringArray { "Off", "On", "Auto: waiting for an app to use BlackHole" });
+    CHECK(labels(ListenMode::Auto, "Auto: running (used by Zoom)", true) == juce::StringArray { "Off", "On", "Auto: running (used by Zoom)" });
+    for (auto m : { ListenMode::Off, ListenMode::On, ListenMode::Auto })
+        for (auto& i : listenItemLabels(m, "x", true)) CHECK(i.enabled);
 }
-TEST_CASE("header: R shortcut toggles A/B; other keys and modifiers are ignored")
+
+TEST_CASE("listenItemLabels: Auto unavailable is disabled and explains why")
 {
-    Fix f; std::vector<bool> got;
-    f.bar.onRawCompareChanged = [&](bool on) { got.push_back(on); };
-    f.bar.setModel(f.m);
-    CHECK(f.bar.handleShortcut(juce::KeyPress('r', juce::ModifierKeys(), 'r')));
-    REQUIRE(got.size() == 1); CHECK(got[0]);
-    CHECK_FALSE(f.bar.handleShortcut(juce::KeyPress('x', juce::ModifierKeys(), 'x')));
-    CHECK_FALSE(f.bar.handleShortcut(juce::KeyPress('r', juce::ModifierKeys::commandModifier, 'r')));
-    CHECK(got.size() == 1);
+    auto off = listenItemLabels(ListenMode::On, "Running", false);
+    CHECK(off[2].label == "Auto (needs a virtual output)");
+    CHECK_FALSE(off[2].enabled);
+    CHECK(off[0].enabled); CHECK(off[1].enabled);
+    auto cur = listenItemLabels(ListenMode::Auto, "Running", false);
+    CHECK(cur[2].label == "Auto: needs a virtual output like BlackHole, running as On");
+    CHECK_FALSE(cur[2].enabled);
 }

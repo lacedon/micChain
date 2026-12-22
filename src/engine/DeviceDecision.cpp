@@ -1,4 +1,5 @@
 #include "engine/DeviceDecision.h"
+#include <algorithm>
 namespace micchain
 {
 namespace
@@ -74,6 +75,11 @@ juce::String resolveSink(const std::vector<mac::DeviceInfo>& all, const juce::St
     for (auto& d : all) if (d.uid == preferred && preferred.isNotEmpty() && d.numOutputChannels > 0 && d.uid != micUid) return d.uid;
     for (auto& d : all) if (isBlackHole(d)) return d.uid;
     return {};
+}
+
+bool hasBlackHole(const std::vector<mac::DeviceInfo>& all)
+{
+    return std::any_of(all.begin(), all.end(), isBlackHole);
 }
 
 juce::StringArray channelPairLabels(int n)

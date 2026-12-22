@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 #include <vector>
 #include "AllocHook.h"
 #include "ChainHarness.h"
@@ -46,4 +47,29 @@ TEST_CASE("rt-safety: Engine callback makes no allocations, incl. swap/crossfade
     }
     r.e.collectGarbage();
     CHECK(r.out1[0] == r.in[0]);               // back to pass-through
+}
+TEST_CASE("rt-safety: Engine input/output meters track mic and final block, allocation-free")
+{
+    Tracking::reset();
+    Rig r(0.5f);
+    r.e.publishChain(gains({ 2.f }));
+    r.blocks(1); // adopt the chain (allocation-free too, but keep the check on the steady state)
+    {
+        allochook::NoAlloc g;
+        r.blocks(10); // past the 5 ms crossfade
+        CHECK(g.count() == 0);
+    }
+    CHECK(r.e.inputMeter().peak.load() == 0.5f);
+    CHECK(r.e.inputMeter().rms.load() == Catch::Approx(0.5f));
+    CHECK(r.e.outputMeter().peak.load() == Catch::Approx(1.f)); // after the chain
+    r.e.setRawCompare(true);
+    {
+        allochook::NoAlloc g;
+        r.blocks(10); // past the 10 ms raw crossfade
+        CHECK(g.count() == 0);
+    }
+    CHECK(r.e.outputMeter().peak.load() == Catch::Approx(0.5f)); // raw compare: output meter shows the raw mic
+    r.e.audioDeviceStopped();
+    CHECK(r.e.inputMeter().peak.load() == 0.f);
+    CHECK(r.e.outputMeter().rms.load() == 0.f);
 }
