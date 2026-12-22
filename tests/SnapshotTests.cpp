@@ -127,7 +127,9 @@ TEST_CASE("snapshot: render every body screen to PNG", "[.snapshot]")
     save(w, "18-add-chain-pressed");
     w.canvas.addButton.setState(juce::Button::buttonNormal);
 
-    // Mid-drag: tile 1 grabbed by its handle and moved 50 px down (drawn on top with the drag shadow).
+    // Mid-drag: tile 1 grabbed by its handle and moved 50 px down (drawn on top with the drag shadow); tile 2 has slid up,
+    // leaving the gap at slot 2, where the 50% landing ghost shows below the dragged tile (its lower 30 px peek out).
+    w.canvas.setAnimated(false);
     auto& t = *w.canvas.nodeTile(1);
     const auto src = juce::Desktop::getInstance().getMainMouseSource();
     auto ev = [&](juce::Point<float> pos, bool dragged)

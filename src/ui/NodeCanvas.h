@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include <memory>
 #include <vector>
 #include "engine/Meter.h"
@@ -70,6 +71,16 @@ public:
     NodeTile* sinkTile() const;                       // "Output"
     void dropTile(ChainController::EntryId, int yInList); // controller.move(id, dropIndexForY(...)) if the index differs
 
+    // Live reorder: while a tile is dragged the others slide (~120 ms) to open a gap at the slot it would land in if dropped now
+    // (the same dropIndexForY over the fixed slots that dropTile uses). Both are content (list) coordinates.
+    int dragTargetIndex() const { return dragTarget; }          // -1 when no drag is in progress
+    juce::Rectangle<int> dragGapBounds() const;                 // the target slot (tile-sized); empty when no drag
+    void setAnimated(bool a) { animated = a; }                  // false: slides jump to their end (tests, snapshots)
+    static constexpr float ghostAlpha = 0.5f; // landing ghost opacity
+    // Landing ghost: the dragged tile at ghostAlpha drawn under the tiles, sliding with the gap; empty when no drag.
+    // Equals dragGapBounds() once its slide ends (immediately if !animated).
+    juce::Rectangle<int> dragGhostBounds() const;
+
     static constexpr ChainController::EntryId sourceEntryId = -100;   // reserved id: the Input tile
     static constexpr ChainController::EntryId sinkEntryId = -101;     // reserved id: the Output tile
     static constexpr ChainController::EntryId addChainEntryId = -102; // reserved id: "+ Add Chain"
@@ -80,7 +91,7 @@ public:
     void setOutputNote(const juce::String& note) { sink->setWarning(note); } // non-empty -> Output tile warning stroke
     void setLevelMeters(const Meter* input, const Meter* output) { inMeter = input; outMeter = output; } // engine meters (may be null)
 
-    void setSelectedEntry(ChainController::EntryId); // invalidId clears; unknown id clears. Never fires onOpen.
+    void setSelectedEntry(ChainController::EntryId); // invalidId clears; unknown id clears. Never fires onOpen. Scrolls the tile into view.
     ChainController::EntryId selectedEntry() const { return selected; }
     std::function<void(ChainController::EntryId)> onOpen;
 
@@ -110,10 +121,15 @@ private:
     void select(ChainController::EntryId);            // user selection: setSelectedEntry + onOpen
     void layoutTiles();
     void layoutFooter();                              // latency view hugs its text; the help icon follows it
+    void applySelection(ChainController::EntryId);    // setSelectedEntry without scrolling (rebuilds)
     void scrollTileIntoView(const NodeTile&);
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void timerCallback() override;
     void rebuild();
+    void dragMoved(NodeTile&, int centreY);
+    int visualSlot(int index) const;                  // slot tile `index` shows in while the drag gap is open
+    void slideTo(NodeTile&, int y);                   // animate (or jump, if !animated) to y; no restart if already headed there
+    void tickSlides();
 
     ChainController& controller;
     const NodeRegistry& registry;
@@ -124,5 +140,11 @@ private:
     juce::Viewport list;
     ListContent content { *this };
     DragShadow dragShadow;
+    int dragFrom = -1, dragTarget = -1;               // dragged tile's model index and its live landing index; -1 = no drag
+    bool animated = true;
+    struct Slide { int fromY, toY; double startMs; };
+    std::map<NodeTile*, Slide> slides;                // cleared by layoutTiles (before rebuild destroys tiles)
+    Slide ghostSlide { 0, 0, 0.0 };                   // fromY/startMs of the ghost's slide to the gap (toY unused)
+    juce::TimedCallback slideTimer { [this] { tickSlides(); } };
 };
 }

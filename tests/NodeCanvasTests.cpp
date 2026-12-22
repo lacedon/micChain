@@ -22,6 +22,7 @@ struct UiFix
         canvas = std::make_unique<NodeCanvas>(c, r);
         canvas->setBounds(0, 0, 320, 720);
         canvas->resized();
+        canvas->setAnimated(false); // slides jump to their end position
     }
     std::vector<juce::String> tileNames() const
     {
@@ -213,7 +214,7 @@ TEST_CASE("canvas: dragging a tile by its handle and releasing moves it in the c
     SECTION("drag from the tile body does nothing") { dragTile(*f.canvas->tileForEntry(o[0]), 2 * pitch, { 100.f, 30.f }); CHECK(order(f) == o); }
 }
 
-TEST_CASE("canvas: while dragged, the tile follows vertically and is clamped; the others do not reflow")
+TEST_CASE("canvas: while dragged, the tile follows vertically and is clamped; the others reflow around the gap")
 {
     UiFix f;
     auto& t = *f.canvas->nodeTile(0);
@@ -226,12 +227,243 @@ TEST_CASE("canvas: while dragged, the tile follows vertically and is clamped; th
     CHECK(t.isDragging());
     CHECK(t.getX() == before[0].getX());
     CHECK(t.getY() == before[0].getY() + 90);
-    CHECK(f.canvas->nodeTile(1)->getBounds() == before[1]);
+    CHECK(f.canvas->dragTargetIndex() == 1); // centre 122 is nearest slot 1 (centre 112)
+    CHECK(f.canvas->nodeTile(1)->getBounds() == before[0]); // moved up into the vacated slot
     CHECK(f.canvas->nodeTile(2)->getBounds() == before[2]);
+    CHECK(f.canvas->dragGapBounds() == before[1]);
     t.mouseDrag(ev({ 10.f, -5000.f }, { 10.f, 30.f - 90.f }, true));
     CHECK(t.getY() == 0); // clamped to the list
+    CHECK(f.canvas->dragTargetIndex() == 0);
+    CHECK(f.canvas->nodeTile(1)->getBounds() == before[1]); // back home
     t.mouseUp(ev({ 10.f, 30.f }, { 10.f, 30.f }, true));
     CHECK_FALSE(t.isDragging());
+    CHECK(f.canvas->dragTargetIndex() == -1);
+    CHECK(f.canvas->dragGapBounds().isEmpty());
+    CHECK(boundsOf(f) == before);
+}
+
+namespace
+{
+// Drag tile t by its handle to `dy` below its start (positions relative to t, which moves). Returns the move/release event maker.
+struct HandleDrag
+{
+    NodeTile& t;
+    int startY = t.getY();
+    juce::MouseEvent ev(int dy, bool dragged) const
+    {
+        const juce::Point<float> down { 10.f, 30.f }, pos { 10.f, 30.f + (float) (startY + dy - t.getY()) };
+        return { juce::Desktop::getInstance().getMainMouseSource(), pos, {}, 0.f, 0.f, 0.f, 0.f, 0.f, &t, &t, juce::Time::getCurrentTime(),
+                 down, juce::Time::getCurrentTime(), 1, dragged };
+    }
+    void down() { t.mouseDown(ev(0, false)); }
+    void to(int dy) { t.mouseDrag(ev(dy, true)); }
+    void up() { t.mouseUp(ev(t.getY() - startY, true)); }
+};
+}
+
+TEST_CASE("canvas: live reorder opens a gap at the landing slot; the drop lands there")
+{
+    UiFix f({ "gain", "gate", "eq", "gain" });
+    const auto before = boundsOf(f);
+    const auto o = order(f);
+    HandleDrag d { *f.canvas->nodeTile(0) };
+    d.down();
+
+    SECTION("drag start: the original slot stays empty, nothing moves")
+    {
+        d.to(3);
+        CHECK(f.canvas->dragTargetIndex() == 0);
+        CHECK(f.canvas->dragGapBounds() == before[0]);
+        for (int i = 1; i < 4; ++i)
+        {
+            CHECK(f.canvas->nodeTile(i)->getBounds() == before[(size_t) i]);
+            CHECK_FALSE(f.canvas->nodeTile(i)->getBounds().intersects(before[0]));
+        }
+        d.up();
+        CHECK(order(f) == o);
+    }
+    SECTION("past node 2's centre: tiles 1 and 2 move up one pitch, tile 3 stays; release matches the target")
+    {
+        d.to(before[2].getCentreY() - before[0].getCentreY() + 10);
+        const int target = f.canvas->dragTargetIndex();
+        CHECK(target == 2);
+        CHECK(f.canvas->nodeTile(1)->getY() == before[1].getY() - 80);
+        CHECK(f.canvas->nodeTile(2)->getY() == before[2].getY() - 80);
+        CHECK(f.canvas->nodeTile(3)->getBounds() == before[3]);
+        CHECK(f.canvas->dragGapBounds() == before[2]);
+        const auto gap = f.canvas->dragGapBounds();
+        d.up();
+        CHECK(order(f) == std::vector<int> { o[1], o[2], o[0], o[3] });
+        CHECK(f.c.indexOf(o[0]) == target);
+        CHECK(f.canvas->tileForEntry(o[0])->getBounds() == gap); // settled into the gap
+        CHECK(boundsOf(f) == before);                            // every slot filled, no jump
+    }
+    SECTION("to the last slot and back to the start restores every position")
+    {
+        d.to(5000);
+        CHECK(f.canvas->dragTargetIndex() == 3);
+        for (int i = 1; i < 4; ++i) CHECK(f.canvas->nodeTile(i)->getBounds() == before[(size_t) i - 1]);
+        d.to(0);
+        CHECK(f.canvas->dragTargetIndex() == 0);
+        for (int i = 1; i < 4; ++i) CHECK(f.canvas->nodeTile(i)->getBounds() == before[(size_t) i]);
+        d.up();
+        CHECK(order(f) == o);
+        CHECK(boundsOf(f) == before);
+    }
+    SECTION("dragging the last tile up to the first slot shifts the others down")
+    {
+        d.up();
+        HandleDrag u { *f.canvas->nodeTile(3) };
+        u.down();
+        u.to(-5000);
+        CHECK(f.canvas->dragTargetIndex() == 0);
+        for (int i = 0; i < 3; ++i) CHECK(f.canvas->nodeTile(i)->getBounds() == before[(size_t) i + 1]);
+        u.up();
+        CHECK(order(f) == std::vector<int> { o[3], o[0], o[1], o[2] });
+        CHECK(boundsOf(f) == before);
+    }
+}
+
+TEST_CASE("canvas: the landing ghost exists only while dragging, sits at the gap, and is a 50% copy of the tile")
+{
+    UiFix f({ "gain", "gate", "eq" });
+    CHECK(f.canvas->dragGhostBounds().isEmpty());
+    HandleDrag d { *f.canvas->nodeTile(0) };
+    d.down();
+    CHECK(f.canvas->dragGhostBounds().isEmpty()); // pressed, not yet dragged
+    d.to(90);
+    CHECK(f.canvas->dragGhostBounds() == f.canvas->dragGapBounds());
+    d.to(5000); // clamped to the list bottom, far below the gap: the ghost is not covered
+    REQUIRE(f.canvas->dragTargetIndex() == 2);
+    const auto gap = f.canvas->dragGhostBounds();
+    CHECK(gap == f.canvas->dragGapBounds());
+    REQUIRE_FALSE(f.canvas->nodeTile(0)->getBounds().intersects(gap));
+
+    // A plain surface pixel inside the ghost (right of the meters, left of the buttons): #B6BFC1 at 50% over #929C99 ~ #A4AEAD.
+    const auto p = f.canvas->getLocalPoint(f.canvas->chainView().getViewedComponent(), gap.getPosition() + juce::Point<int> { 210, 30 });
+    const auto px = [&] { return f.canvas->createComponentSnapshot(f.canvas->getLocalBounds(), false).getPixelAt(p.x, p.y); };
+    const auto near = [](juce::Colour c, juce::uint32 argb, int tol = 3)
+    {
+        const juce::Colour e(argb);
+        return std::abs(c.getRed() - e.getRed()) <= tol && std::abs(c.getGreen() - e.getGreen()) <= tol && std::abs(c.getBlue() - e.getBlue()) <= tol;
+    };
+    const auto ghostPx = px();
+    INFO(ghostPx.toDisplayString(false));
+    CHECK(near(ghostPx, 0xffa4aead));
+
+    d.up();
+    CHECK(f.canvas->dragGhostBounds().isEmpty());
+    CHECK(f.canvas->nodeTile(2)->getBounds() == gap); // settled into the slot: the real tile covers it
+    CHECK(near(px(), theme::surface));
+}
+
+TEST_CASE("canvas: a bypassed tile's ghost is 50% of its unfaded look, not 50% of its 50% fade")
+{
+    UiFix f({ "gain", "gate", "eq" });
+    auto* t = f.canvas->nodeTile(0);
+    click(t->bypassButton());
+    REQUIRE(t->isBypassed());
+    HandleDrag d { *t };
+    d.down();
+    d.to(5000);
+    const auto gap = f.canvas->dragGhostBounds();
+    REQUIRE_FALSE(t->getBounds().intersects(gap));
+    const auto p = f.canvas->getLocalPoint(f.canvas->chainView().getViewedComponent(), gap.getPosition() + juce::Point<int> { 210, 30 });
+    const auto c = f.canvas->createComponentSnapshot(f.canvas->getLocalBounds(), false).getPixelAt(p.x, p.y);
+    INFO(c.toDisplayString(false));
+    const juce::Colour e(0xffa4aead); // same as an unbypassed tile's ghost
+    CHECK(std::abs(c.getRed() - e.getRed()) <= 3);
+    CHECK(std::abs(c.getGreen() - e.getGreen()) <= 3);
+    CHECK(std::abs(c.getBlue() - e.getBlue()) <= 3);
+    CHECK(t->isBypassed()); // the real tile is untouched
+    CHECK(t->bypassButton().getAlpha() < 0.6f);
+    d.up();
+}
+
+TEST_CASE("canvas: a model change mid-drag drops the ghost")
+{
+    UiFix f({ "gain", "gate", "eq" });
+    HandleDrag d { *f.canvas->nodeTile(0) };
+    d.down();
+    d.to(90);
+    REQUIRE_FALSE(f.canvas->dragGhostBounds().isEmpty());
+    f.c.remove(f.c.entryId(2));
+    CHECK(f.canvas->dragGhostBounds().isEmpty());
+    d.up();
+}
+
+TEST_CASE("canvas: animated ghost slides with the gap and ends on it")
+{
+    UiFix f({ "gain", "gate", "eq" });
+    f.canvas->setAnimated(true);
+    HandleDrag d { *f.canvas->nodeTile(0) };
+    d.down();
+    d.to(10);
+    CHECK(f.canvas->dragGhostBounds() == f.canvas->dragGapBounds()); // first gap: appears in place
+    const auto from = f.canvas->dragGhostBounds();
+    d.to(90);
+    CHECK(f.canvas->dragGhostBounds() == from); // slide just started
+    juce::Thread::sleep(150);
+    CHECK(f.canvas->dragGhostBounds() == f.canvas->dragGapBounds());
+    d.up();
+    CHECK(f.canvas->dragGhostBounds().isEmpty());
+}
+
+TEST_CASE("canvas: single-node drag keeps target 0")
+{
+    UiFix f({ "gain" });
+    const auto before = boundsOf(f);
+    HandleDrag d { *f.canvas->nodeTile(0) };
+    d.down();
+    d.to(300);
+    CHECK(f.canvas->dragTargetIndex() == 0);
+    d.up();
+    CHECK(boundsOf(f) == before);
+}
+
+TEST_CASE("canvas: animated slides end at the gap layout and do not restart while the target holds")
+{
+    UiFix f({ "gain", "gate", "eq" });
+    f.canvas->setAnimated(true);
+    const auto before = boundsOf(f);
+    HandleDrag d { *f.canvas->nodeTile(0) };
+    d.down();
+    d.to(90);
+    CHECK(f.canvas->nodeTile(1)->getY() == before[1].getY()); // slide started, not jumped
+    d.to(95);                                                 // same target: keeps the running slide
+    juce::Thread::sleep(150);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(80);
+    CHECK(f.canvas->nodeTile(1)->getY() == before[0].getY());
+    d.up();
+    juce::Thread::sleep(150);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(80);
+    CHECK(boundsOf(f) == before);
+}
+
+TEST_CASE("canvas: re-grabbing a tile during its drop slide cancels the slide; release lands at the shown gap")
+{
+    UiFix f({ "gain", "gate", "eq" });
+    f.canvas->setAnimated(true);
+    auto& t = *f.canvas->nodeTile(0);
+    const auto id = t.getEntryId();
+    HandleDrag d { t };
+    d.down();
+    d.to(90); // off-slot, so the drop slides it into slot 1
+    d.up();
+    REQUIRE(f.c.indexOf(id) == 1);
+    REQUIRE(f.canvas->nodeTile(1) == &t);
+    HandleDrag again { t }; // within the 120 ms slide
+    again.down();
+    again.to(80);
+    const int draggedY = t.getY();
+    const int shown = f.canvas->dragTargetIndex();
+    REQUIRE(shown == 2);
+    juce::Thread::sleep(150);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(80);
+    CHECK(t.getY() == draggedY); // the old slide neither fights the pointer nor snaps it back
+    CHECK(f.canvas->dragTargetIndex() == shown);
+    again.up();
+    CHECK(f.c.indexOf(id) == shown);
 }
 
 TEST_CASE("tile: click without drag fires onOpen with the entry id; drag does not")
@@ -402,6 +634,24 @@ TEST_CASE("canvas scroll: a dragged tile stays under the mouse when the list aut
     t.mouseUp(ev(grab + juce::Point<float> { 0.f, 5.f }, true));
 }
 
+TEST_CASE("canvas scroll: painting with a ghost while the list scrolls")
+{
+    ScrollFix f(10);
+    f.vp().setViewPosition(0, 0);
+    HandleDrag d { *f.canvas->nodeTile(2) };
+    d.down();
+    d.to(170);
+    for (int y : { 0, 60, 200, 10000 })
+    {
+        f.vp().setViewPosition(0, y);
+        d.to(170 + f.vp().getViewPositionY());
+        CHECK(f.canvas->dragGhostBounds() == f.canvas->dragGapBounds());
+        CHECK(f.canvas->createComponentSnapshot(f.canvas->getLocalBounds(), false).isValid());
+    }
+    d.up();
+    CHECK(f.canvas->dragGhostBounds().isEmpty());
+}
+
 TEST_CASE("canvas scroll: selecting a tile scrolls it into view")
 {
     ScrollFix f(10);
@@ -417,6 +667,57 @@ TEST_CASE("canvas scroll: appending a node scrolls to the new tile")
     ScrollFix f(10);
     const auto id = f.c.insert(10, "gate");
     CHECK(f.vp().getViewArea().contains(f.canvas->tileForEntry(id)->getBounds()));
+}
+
+TEST_CASE("canvas scroll: reordering keeps the scroll position, even with a selected tile out of view")
+{
+    ScrollFix f(10);
+    f.canvas->setSelectedEntry(f.c.entryId(0));
+    const int bottom = f.vp().getViewedComponent()->getHeight() - f.vp().getHeight();
+    f.vp().setViewPosition(0, bottom);
+    REQUIRE(f.vp().getViewPositionY() == bottom);
+    SECTION("drop tile 8 on slot 9")
+    {
+        const auto id = f.c.entryId(8);
+        f.canvas->dropTile(id, f.canvas->nodeTile(9)->getBounds().getCentreY() + 5);
+        REQUIRE(f.c.indexOf(id) == 9);
+    }
+    SECTION("model-driven move mid-drag")
+    {
+        HandleDrag d { *f.canvas->nodeTile(5) };
+        d.down();
+        f.c.move(f.c.entryId(8), 9);
+        CHECK(f.vp().getViewPositionY() == bottom);
+        d.up();
+    }
+    CHECK(f.vp().getViewPositionY() == bottom);
+    CHECK(f.canvas->selectedEntry() == f.c.entryId(0));
+}
+
+TEST_CASE("canvas scroll: removing a node keeps the scroll position, clamped to the shorter list")
+{
+    ScrollFix f(10);
+    f.canvas->setSelectedEntry(f.c.entryId(0));
+    const int bottom = f.vp().getViewedComponent()->getHeight() - f.vp().getHeight();
+    f.vp().setViewPosition(0, 40);
+    f.c.remove(f.c.entryId(5));
+    CHECK(f.vp().getViewPositionY() == 40); // still in range: unchanged
+    f.vp().setViewPosition(0, bottom);
+    f.c.remove(f.c.entryId(5));
+    const int newBottom = f.vp().getViewedComponent()->getHeight() - f.vp().getHeight();
+    CHECK(newBottom < bottom);
+    CHECK(f.vp().getViewPositionY() == newBottom);
+}
+
+TEST_CASE("canvas scroll: clicking a partly hidden tile scrolls it into view")
+{
+    ScrollFix f(10);
+    auto* t = f.canvas->nodeTile(9);
+    f.vp().setViewPosition(0, t->getY() + 20 - f.vp().getHeight()); // only its top 20 px show
+    REQUIRE_FALSE(f.vp().getViewArea().contains(t->getBounds()));
+    t->mouseUp(mouseEvent(*t, { 100.f, 10.f }, false));
+    CHECK(f.canvas->selectedEntry() == t->getEntryId());
+    CHECK(f.vp().getViewArea().contains(t->getBounds()));
 }
 
 TEST_CASE("canvas layout: sidebar positions for a 720 px window (REDESIGN_PLAN §3)")

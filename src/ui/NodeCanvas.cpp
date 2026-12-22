@@ -4,7 +4,24 @@
 
 namespace micchain
 {
-namespace { constexpr int sideX = 16, tileW = 288, tileH = 64, pitch = 80, listTop = 110; }
+namespace
+{
+constexpr int sideX = 16, tileW = 288, tileH = 64, pitch = 80, listTop = 110, slideMs = 120;
+juce::Rectangle<int> slotBounds(int i) { return { sideX, i * pitch, tileW, tileH }; }
+double easeOut(double startMs) // 0..1 progress of a slide started at startMs (0 = already done)
+{
+    const double p = juce::jlimit(0.0, 1.0, (juce::Time::getMillisecondCounterHiRes() - startMs) / slideMs);
+    return 1.0 - (1.0 - p) * (1.0 - p);
+}
+// Landing index for a dragged tile centred at y: nearest fixed slot (not the tiles' current, possibly sliding, bounds).
+// Shared by the live gap and the drop so they always agree.
+int landingIndex(int y, int n)
+{
+    std::vector<juce::Rectangle<int>> b;
+    for (int i = 0; i < n; ++i) b.push_back(slotBounds(i));
+    return dropIndexForY(y, b);
+}
+}
 
 int dropIndexForY(int y, const std::vector<juce::Rectangle<int>>& b)
 {
@@ -108,11 +125,82 @@ NodeTile* NodeCanvas::sinkTile() const { return sink.get(); }
 void NodeCanvas::dropTile(ChainController::EntryId id, int y)
 {
     dragShadow.setVisible(false);
-    layoutTiles(); // snap tiles to their slots: the dragged tile's own bounds sit at y and would always be "closest"
-    std::vector<juce::Rectangle<int>> b;
-    for (auto& t : tiles) b.push_back(t->getBounds());
-    const int to = dropIndexForY(y, b);
-    if (to != controller.indexOf(id)) controller.move(id, to); // broadcasts -> rebuild
+    const int to = landingIndex(y, (int) tiles.size());
+    std::map<NodeTile*, int> was; // on-screen y before the drop; tile instances survive the rebuild
+    for (auto& t : tiles) was[t.get()] = t->getY();
+    dragFrom = dragTarget = -1;
+    if (to != controller.indexOf(id)) controller.move(id, to); // broadcasts synchronously -> rebuild -> layoutTiles
+    else layoutTiles();
+    // The final layout equals the gap layout, so only the dropped tile (and slides still running) move: continue from where they were.
+    for (auto& t : tiles)
+        if (const int y = t->getY(); was.count(t.get()) && was[t.get()] != y) { t->setTopLeftPosition(sideX, was[t.get()]); slideTo(*t, y); }
+}
+
+juce::Rectangle<int> NodeCanvas::dragGapBounds() const { return dragTarget >= 0 ? slotBounds(dragTarget) : juce::Rectangle<int>(); }
+
+juce::Rectangle<int> NodeCanvas::dragGhostBounds() const
+{
+    const auto* t = nodeTile(dragFrom);
+    if (dragTarget < 0 || t == nullptr || !t->isDragging()) return {};
+    const auto gap = dragGapBounds();
+    return gap.withY(juce::roundToInt(ghostSlide.fromY + (gap.getY() - ghostSlide.fromY) * easeOut(ghostSlide.startMs)));
+}
+
+int NodeCanvas::visualSlot(int i) const
+{
+    if (dragFrom < 0) return i;
+    if (i == dragFrom) return dragTarget;
+    if (dragFrom < i && i <= dragTarget) return i - 1; // dragging down: the tiles it passed move up
+    if (dragTarget <= i && i < dragFrom) return i + 1; // dragging up: they move down
+    return i;
+}
+
+void NodeCanvas::dragMoved(NodeTile& tile, int centreY)
+{
+    if (dragFrom < 0 || nodeTile(dragFrom) != &tile)
+    {
+        for (int i = 0; i < (int) tiles.size(); ++i) if (tiles[(size_t) i].get() == &tile) dragFrom = i;
+        dragTarget = -1;
+        slides.erase(&tile); // re-grabbed mid drop slide: the pointer owns it now
+    }
+    const int to = landingIndex(centreY, (int) tiles.size());
+    if (to == dragTarget) return; // gap unchanged: leave running slides alone
+    const auto ghost = dragGhostBounds();
+    // first gap of a drag: appear in place; later: slide from where the ghost is now
+    ghostSlide = { ghost.isEmpty() ? slotBounds(to).getY() : ghost.getY(), 0,
+                   ghost.isEmpty() || !animated ? 0.0 : juce::Time::getMillisecondCounterHiRes() };
+    if (ghostSlide.startMs > 0 && !slideTimer.isTimerRunning()) slideTimer.startTimerHz(60);
+    dragTarget = to;
+    for (int i = 0; i < (int) tiles.size(); ++i)
+        if (i != dragFrom) slideTo(*tiles[(size_t) i], slotBounds(visualSlot(i)).getY());
+    content.repaint();
+}
+
+void NodeCanvas::slideTo(NodeTile& t, int y)
+{
+    auto it = slides.find(&t);
+    if (!animated || (it == slides.end() && t.getY() == y))
+    {
+        if (it != slides.end()) slides.erase(it);
+        t.setTopLeftPosition(sideX, y);
+        return;
+    }
+    if (it != slides.end() && it->second.toY == y) return;
+    slides[&t] = { t.getY(), y, juce::Time::getMillisecondCounterHiRes() };
+    if (!slideTimer.isTimerRunning()) slideTimer.startTimerHz(60);
+}
+
+void NodeCanvas::tickSlides()
+{
+    for (auto it = slides.begin(); it != slides.end();)
+    {
+        if (it->first->isDragging()) { it = slides.erase(it); continue; }
+        const double e = easeOut(it->second.startMs);
+        it->first->setTopLeftPosition(sideX, juce::roundToInt(it->second.fromY + (it->second.toY - it->second.fromY) * e));
+        it = e >= 1.0 ? slides.erase(it) : std::next(it);
+    }
+    if (slides.empty() && easeOut(ghostSlide.startMs) >= 1.0) slideTimer.stopTimer();
+    content.repaint(); // tile shadows and the ghost follow
 }
 
 void NodeCanvas::setSourceName(const juce::String& n) { source->setSubtitle(n.isEmpty() ? "No microphone" : n); }
@@ -167,12 +255,17 @@ void NodeCanvas::setPresetsEnabled(bool e)
 
 void NodeCanvas::setSelectedEntry(ChainController::EntryId id)
 {
+    applySelection(id);
+    if (auto* t = tileForEntry(selected)) scrollTileIntoView(*t);
+}
+
+void NodeCanvas::applySelection(ChainController::EntryId id)
+{
     const bool fixed = id == sourceEntryId || id == sinkEntryId || id == addChainEntryId;
     selected = fixed || tileForEntry(id) != nullptr ? id : ChainController::invalidId;
     source->setSelected(selected == sourceEntryId);
     sink->setSelected(selected == sinkEntryId);
     for (auto& t : tiles) t->setSelected(t->getEntryId() == selected);
-    if (auto* t = tileForEntry(selected)) scrollTileIntoView(*t);
 }
 
 void NodeCanvas::select(ChainController::EntryId id)
@@ -193,6 +286,7 @@ void NodeCanvas::changeListenerCallback(juce::ChangeBroadcaster*) { rebuild(); }
 void NodeCanvas::timerCallback()
 {
     for (auto& t : tiles) t->updateMeters();
+    if (const auto g = dragGhostBounds(); !g.isEmpty()) content.repaint(g); // the ghost's meters stay live
     source->setLevel(inMeter != nullptr ? meterLevelToProportion(inMeter->peak) : 0.f);
     sink->setLevel(outMeter != nullptr ? meterLevelToProportion(outMeter->peak) : 0.f);
 }
@@ -213,8 +307,9 @@ void NodeCanvas::rebuild()
             t->onBypassChanged = [this](ChainController::EntryId e, bool b) { controller.setBypassed(e, b); };
             t->onRemove = [this](ChainController::EntryId e) { controller.remove(e); };
             t->onDropped = [this](NodeTile& tile, int y) { dropTile(tile.getEntryId(), y); };
-            t->onDragMoved = [this](NodeTile& tile, int)
+            t->onDragMoved = [this](NodeTile& tile, int y)
             {
+                dragMoved(tile, y);
                 dragShadow.setBounds(tile.getBounds().expanded(12));
                 dragShadow.setVisible(true);
                 dragShadow.toFront(false);
@@ -230,11 +325,13 @@ void NodeCanvas::rebuild()
         t->updateMeters();
         next.push_back(std::move(t));
     }
+    slides.clear(); // before the old tiles go
     tiles = std::move(next); // unmatched old tiles are destroyed here
+    dragFrom = dragTarget = -1; // a model change mid-drag closes the gap; the next drag move reopens it at the new indices
     dragShadow.setVisible(false);
     layoutTiles();
     const auto before = selected;
-    setSelectedEntry(selected); // re-apply by id; clears if removed
+    applySelection(selected); // re-apply by id; clears if removed. No scroll: a reorder/remove keeps the view where it is
     if (auto* t = tileForEntry(added)) scrollTileIntoView(*t);
     if (before != selected && onOpen) onOpen(selected); // the selected node is gone: back to Home
     repaint();
@@ -245,7 +342,10 @@ void NodeCanvas::layoutTiles()
     const int n = (int) tiles.size();
     content.setSize(juce::jmax(1, list.getWidth() - list.getScrollBarThickness()),
                     juce::jmax(list.getHeight(), n > 0 ? n * pitch - (pitch - tileH) + 8 : 0)); // + room for the last shadow
-    for (int i = 0; i < n; ++i) tiles[(size_t) i]->setBounds(sideX, i * pitch, tileW, tileH);
+    slides.clear();
+    slideTimer.stopTimer();
+    for (int i = 0; i < n; ++i)
+        if (!tiles[(size_t) i]->isDragging()) tiles[(size_t) i]->setBounds(slotBounds(visualSlot(i)));
     content.repaint();
 }
 
@@ -272,6 +372,18 @@ void NodeCanvas::ListContent::paint(juce::Graphics& g)
         juce::Graphics::ScopedSaveState save(g);
         g.reduceClipRegion(outside);
         theme::drawShadow(g, r, s);
+    }
+    // Landing ghost: the dragged tile painted live (its current look minus the bypass fade, so a bypassed tile's ghost is
+    // not doubly faded: selection stroke, meters; no hover or shadow while dragging) at ghostAlpha, over the shadows and
+    // under the tiles.
+    if (const auto gb = owner.dragGhostBounds(); !gb.isEmpty())
+    {
+        juce::Graphics::ScopedSaveState save(g);
+        g.setOrigin(gb.getPosition());
+        g.reduceClipRegion(gb.withZeroOrigin());
+        g.beginTransparencyLayer(ghostAlpha);
+        owner.nodeTile(owner.dragFrom)->paintUnfaded(g);
+        g.endTransparencyLayer();
     }
 }
 

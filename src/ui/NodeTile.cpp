@@ -164,7 +164,7 @@ void NodeTile::mouseUp(const juce::MouseEvent& e)
 void NodeTile::paint(juce::Graphics& g)
 {
     const auto b = getLocalBounds().toFloat();
-    const bool faded = bypassed && tileKind == Kind::node;
+    const bool faded = bypassed && tileKind == Kind::node && !unfaded;
     if (faded && dragging) // dragged over other tiles: fade over the sidebar, not over them
     {
         g.setColour(juce::Colour(theme::sidebar));
@@ -203,6 +203,23 @@ void NodeTile::paint(juce::Graphics& g)
     if (faded) g.endTransparencyLayer();
 }
 
+void NodeTile::paintUnfaded(juce::Graphics& g)
+{
+    const juce::ScopedValueSetter<bool> noFade(unfaded, true);
+    {
+        juce::Graphics::ScopedSaveState save(g);
+        paint(g);
+    }
+    for (auto* c : getChildren())
+        if (c->isVisible())
+        {
+            juce::Graphics::ScopedSaveState save(g);
+            g.setOrigin(c->getPosition());
+            if (g.reduceClipRegion(c->getLocalBounds())) c->paintEntireComponent(g, true); // true: skip the bypass 50% alpha
+        }
+    paintOverChildren(g);
+}
+
 void NodeTile::paintOverChildren(juce::Graphics& g)
 {
     const auto b = getLocalBounds().toFloat();
@@ -214,7 +231,7 @@ void NodeTile::paintOverChildren(juce::Graphics& g)
     // Over the children so the pressed edit column cannot cover it. Bypassed: the stroke's own 50% over the sidebar (opaque,
     // so the faded fill under it does not show through), as if it were inside the tile's 50% layer.
     if (selected)
-        theme::drawSelection(g, b, theme::radius, bypassed && tileKind == Kind::node
+        theme::drawSelection(g, b, theme::radius, bypassed && tileKind == Kind::node && !unfaded
                                                       ? juce::Colour(theme::sidebar).interpolatedWith(juce::Colour(theme::select), 0.5f)
                                                       : juce::Colour(theme::select));
 }

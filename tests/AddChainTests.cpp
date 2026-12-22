@@ -166,3 +166,17 @@ TEST_CASE("Add Chain screen: a plugin item appends the plugin and opens its edit
     CHECK(w.editors.isOpen(f.c.entryId(0)));
     CHECK(w.inspector.titleText() == "MicChain: AUFilter");
 }
+
+TEST_CASE("Add Chain screen: appending to a scrolled-to-top long chain scrolls the sidebar to the new tile", "[ui][addchain]")
+{
+    ContentRig f;
+    for (int i = 0; i < 10; ++i) f.c.insert(i, "gain");
+    auto& w = f.build();
+    auto& vp = w.canvas.chainView();
+    w.select(NodeCanvas::addChainEntryId);
+    vp.setViewPosition(0, 0);
+    w.addPanel.itemButton("+ Compressor")->onClick();
+    REQUIRE(f.c.size() == 11);
+    CHECK(vp.getViewPositionY() > 0);
+    CHECK(vp.getViewArea().contains(w.canvas.tileForEntry(f.c.entryId(10))->getBounds()));
+}

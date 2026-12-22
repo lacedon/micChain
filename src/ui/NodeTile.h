@@ -81,6 +81,9 @@ public:
     void mouseExit(const juce::MouseEvent&) override { repaint(); }
     juce::MouseCursor getMouseCursor() override;
     void paint(juce::Graphics&) override;
+    // The tile as paintEntireComponent would draw it, minus the bypass fade (tile layer and children's 50% alpha); no state
+    // changes, repaints or callbacks. For the canvas's landing ghost.
+    void paintUnfaded(juce::Graphics&);
     void paintOverChildren(juce::Graphics&) override;
     void resized() override;
 
@@ -94,7 +97,7 @@ private:
     IconButton bypass { theme::Icon::checkboxOn, theme::Icon::checkboxOff }, remove { theme::Icon::remove }, edit { theme::Icon::edit, true };
     juce::Component handle; // accessibility only ("Reorder <name>"); mouse goes to the tile
     std::unique_ptr<juce::Drawable> dots = theme::icon(theme::Icon::dragHandle);
-    bool selected = false, bypassed = false, dragging = false, handleDown = false;
+    bool selected = false, bypassed = false, dragging = false, handleDown = false, unfaded = false;
     int grabY = 0; // mouse-down y within the tile
     float inLevel = 0.f, outLevel = 0.f, grLevel = 0.f;
 };
