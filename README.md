@@ -121,6 +121,8 @@ scripts/build.sh Release     # configure + build into ./build
 scripts/test.sh              # builds Debug and runs ctest (Catch2)
 ```
 
+The version comes from `git describe --tags` (e.g. `0.0.1-5-gabc123-dirty`), or `0.0.0-dev` without git. Override it with `MICCHAIN_VERSION=v1.2.3 scripts/build.sh` or `-DMICCHAIN_VERSION=v1.2.3`; release builds pass the tag.
+
 The app lands at `build/MicChain_artefacts/Release/MicChain.app` (Debug builds under `Debug/`). It is ad-hoc signed, with the scanner helper bundled.
 
 Command-line tools (in `build/micchain_<name>_artefacts/`):

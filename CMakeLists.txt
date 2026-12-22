@@ -1,7 +1,35 @@
 cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Override with -DCMAKE_OSX_ARCHITECTURES=x86_64")
-project(MicChain VERSION 0.0.1 LANGUAGES C CXX OBJCXX)
+# Version: -DMICCHAIN_VERSION, else env MICCHAIN_VERSION, else `git describe`, else 0.0.0-dev. A leading "v" is stripped.
+set(_mc_version "${MICCHAIN_VERSION}")
+unset(MICCHAIN_VERSION CACHE) # one-shot: a later configure without -D falls back to env/git instead of a stale cache value
+if(NOT _mc_version STREQUAL "")
+elseif(NOT "$ENV{MICCHAIN_VERSION}" STREQUAL "")
+    set(_mc_version "$ENV{MICCHAIN_VERSION}")
+else()
+    find_package(Git QUIET)
+    if(GIT_FOUND)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" describe --tags --always --dirty
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_VARIABLE _mc_version
+            OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _mc_git_rc ERROR_QUIET)
+        if(NOT _mc_git_rc EQUAL 0)
+            set(_mc_version "")
+        endif()
+    endif()
+    if(_mc_version STREQUAL "")
+        set(_mc_version "0.0.0-dev")
+    endif()
+endif()
+string(REGEX REPLACE "^[vV]" "" MICCHAIN_VERSION_FULL "${_mc_version}")
+if(MICCHAIN_VERSION_FULL MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)")
+    set(MICCHAIN_VERSION_NUMERIC "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}.${CMAKE_MATCH_3}")
+else()
+    set(MICCHAIN_VERSION_NUMERIC "0.0.0")
+endif()
+message(STATUS "MicChain version: ${MICCHAIN_VERSION_FULL} (numeric ${MICCHAIN_VERSION_NUMERIC})")
+
+project(MicChain VERSION ${MICCHAIN_VERSION_NUMERIC} LANGUAGES C CXX OBJCXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_OBJCXX_STANDARD 20)
@@ -38,12 +66,14 @@ target_link_libraries(micchain_core PUBLIC "-framework CoreAudio" "-framework Co
 juce_add_gui_app(MicChain
     PRODUCT_NAME "MicChain"
     BUNDLE_ID com.micchain.app
+    VERSION "${MICCHAIN_VERSION_FULL}"             # CFBundleShortVersionString
+    BUILD_VERSION "${MICCHAIN_VERSION_NUMERIC}"    # CFBundleVersion (must be numeric)
     ICON_BIG ${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/MicChain-1024.png
     ICON_SMALL ${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/MicChain-1024.png
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "MicChain processes your microphone signal in real time.")
 target_sources(MicChain PRIVATE src/app/Main.cpp src/app/MainWindow.cpp)
-target_compile_definitions(MicChain PRIVATE JUCE_APPLICATION_NAME_STRING="MicChain" JUCE_APPLICATION_VERSION_STRING="0.0.1")
+target_compile_definitions(MicChain PRIVATE JUCE_APPLICATION_NAME_STRING="MicChain" JUCE_APPLICATION_VERSION_STRING="${MICCHAIN_VERSION_FULL}")
 add_dependencies(MicChain micchain_scanner)
 # Bundle the scan helper next to the app executable (Main.cpp resolves it there); re-sign ad hoc since the bundle changed.
 add_custom_command(TARGET MicChain POST_BUILD
