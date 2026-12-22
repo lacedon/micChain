@@ -17,12 +17,13 @@ void body::drawTitle(juce::Graphics& g, const juce::String& name)
 
 namespace
 {
-void styleLabel(juce::Label& l, bool bold, juce::Colour c = juce::Colour(theme::current().ink))
+// c = nullopt: leave the text colour to the LookAndFeel, so it follows theme changes.
+void styleLabel(juce::Label& l, bool bold, std::optional<juce::Colour> c = std::nullopt)
 {
     l.setFont(theme::font(theme::fontLabel, bold));
     l.setBorderSize({});
     l.setJustificationType(juce::Justification::centredLeft);
-    l.setColour(juce::Label::textColourId, c);
+    if (c.has_value()) l.setColour(juce::Label::textColourId, *c);
     l.setAccessible(false);
 }
 // Like HeaderBar's fillBox: rebuilds the items only when a label or enabled state changed; never fires onChange.
@@ -216,7 +217,7 @@ void Inspector::showPluginMessage(const juce::String& pluginName)
     entry = ChainController::invalidId;
     clear(Mode::message);
     titleName = pluginName;
-    lines.push_back({ "External plugin. Plugin's setting will open in new window.", true, juce::Colour(theme::current().ink) });
+    lines.push_back({ "External plugin. Plugin's setting will open in new window.", true, std::nullopt });
 }
 
 void Inspector::showMissing(const juce::String& tileName, const juce::String& reason)
@@ -224,9 +225,9 @@ void Inspector::showMissing(const juce::String& tileName, const juce::String& re
     entry = ChainController::invalidId;
     clear(Mode::message);
     titleName = tileName;
-    lines.push_back({ "This plugin could not be loaded.", true, juce::Colour(theme::current().ink) });
+    lines.push_back({ "This plugin could not be loaded.", true, std::nullopt });
     if (reason.isNotEmpty()) lines.push_back({ reason, false, juce::Colour(theme::danger) });
-    lines.push_back({ "Reinstall the plugin, or remove this node. Its saved state is kept.", false, juce::Colour(theme::current().ink) });
+    lines.push_back({ "Reinstall the plugin, or remove this node. Its saved state is kept.", false, std::nullopt });
 }
 
 juce::String Inspector::messageText() const
@@ -269,7 +270,7 @@ void Inspector::paint(juce::Graphics& g)
     int y = body::firstRowY;
     for (auto& l : lines)
     {
-        g.setColour(l.colour);
+        g.setColour(l.colour.value_or(juce::Colour(theme::current().ink)));
         g.setFont(theme::font(theme::fontLabel, l.bold));
         g.drawText(l.text, body::pad, y, getWidth() - 2 * body::pad, body::rowH, juce::Justification::centredLeft, true);
         y += body::rowH;

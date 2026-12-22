@@ -68,7 +68,6 @@ AddChainPanel::AddChainPanel(const NodeRegistry& r, const juce::KnownPluginList&
     {
         l->setBorderSize({});
         l->setJustificationType(juce::Justification::centredLeft);
-        l->setColour(juce::Label::textColourId, juce::Colour(theme::current().ink));
         content.addChildComponent(*l);
     }
     heading.setFont(theme::font(theme::fontLabel, true));

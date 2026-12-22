@@ -129,3 +129,44 @@ TEST_CASE("themed UI: the meter track is drawn in the current ink")
         CHECK(near(img.getPixelAt(20, 4), p->ink));
     }
 }
+
+TEST_CASE("themed UI: the Inspector's labels are drawn in the current ink after a theme switch (not in the colour they were built with)")
+{
+    Scene s;
+    auto& c = s.build();
+    c.select(NodeCanvas::sourceEntryId); // "Microphone" / "Listening Mode" rows
+    const juce::Rectangle<int> label { 332, 64, 70, 18 };
+    for (auto* p : { &theme::light(), &theme::dark(), &theme::light() })
+    {
+        s.use(*p);
+        const auto snap = c.createComponentSnapshot(label, false);
+        int ink = 0;
+        for (int y = 0; y < snap.getHeight(); ++y)
+            for (int x = 0; x < snap.getWidth(); ++x) ink += near(snap.getPixelAt(x, y), p->ink, 6);
+        INFO((p == &theme::dark() ? "dark" : "light"));
+        CHECK(ink > 15);
+    }
+}
+
+// Hidden: renders the main window in both themes for a visual check against the issue screenshot.
+// PNGs go to $MICCHAIN_SHOTS_DIR (default /tmp/micchain-shots).
+TEST_CASE("themed UI: snapshot of both themes", "[.snapshot]")
+{
+    Scene s;
+    s.f.c.insert(0, "gain");
+    s.f.c.insert(0, "gate");
+    auto& c = s.build();
+    c.select(NodeCanvas::sourceEntryId);
+    juce::File dir(juce::SystemStats::getEnvironmentVariable("MICCHAIN_SHOTS_DIR", "/tmp/micchain-shots"));
+    dir.createDirectory();
+    for (auto [name, p] : { std::pair<const char*, const theme::Palette*> { "theme-light", &theme::light() }, { "theme-dark", &theme::dark() } })
+    {
+        s.use(*p);
+        const auto img = c.createComponentSnapshot(c.getLocalBounds(), true, 1.f);
+        auto f = dir.getChildFile(juce::String(name) + ".png");
+        f.deleteFile();
+        juce::FileOutputStream out(f);
+        REQUIRE(out.openedOk());
+        juce::PNGImageFormat().writeImageToStream(img, out);
+    }
+}
