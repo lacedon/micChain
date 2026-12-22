@@ -84,3 +84,83 @@ TEST_CASE("look and feel: enabled buttons, dropdowns and sliders get the pointin
     juce::TextButton drag; drag.setMouseCursor(juce::MouseCursor::DraggingHandCursor); // explicit cursors are kept
     CHECK(lnf.getMouseCursorFor(drag) == juce::MouseCursor::DraggingHandCursor);
 }
+
+namespace
+{
+// applyPalette also switches theme::current(); put light back so other tests see the default.
+struct RestoreLight { ~RestoreLight() { theme::setCurrent(theme::light()); } };
+bool sameRgb(juce::Colour c, juce::uint32 argb, int tol = 0)
+{
+    const juce::Colour e(argb);
+    return std::abs(c.getRed() - e.getRed()) <= tol && std::abs(c.getGreen() - e.getGreen()) <= tol && std::abs(c.getBlue() - e.getBlue()) <= tol;
+}
+}
+
+TEST_CASE("theme: current() starts as the light palette and setCurrent switches it")
+{
+    RestoreLight r;
+    CHECK(&theme::current() == &theme::light());
+    theme::setCurrent(theme::dark());
+    CHECK(&theme::current() == &theme::dark());
+}
+
+TEST_CASE("look and feel: applyPalette(dark) re-colours the widgets with the swapped surface and ink; light restores them")
+{
+    RestoreLight r;
+    MicChainLookAndFeel lnf;
+    const auto& d = theme::dark();
+    lnf.applyPalette(d);
+    CHECK(&theme::current() == &d);
+    using namespace juce;
+    CHECK(sameRgb(lnf.findColour(ResizableWindow::backgroundColourId), d.surface));
+    CHECK(sameRgb(lnf.findColour(Label::textColourId), d.ink));
+    CHECK(sameRgb(lnf.findColour(ComboBox::textColourId), d.ink));
+    CHECK(sameRgb(lnf.findColour(ComboBox::outlineColourId), d.ink));
+    CHECK(sameRgb(lnf.findColour(ComboBox::arrowColourId), d.ink));
+    CHECK(sameRgb(lnf.findColour(PopupMenu::backgroundColourId), d.surface));
+    CHECK_FALSE(lnf.findColour(PopupMenu::backgroundColourId).isOpaque()); // still translucent for the round corners
+    CHECK(sameRgb(lnf.findColour(PopupMenu::textColourId), d.ink));
+    CHECK(lnf.findColour(PopupMenu::highlightedBackgroundColourId) == Colour(d.hover));
+    CHECK(sameRgb(lnf.findColour(TextButton::textColourOffId), d.ink));
+    CHECK(lnf.findColour(TextButton::buttonOnColourId) == Colour(d.pressed));
+    CHECK(sameRgb(lnf.findColour(ToggleButton::textColourId), d.ink));
+    CHECK(sameRgb(lnf.findColour(TextEditor::backgroundColourId), d.surface));
+    CHECK(sameRgb(lnf.findColour(TextEditor::textColourId), d.ink));
+    CHECK(sameRgb(lnf.findColour(AlertWindow::backgroundColourId), d.surface));
+    CHECK(sameRgb(lnf.findColour(AlertWindow::textColourId), d.ink));
+    CHECK(sameRgb(lnf.findColour(TooltipWindow::backgroundColourId), d.ink));
+    CHECK(sameRgb(lnf.findColour(TooltipWindow::textColourId), d.surface));
+    CHECK(sameRgb(lnf.findColour(ScrollBar::thumbColourId), d.ink));
+    CHECK(sameRgb(lnf.findColour(Slider::textBoxOutlineColourId), d.ink));
+    // not themed: the yellow selection highlight
+    CHECK(sameRgb(lnf.findColour(TextEditor::highlightColourId), theme::select));
+
+    lnf.applyPalette(theme::light());
+    CHECK(&theme::current() == &theme::light());
+    CHECK(sameRgb(lnf.findColour(ResizableWindow::backgroundColourId), theme::surface));
+    CHECK(sameRgb(lnf.findColour(Label::textColourId), theme::ink));
+    CHECK(sameRgb(lnf.findColour(TooltipWindow::backgroundColourId), theme::ink));
+}
+
+TEST_CASE("look and feel: a freshly built one is the light theme")
+{
+    RestoreLight r;
+    MicChainLookAndFeel lnf;
+    CHECK(sameRgb(lnf.findColour(juce::ResizableWindow::backgroundColourId), theme::surface));
+}
+
+TEST_CASE("look and feel: drawing follows the applied palette (popup menu background pixel)")
+{
+    RestoreLight r;
+    MicChainLookAndFeel lnf;
+    auto centre = [&](const theme::Palette& p)
+    {
+        lnf.applyPalette(p);
+        juce::Image img(juce::Image::ARGB, 60, 60, true);
+        juce::Graphics g(img);
+        lnf.drawPopupMenuBackground(g, 60, 60);
+        return img.getPixelAt(30, 30);
+    };
+    CHECK(sameRgb(centre(theme::dark()), theme::dark().surface, 1));
+    CHECK(sameRgb(centre(theme::light()), theme::light().surface, 1));
+}

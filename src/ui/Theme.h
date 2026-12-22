@@ -43,6 +43,9 @@ struct Palette { juce::uint32 surface, ink, sidebar, watermark, sliderTrack, hov
 const Palette& light();
 const Palette& dark();
 const Palette& resolve(ThemeMode, bool osIsDark);
+// The palette the UI paints with (light until setCurrent). Set on the message thread; MicChainLookAndFeel::applyPalette calls it.
+const Palette& current();
+void setCurrent(const Palette&); // the palette must outlive its use: pass light() / dark() / resolve(...)
 
 constexpr float radius = 4.f;
 constexpr float fontBody = 12.f, fontLabel = 12.f, fontCta = 16.f, fontTitle = 24.f, fontWatermark = 48.f;

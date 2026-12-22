@@ -16,6 +16,10 @@ const Palette& dark()
     return p;
 }
 
+namespace { const Palette* currentPalette = &light(); }
+const Palette& current() { return *currentPalette; }
+void setCurrent(const Palette& p) { currentPalette = &p; }
+
 const Palette& resolve(ThemeMode m, bool osIsDark)
 {
     return m == ThemeMode::dark || (m == ThemeMode::automatic && osIsDark) ? dark() : light();
