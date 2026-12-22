@@ -295,6 +295,7 @@ void NodeCanvas::rebuild()
 {
     std::vector<std::unique_ptr<NodeTile>> next;
     ChainController::EntryId added = ChainController::invalidId;
+    bool anyKept = false;
     for (int i = 0; i < controller.size(); ++i)
     {
         const auto id = controller.entryId(i);
@@ -321,6 +322,7 @@ void NodeCanvas::rebuild()
             content.addAndMakeVisible(*t);
             added = id;
         }
+        else anyKept = true;
         t->setNode(controller.liveNode(id));
         t->updateMeters();
         next.push_back(std::move(t));
@@ -332,7 +334,8 @@ void NodeCanvas::rebuild()
     layoutTiles();
     const auto before = selected;
     applySelection(selected); // re-apply by id; clears if removed. No scroll: a reorder/remove keeps the view where it is
-    if (auto* t = tileForEntry(added)) scrollTileIntoView(*t);
+    if (!anyKept) list.setViewPosition(0, 0); // whole-chain load (preset, restore, default): fresh ids, start at the top
+    else if (auto* t = tileForEntry(added)) scrollTileIntoView(*t);
     if (before != selected && onOpen) onOpen(selected); // the selected node is gone: back to Home
     repaint();
 }

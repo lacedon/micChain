@@ -669,6 +669,27 @@ TEST_CASE("canvas scroll: appending a node scrolls to the new tile")
     CHECK(f.vp().getViewArea().contains(f.canvas->tileForEntry(id)->getBounds()));
 }
 
+TEST_CASE("canvas scroll: loading a whole chain starts at the top")
+{
+    ScrollFix f(10);
+    f.vp().setViewPosition(0, 200);
+    REQUIRE(f.vp().getViewPositionY() == 200);
+    std::vector<ChainController::EntrySpec> specs(10);
+    for (auto& s : specs) s.typeId = "gate";
+    REQUIRE(f.c.loadEntries(specs) == 10);
+    CHECK(f.vp().getViewPositionY() == 0);
+    f.vp().setViewPosition(0, 200);
+    f.c.loadDefault();
+    CHECK(f.vp().getViewPositionY() == 0);
+
+    ScrollFix empty(0);
+    std::vector<ChainController::EntrySpec> one(1);
+    one[0].typeId = "gain";
+    REQUIRE(empty.c.loadEntries(one) == 1);
+    CHECK(empty.vp().getViewPositionY() == 0);
+    CHECK(empty.vp().getViewArea().contains(empty.canvas->nodeTile(0)->getBounds()));
+}
+
 TEST_CASE("canvas scroll: reordering keeps the scroll position, even with a selected tile out of view")
 {
     ScrollFix f(10);
