@@ -3,6 +3,24 @@
 
 namespace micchain::theme
 {
+const Palette& light()
+{
+    static constexpr Palette p { surface, ink, sidebar, watermark, sliderTrack, hover, pressed };
+    return p;
+}
+
+const Palette& dark()
+{
+    // surface and ink swapped; sidebar = new ink @25% over new surface; the alpha tints follow the new ink.
+    static constexpr Palette p { ink, surface, 0xff495549, 0x40b6bfc1, 0x80b6bfc1, 0x1ab6bfc1, 0x33b6bfc1 };
+    return p;
+}
+
+const Palette& resolve(ThemeMode m, bool osIsDark)
+{
+    return m == ThemeMode::dark || (m == ThemeMode::automatic && osIsDark) ? dark() : light();
+}
+
 juce::Typeface::Ptr typeface(bool bold)
 {
     // Function-local statics: created on first use (after JUCE is initialised), shared by the LookAndFeel and theme::font.

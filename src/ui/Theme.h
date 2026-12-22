@@ -33,6 +33,17 @@ constexpr juce::uint32 sliderTrack = 0x80253122; // ink @50%
 constexpr juce::uint32 hover       = 0x1a253122; // ink @10%
 constexpr juce::uint32 pressed     = 0x33253122; // ink @20%
 
+// Label on the orange Add Chain button: the dark green in every theme (issue #7: buttons stay as they are).
+constexpr juce::uint32 onAccent    = 0xff253122;
+
+// The themed colours. The constants above are the light values; dark swaps surface and ink and derives the rest from the new ink.
+// accent, danger, select, meter* and onAccent are not themed.
+enum class ThemeMode { light, dark, automatic }; // automatic follows the OS appearance
+struct Palette { juce::uint32 surface, ink, sidebar, watermark, sliderTrack, hover, pressed; };
+const Palette& light();
+const Palette& dark();
+const Palette& resolve(ThemeMode, bool osIsDark);
+
 constexpr float radius = 4.f;
 constexpr float fontBody = 12.f, fontLabel = 12.f, fontCta = 16.f, fontTitle = 24.f, fontWatermark = 48.f;
 constexpr float disabledAlpha = 0.5f;
