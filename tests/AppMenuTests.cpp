@@ -179,37 +179,52 @@ TEST_CASE("app menu: unknown ids are ignored")
     CHECK(f.loginSets == 0);
 }
 
-TEST_CASE("app menu: the PopupMenu is one Settings submenu holding Theme (submenu, one tick) and Launch at Login")
+namespace
+{
+juce::StringArray labels(const juce::PopupMenu& m)
+{
+    juce::StringArray out;
+    juce::PopupMenu::MenuItemIterator it(m);
+    while (it.next()) out.add(it.getItem().text + (it.getItem().isTicked ? " [on]" : "") + (it.getItem().subMenu != nullptr ? " >" : ""));
+    return out;
+}
+juce::PopupMenu sub(const juce::PopupMenu& m, const juce::String& name)
+{
+    juce::PopupMenu::MenuItemIterator it(m);
+    while (it.next()) if (it.getItem().text == name && it.getItem().subMenu != nullptr) return *it.getItem().subMenu;
+    return {};
+}
+}
+
+TEST_CASE("app menu: the PopupMenu has Theme (submenu, one tick) and Launch at Login")
 {
     Fix f;
     f.login = true;
     f.make();
     f.menu->choose(AppMenuId::themeDark);
-    auto labels = [](const juce::PopupMenu& m)
-    {
-        juce::StringArray out;
-        juce::PopupMenu::MenuItemIterator it(m);
-        while (it.next()) out.add(it.getItem().text + (it.getItem().isTicked ? " [on]" : "") + (it.getItem().subMenu != nullptr ? " >" : ""));
-        return out;
-    };
-    auto sub = [](const juce::PopupMenu& m, const juce::String& name) -> juce::PopupMenu
-    {
-        juce::PopupMenu::MenuItemIterator it(m);
-        while (it.next()) if (it.getItem().text == name && it.getItem().subMenu != nullptr) return *it.getItem().subMenu;
-        return {};
-    };
     const auto popup = f.menu->popupMenu();
-    CHECK(labels(popup) == juce::StringArray { "Settings >" });
-    const auto settings = sub(popup, "Settings");
-    CHECK(labels(settings) == juce::StringArray { "Theme >", "Launch at Login [on]" });
-    CHECK(labels(sub(settings, "Theme")) == juce::StringArray { "Light", "Dark [on]", "Auto (match macOS)" });
+    CHECK(labels(popup) == juce::StringArray { "Theme >", "Launch at Login [on]" });
+    CHECK(labels(sub(popup, "Theme")) == juce::StringArray { "Light", "Dark [on]", "Auto (match macOS)" });
 }
 
-TEST_CASE("app menu: as a MenuBarModel it adds no menus of its own and routes selections to choose()")
+TEST_CASE("app menu: it is its own menu bar item called Settings (like Terminal's Shell), not part of the app menu")
+{
+    Fix f;
+    f.login = true;
+    f.make();
+    CHECK(f.menu->getMenuBarNames() == juce::StringArray { "Settings" });
+    CHECK(labels(f.menu->getMenuForIndex(0, "Settings")) == juce::StringArray { "Theme >", "Launch at Login [on]" });
+    CHECK(labels(f.menu->getMenuForIndex(1, "")).isEmpty()); // no other menus
+    f.menu->choose(AppMenuId::themeLight);
+    CHECK(labels(sub(f.menu->getMenuForIndex(0, "Settings"), "Theme")) == juce::StringArray { "Light [on]", "Dark", "Auto (match macOS)" }); // rebuilt on every open
+}
+
+TEST_CASE("app menu: selections in the Settings menu are routed to choose()")
 {
     Fix f;
     f.make();
-    CHECK(f.menu->getMenuBarNames().isEmpty()); // only the app menu's extra items
-    f.menu->menuItemSelected(AppMenuId::themeDark, -1);
+    f.menu->menuItemSelected(AppMenuId::themeDark, 0);
     CHECK(f.menu->themeMode() == Mode::dark);
+    f.menu->menuItemSelected(AppMenuId::login, 0);
+    CHECK(f.login);
 }

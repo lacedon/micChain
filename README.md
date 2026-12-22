@@ -17,7 +17,7 @@ Latency target: under 10 ms from mic in to virtual device out at a 64-sample buf
 - **Selectable output device and channel pair** (default BlackHole 2ch, channels 1–2).
 - **Headphone monitor** with its own level control.
 - **Presets** (whole chain, saved by name) and **autosave** of the current chain and settings in `~/Library/Application Support/MicChain`.
-- **Light and dark themes** (or follow macOS), and **launch at login**, both in the app menu. A menu bar item keeps the audio controls close. The audio keeps running when the window is closed.
+- **Light and dark themes** (or follow macOS), and **launch at login**, both in the Settings menu. A status item (top right) keeps the presets close. The audio keeps running when the window is closed.
 - **Device hot-plug and sleep/wake handling:** the audio path is rebuilt when devices change or the Mac wakes.
 - **Live latency and CPU readouts.**
 
@@ -78,10 +78,10 @@ Status (read-only), Presets (switch the current preset), Open MicChain, Quit.
 
 ### Settings
 
-The settings are under **Settings** in the app menu (the one next to the Apple menu, named after the app):
+The settings are in the **Settings** menu in the menu bar (between the app menu and the system menus, like Terminal's Shell menu):
 
-- **Settings > Theme**: Light, Dark, or Auto (match macOS). Auto follows the system appearance live. The choice is saved in `settings.xml` next to the presets.
-- **Settings > Launch at Login**: ticked while MicChain is a login item. macOS owns this setting, so it also follows changes made in System Settings.
+- **Theme**: Light, Dark, or Auto (match macOS). Auto follows the system appearance live. The choice is saved in `settings.xml` next to the presets.
+- **Launch at Login**: ticked while MicChain is a login item. macOS owns this setting, so it also follows changes made in System Settings.
 
 ### Plugins
 

@@ -6,9 +6,9 @@
 
 namespace micchain
 {
-// The app settings in the macOS app menu (next to the Apple menu), under one "Settings" item: Theme (Light / Dark / Auto) and Launch at Login. It is a
-// MenuBarModel with no menus of its own: Main.cpp installs it with setMacMainMenu(menu, &menu.popupMenu()) and re-installs on
-// onChanged, because JUCE copies the extra items (their ticks) when they are set.
+// The app's settings as a menu bar item of its own, "Settings" (like Terminal's Shell menu, next to the app menu): Theme (Light / Dark / Auto)
+// and Launch at Login. It is a MenuBarModel with one menu; Main.cpp installs it with setMacMainMenu and calls menuItemsChanged() after a
+// change. The menu is rebuilt from the current state every time it opens.
 // Everything OS-specific comes in through Hooks so the logic is testable.
 class AppMenu : public juce::MenuBarModel
 {
@@ -26,14 +26,14 @@ public:
 
     theme::ThemeMode themeMode() const { return mode; }
     std::vector<TrayItem> model() const;        // buildAppMenuModel for the current state
-    juce::PopupMenu popupMenu() const;          // the model as a PopupMenu (the extra items of the app menu)
+    juce::PopupMenu popupMenu() const;          // the model as a PopupMenu (the Settings menu)
     void choose(int id);                        // a theme item or Launch at Login; anything else is ignored
     void osAppearanceChanged();                 // call when the OS switches light/dark: re-applies if the mode is Auto
 
-    std::function<void()> onChanged;            // after any state change: refresh the installed menu
+    std::function<void()> onChanged;            // after any state change
 
-    juce::StringArray getMenuBarNames() override { return {}; }
-    juce::PopupMenu getMenuForIndex(int, const juce::String&) override { return {}; }
+    juce::StringArray getMenuBarNames() override { return { "Settings" }; }
+    juce::PopupMenu getMenuForIndex(int index, const juce::String&) override { return index == 0 ? popupMenu() : juce::PopupMenu(); }
     void menuItemSelected(int menuItemID, int) override { choose(menuItemID); }
 
 private:

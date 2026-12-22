@@ -66,7 +66,7 @@ public:
     }
 
 private:
-    // Settings live in the app menu (next to the Apple menu): Theme and Launch at Login. See AppMenu.
+    // Settings: a "Settings" menu bar item with Theme and Launch at Login. See AppMenu.
     void setupAppMenu()
     {
         micchain::AppMenu::Hooks h;
@@ -82,18 +82,11 @@ private:
         };
         h.showError = [](const juce::String& e) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "MicChain", e); };
         appMenu = std::make_unique<micchain::AppMenu>(settings, std::move(h));
-        // JUCE copies the extra items (their ticks) when they are set, so re-install after every change. Deferred: this runs inside the
-        // menu's own selection callback.
-        appMenu->onChanged = [this] { juce::MessageManager::callAsync([safe = juce::WeakReference<MicChainApp>(this)] { if (safe != nullptr) safe->installAppMenu(); }); };
+        // The Settings menu is a menu bar item of its own (next to the app menu); JUCE rebuilds it from the model when the items change.
+        appMenu->onChanged = [this] { juce::MessageManager::callAsync([safe = juce::WeakReference<MicChainApp>(this)] { if (safe != nullptr && safe->appMenu != nullptr) safe->appMenu->menuItemsChanged(); }); };
         darkModeListener.onChange = [this] { appMenu->osAppearanceChanged(); };
         juce::Desktop::getInstance().addDarkModeSettingListener(&darkModeListener);
-        installAppMenu();
-    }
-    void installAppMenu()
-    {
-        if (appMenu == nullptr) return;
-        const auto extras = appMenu->popupMenu();
-        juce::MenuBarModel::setMacMainMenu(appMenu.get(), &extras);
+        juce::MenuBarModel::setMacMainMenu(appMenu.get());
     }
     struct DarkModeListener : juce::DarkModeSettingListener
     {

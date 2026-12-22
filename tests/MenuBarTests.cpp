@@ -94,18 +94,14 @@ TEST_CASE("tray menu: Launch at Login lives in the app menu, not the tray")
     for (auto& i : buildTrayMenuModel(s)) CHECK(i.label != "Launch at Login");
 }
 
-TEST_CASE("app menu: one Settings item holds Theme and Launch at Login, so the settings are easy to find")
+TEST_CASE("app menu: the Settings menu holds Theme (a submenu) and Launch at Login")
 {
     auto m = buildAppMenuModel({ theme::ThemeMode::dark, true });
-    REQUIRE(m.size() == 1);
-    CHECK(m[0].label == "Settings");
-    CHECK(m[0].id == AppMenuId::settings);
-    CHECK(m[0].enabled);
-    REQUIRE(m[0].children.size() == 2);
-    CHECK(m[0].children[0].label == "Theme");
-    CHECK(m[0].children[0].id == AppMenuId::theme);
-    CHECK(m[0].children[1].label == "Launch at Login");
-    CHECK(m[0].children[1].id == AppMenuId::login);
+    REQUIRE(m.size() == 2);
+    CHECK(m[0].label == "Theme");
+    CHECK(m[0].id == AppMenuId::theme);
+    CHECK(m[1].label == "Launch at Login");
+    CHECK(m[1].id == AppMenuId::login);
 }
 
 TEST_CASE("app menu: Theme submenu with Light, Dark and Auto, exactly one ticked")
@@ -151,6 +147,6 @@ TEST_CASE("app menu: ids map back to theme modes")
 
 TEST_CASE("app menu: the ids do not clash with the tray's")
 {
-    for (int id : { AppMenuId::settings, AppMenuId::theme, AppMenuId::themeLight, AppMenuId::themeDark, AppMenuId::themeAuto, AppMenuId::login })
+    for (int id : { AppMenuId::theme, AppMenuId::themeLight, AppMenuId::themeDark, AppMenuId::themeAuto, AppMenuId::login })
         CHECK(id > TrayId::quit);
 }
