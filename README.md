@@ -12,7 +12,7 @@ Latency target: under 10 ms from mic in to virtual device out at a 64-sample buf
 - **Plugin hosting:** AU and VST3 effects. Plugin scanning runs in a separate helper process, so a crashing plugin can't take the app down.
 - **Visual chain** in a sidebar: drag tiles by their handle to reorder, **+ Add Chain** to append a node, the trash icon to remove. Every tile has in/out meters, and gate/compressor/limiter show gain reduction.
 - **Per-node bypass.** A bypassed node also stops adding its latency.
-- **A/B compare** with the raw mic: the **Processing is on** checkbox, `R` key, or the menu bar item.
+- **A/B compare** with the raw mic: the **Processing is on** checkbox or the `R` key.
 - **Listening mode:** *Off* releases the mic, *On* holds it, *Auto* opens the mic only while another app is reading the output device and releases it otherwise (no permanent orange mic indicator).
 - **Selectable output device and channel pair** (default BlackHole 2ch, channels 1–2).
 - **Headphone monitor** with its own level control.
@@ -74,9 +74,7 @@ Selecting the **Input** tile shows the microphone and **Listening Mode** (Off / 
 
 ### Menu bar
 
-Status, Listening Off/On/Auto, Compare (raw mic), Presets, Open MicChain, Launch at Login, Quit.
-
-![Menu bar menu](docs/screenshots/menubar-menu.png)
+Status (read-only), Presets (switch the current preset), Open MicChain, Launch at Login, Quit.
 
 ### Plugins
 

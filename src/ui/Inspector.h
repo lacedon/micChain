@@ -43,7 +43,9 @@ public:
     std::function<void(juce::String)> onMicChanged;
     std::function<void(ListenMode)> onListenModeChanged;
 
-    // Output screen (§4.5): Output, Channels, Testing output, Testing level (hidden when monitor = None), Buffer size, note.
+    // Output screen (§4.5): Output, Channels, Buffer size, a separator line, then the "Testing" group: Testing output,
+    // Testing level (hidden when monitor = None); then the note. "?" help icons after the Channels, Buffer size and
+    // Testing output labels.
     void showOutput(const HeaderBar::Model&);
     void setOutputModel(const HeaderBar::Model&); // keeps the controls in sync; never fires callbacks
     void setOutputNote(const juce::String& s);
@@ -53,6 +55,10 @@ public:
     juce::ComboBox& monitorBox() { return monPicker; }
     juce::Slider& monitorLevel() { return monSlider; }
     juce::ComboBox& bufferBox() { return bufPicker; }
+    int outputSeparatorY() const { return mode == Mode::output ? separatorY : -1; } // 1 px line at this y, -1 if none
+    theme::HelpIcon& channelHelp() { return chHelp; }
+    theme::HelpIcon& bufferHelp() { return bufHelp; }
+    theme::HelpIcon& monitorHelp() { return monHelp; }
     std::function<void(juce::String)> onSinkChanged;
     std::function<void(int)> onSinkChannelChanged; // 0-based first channel
     std::function<void(juce::String)> onMonitorChanged; // "" = None
@@ -104,6 +110,8 @@ private:
     juce::ComboBox outPicker, chPicker, monPicker, bufPicker;
     juce::Slider monSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::StringArray sinkUids, monitorUids;
+    theme::HelpIcon chHelp, bufHelp, monHelp;
+    int separatorY = -1;
     juce::Viewport vp;
     juce::Component panel;
     const NodeRegistry* registry = nullptr;

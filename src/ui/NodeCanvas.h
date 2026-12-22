@@ -53,7 +53,7 @@ public:
 };
 
 // The sidebar (REDESIGN_PLAN §3 / §5), 320 px wide, top to bottom: Input tile, "Processing is on" + Presets, the chain list
-// (vertical Viewport, tiles 64 px at an 80 px pitch), "+ Add Chain", Output tile, footer Latency / CPU.
+// (vertical Viewport, tiles 64 px at an 80 px pitch), "+ Add Chain", Output tile, footer Latency [?] / CPU.
 // Selection: exactly one of Input (sourceEntryId), a node (its entry id), Output (sinkEntryId), Add Chain (addChainEntryId) or
 // nothing (invalidId = Home). Every user selection fires onOpen(id); when the selected node is removed the selection clears and
 // onOpen(invalidId) fires (back to Home).
@@ -92,6 +92,8 @@ public:
     void setPresetsEnabled(bool);
     AddChainButton addButton;                         // click selects addChainEntryId
     KeyValueView latencyView { "Latency:", false }, cpuView { "CPU:", true }; // value red when over budget; tooltip = breakdown
+    theme::HelpIcon latencyHelp;                      // "?" right after the latency value: what latency is (latencyHelpText)
+    static juce::String latencyHelpText();
     juce::Viewport& chainView() { return list; }
 
     void paint(juce::Graphics&) override;
@@ -107,6 +109,7 @@ private:
     struct DragShadow : juce::Component { void paint(juce::Graphics&) override; };
     void select(ChainController::EntryId);            // user selection: setSelectedEntry + onOpen
     void layoutTiles();
+    void layoutFooter();                              // latency view hugs its text; the help icon follows it
     void scrollTileIntoView(const NodeTile&);
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void timerCallback() override;

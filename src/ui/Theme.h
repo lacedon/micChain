@@ -16,6 +16,7 @@
 //             theme::drawSelection (g, rect)                  2 px select inner stroke (the select @25% fill is the tile's own)
 //   Icons     theme::icon (theme::Icon::edit) -> fresh juce::Drawable from the bundled SVGs (cache it in your component),
 //             then d->drawWithin (g, area, juce::RectanglePlacement::centred, opacity).
+//             theme::HelpIcon (tip)  "?" icon component with a tooltip.
 namespace micchain::theme
 {
 constexpr juce::uint32 surface     = 0xffb6bfc1;
@@ -53,6 +54,21 @@ void drawKeyValue(juce::Graphics&, juce::Rectangle<float> area, const juce::Stri
 void drawMeterBar(juce::Graphics&, juce::Rectangle<float> area, float level01, juce::Colour fill);
 void drawSelection(juce::Graphics&, juce::Rectangle<float>, float cornerRadius = radius, juce::Colour = juce::Colour(select));
 
-enum class Icon { checkboxOn, checkboxOff, dragHandle, chevron, edit, remove };
+enum class Icon { checkboxOn, checkboxOff, dragHandle, chevron, edit, remove, question };
 std::unique_ptr<juce::Drawable> icon(Icon);
+
+// The "?" help icon (13 px, centred in its bounds) whose tooltip explains the thing next to it. Give it a 16 x 16 box
+// centred on the text line it follows.
+class HelpIcon : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    static constexpr float iconSize = 13.f;
+    static constexpr int size = 16;
+    explicit HelpIcon(const juce::String& tip = {});
+    void setTip(const juce::String&);
+    void paint(juce::Graphics&) override;
+
+private:
+    std::unique_ptr<juce::Drawable> drawable;
+};
 }

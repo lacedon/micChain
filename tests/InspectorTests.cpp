@@ -448,7 +448,7 @@ TEST_CASE("Inspector: Output rows (Testing output, Testing level, Buffer size) f
     CHECK(mon.getText() == "None");
     CHECK(buf.getText() == "128");
     CHECK_FALSE(lvl.isVisible()); // monitor = None
-    CHECK(buf.getY() == 62 + 3 * 26 + 1); // Output, Channels, Testing output, (no level) Buffer size
+    CHECK(buf.getY() == 62 + 2 * 26 + 1); // Output, Channels, Buffer size, separator, Testing output
 
     m.monitorUid = "hp"; m.bufferSize = 64; m.monitorGainDb = -30.f;
     ins.setOutputModel(m);
@@ -457,8 +457,8 @@ TEST_CASE("Inspector: Output rows (Testing output, Testing level, Buffer size) f
     CHECK(lvl.getValue() == Approx(-30.0));
     CHECK(lvl.getTextFromValue(-24.0) == "-24 dB");
     CHECK(buf.getText() == "64");
-    CHECK(lvl.getY() == 62 + 2 * 26 + 27); // dropdown -> slider: 27
-    CHECK(buf.getY() == 62 + 2 * 26 + 2 * 27 + 1);
+    CHECK(buf.getY() == 62 + 2 * 26 + 1);    // unchanged: above the separator
+    CHECK(lvl.getY() == mon.getY() - 1 + 27); // dropdown -> slider: 27
     CHECK(fired == 0); CHECK(mons.isEmpty()); CHECK(gains.empty()); CHECK(bufs.empty());
 
     mon.setSelectedItemIndex(0, juce::sendNotificationSync);
@@ -470,6 +470,40 @@ TEST_CASE("Inspector: Output rows (Testing output, Testing level, Buffer size) f
 
     m.monitorUid = ""; ins.setOutputModel(m);
     CHECK_FALSE(lvl.isVisible());
+}
+
+TEST_CASE("Inspector: Output row order, separator between the settings and the Testing group, help icons after the labels", "[ui]")
+{
+    HeaderBar::Model m;
+    m.devices = { { "u1", "Mic", 1, 0 }, { "bh", "BlackHole 2ch", 2, 2 }, { "hp", "Headphones", 0, 2 } };
+    m.micUid = "u1"; m.sinkUid = "bh"; m.monitorUid = "hp";
+    Inspector ins; ins.setSize(500, 400);
+    ins.showOutput(m);
+    auto& out = ins.outputBox(); auto& ch = ins.channelBox(); auto& buf = ins.bufferBox(); auto& mon = ins.monitorBox(); auto& lvl = ins.monitorLevel();
+    REQUIRE(lvl.isVisible());
+    CHECK(out.getY() == 63); CHECK(ch.getY() == 89); CHECK(buf.getY() == 115);
+    const int sep = ins.outputSeparatorY();
+    CHECK(sep == 62 + 2 * 26 + 20 + 12);       // 12 px below the Buffer size row
+    CHECK(buf.getBottom() < sep);
+    CHECK(mon.getY() - 1 == sep + 1 + 12);     // Testing output row 12 px below the line
+    CHECK(lvl.getY() > mon.getBottom());
+    for (auto* h : { &ins.channelHelp(), &ins.bufferHelp(), &ins.monitorHelp() })
+    {
+        CHECK(h->isVisible());
+        CHECK(h->getParentComponent() == &ins);
+        CHECK(h->getTooltip().isNotEmpty());
+        CHECK(h->getWidth() == theme::HelpIcon::size);
+        CHECK(h->getRight() < body::controlX); // between the label text and the control
+    }
+    auto rowOf = [](juce::Component& c) { return c.getBounds().getCentreY(); };
+    CHECK(std::abs(ins.channelHelp().getBounds().getCentreY() - rowOf(ch)) <= 1);
+    CHECK(std::abs(ins.bufferHelp().getBounds().getCentreY() - rowOf(buf)) <= 1);
+    CHECK(std::abs(ins.monitorHelp().getBounds().getCentreY() - rowOf(mon)) <= 1);
+    CHECK(ins.bufferHelp().getTooltip().contains("2.7 ms"));
+    CHECK(ins.monitorHelp().getTooltip().contains("Testing level"));
+    ins.setNode(nullptr);
+    CHECK(ins.outputSeparatorY() == -1);
+    CHECK(ins.channelHelp().getParentComponent() == nullptr);
 }
 
 TEST_CASE("Inspector: rows follow the design grid (label x 12, control x 128 .. right-12, from y 62, slider pitch 28, slider -> dropdown 27)")

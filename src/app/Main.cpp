@@ -65,9 +65,6 @@ private:
     micchain::TrayState trayState()
     {
         micchain::TrayState s;
-        s.mode = mode;
-        s.autoAvailable = autoOk;
-        s.rawCompare = engine.isRawCompare();
         s.status = running ? "Running" : trayStatus;
         s.presets = store.presetNames();
         s.currentPreset = currentPreset;
@@ -79,10 +76,6 @@ private:
         using namespace micchain;
         if (id == TrayId::quit) quit();
         else if (id == TrayId::open) window->showWindow();
-        else if (id == TrayId::rawCompare) engine.setRawCompare(!engine.isRawCompare());
-        else if (id == TrayId::listenOff) setMode(ListenMode::Off);
-        else if (id == TrayId::listenOn) setMode(ListenMode::On);
-        else if (id == TrayId::listenAuto) setMode(ListenMode::Auto);
         else if (id == TrayId::login)
         {
             const auto err = mac::setLoginItemEnabled(!mac::loginItemEnabled());

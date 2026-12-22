@@ -18,6 +18,34 @@ void OutlinedButton::paintButton(juce::Graphics& g, bool over, bool down)
     g.drawText(getButtonText(), getLocalBounds().withTrimmedLeft(8).withTrimmedRight(4), juce::Justification::centredLeft, true);
 }
 
+void AccentButton::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    const auto accent = juce::Colour(theme::accent);
+    const float alpha = isEnabled() ? 1.f : theme::disabledAlpha;
+    g.setColour((down ? accent.darker(0.1f) : over ? accent.brighter(0.1f) : accent).withMultipliedAlpha(alpha));
+    g.fillRoundedRectangle(getLocalBounds().toFloat(), theme::radius);
+    g.setColour(juce::Colour(theme::ink).withMultipliedAlpha(alpha));
+    g.setFont(theme::font(theme::fontLabel, true));
+    g.drawText(getButtonText(), getLocalBounds().withTrimmedLeft(8).withTrimmedRight(4), juce::Justification::centredLeft, true);
+}
+
+void AddChainPanel::Content::paint(juce::Graphics& g)
+{
+    if (owner.scan.isVisible() && owner.scan.hasShadow()) theme::drawShadow(g, owner.scan.getBounds().toFloat(), theme::ctaShadow());
+}
+
+juce::String AddChainPanel::pluginsHelpText()
+{
+    // Matches PluginScanner::defaultCandidates (AU: every component registered with macOS; VST3: JUCE's default folders)
+    // and isUsableEffect (effects only).
+    // One fact per line: paths and "N ms" never wrap (LookAndFeelTests checks every help tip fits its lines).
+    return "Scan Plugins finds AU and VST3 effects (instruments are skipped).\n"
+           "AU: every Audio Unit registered with macOS\n"
+           "VST3: /Library/Audio/Plug-Ins/VST3\n"
+           "VST3: ~/Library/Audio/Plug-Ins/VST3\n"
+           "Each plugin opens in its own editor window.";
+}
+
 void AddChainPanel::GroupButton::paintButton(juce::Graphics& g, bool over, bool)
 {
     const auto f = theme::font(theme::fontBody);
@@ -46,6 +74,8 @@ AddChainPanel::AddChainPanel(const NodeRegistry& r, const juce::KnownPluginList&
     heading.setFont(theme::font(theme::fontLabel, true));
     heading.setText("Plugins", juce::dontSendNotification);
     heading.setVisible(true);
+    help.setTip(pluginsHelpText());
+    content.addAndMakeVisible(help);
     noPlugins.setFont(theme::font(theme::fontBody));
     noPlugins.setText("No plugins found.", juce::dontSendNotification);
     scan.onClick = [this] { if (onScan) onScan(); };
@@ -123,6 +153,7 @@ void AddChainPanel::resized()
     const auto bold = theme::font(theme::fontLabel, true);
     const int headW = (int) std::ceil(juce::GlyphArrangement::getStringWidth(bold, "Plugins")) + 2;
     heading.setBounds(body::pad, y, headW, 16);
+    help.setBounds(heading.getRight() + 2, heading.getBounds().getCentreY() - theme::HelpIcon::size / 2, theme::HelpIcon::size, theme::HelpIcon::size);
     y += 17;
     if (groups.empty())
     {
@@ -133,7 +164,7 @@ void AddChainPanel::resized()
     else
     {
         const int w = scanning ? juce::jmax(64, (int) juce::GlyphArrangement::getStringWidth(bold, scan.getButtonText()) + 16) : 64;
-        scan.setBounds(heading.getRight() + 8, heading.getY() - 1, w, 18);
+        scan.setBounds(help.getRight() + 6, heading.getY() - 1, w, 18);
     }
     const auto regular = theme::font(theme::fontBody);
     for (auto& [btn, entries] : groups)
@@ -151,5 +182,6 @@ void AddChainPanel::resized()
         y = open && !entries.empty() ? iy - itemPitch + 28 : y + 22;
     }
     content.setSize(vp.getWidth(), y + 12);
+    content.repaint();
 }
 }

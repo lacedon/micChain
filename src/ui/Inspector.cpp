@@ -74,6 +74,17 @@ Inspector::Inspector()
     monSlider.setNumDecimalPlacesToDisplay(0);
     monSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 65, 20);
     monSlider.onValueChange = [this] { if (onMonitorGainChanged) onMonitorGainChanged((float) monSlider.getValue()); };
+    // One sentence per line so "1-2" and "N ms" never wrap (LookAndFeelTests checks every help tip fits its lines).
+    chHelp.setTip("The device's output channel pair MicChain writes to, e.g. 1-2.\n"
+                  "Apps reading the virtual device must use the same pair.");
+    // 2 x 64 more samples than 64: input and output buffers both count (LatencyInputs::totalMs)
+    bufHelp.setTip("Samples per audio block.\n"
+                   "64: lower latency, more CPU, higher risk of clicks.\n"
+                   "128: more stable, adds about 2.7 ms at 48 kHz\n"
+                   "(input and output buffers each add 64 samples).");
+    monHelp.setTip("Lets you hear the processed mic on headphones or speakers.\n"
+                   "It doesn't change what apps receive.\n"
+                   "Testing level sets only this volume.");
 }
 Inspector::~Inspector() { if (controller) controller->removeChangeListener(this); }
 
@@ -166,8 +177,8 @@ void Inspector::showOutput(const HeaderBar::Model& m)
     entry = ChainController::invalidId;
     clear(Mode::output);
     titleName = "Output";
-    for (auto* c : std::initializer_list<juce::Component*> { &outLabel, &outPicker, &chLabel, &chPicker, &monLabel, &monPicker,
-                                                             &levelLabel, &monSlider, &bufLabel, &bufPicker, &note })
+    for (auto* c : std::initializer_list<juce::Component*> { &outLabel, &outPicker, &chLabel, &chPicker, &chHelp, &bufLabel, &bufPicker,
+                                                             &bufHelp, &monLabel, &monPicker, &monHelp, &levelLabel, &monSlider, &note })
         addAndMakeVisible(*c);
     setOutputModel(m);
     resized();
@@ -255,6 +266,11 @@ void Inspector::paint(juce::Graphics& g)
         g.drawText(l.text, body::pad, y, getWidth() - 2 * body::pad, body::rowH, juce::Justification::centredLeft, true);
         y += body::rowH;
     }
+    if (mode == Mode::output && separatorY >= 0)
+    {
+        g.setColour(juce::Colour(theme::ink).withAlpha(0.25f));
+        g.fillRect(body::pad, separatorY, getWidth() - 2 * body::pad, 1);
+    }
 }
 
 void Inspector::resized()
@@ -292,8 +308,21 @@ void Inspector::resized()
         if (mode == Mode::input) { row(micLabel, micPicker); row(listenLabel, listenPicker); noteAt(inNote); }
         else
         {
-            row(outLabel, outPicker); row(chLabel, chPicker); row(monLabel, monPicker); row(levelLabel, monSlider); row(bufLabel, bufPicker);
+            // "?" right after the label text, centred on the row
+            auto helpAfter = [&](juce::Label& l, theme::HelpIcon& h)
+            {
+                const int textW = (int) std::ceil(juce::GlyphArrangement::getStringWidth(l.getFont(), l.getText()));
+                h.setBounds(l.getX() + textW + 3, l.getBounds().getCentreY() - theme::HelpIcon::size / 2, theme::HelpIcon::size, theme::HelpIcon::size);
+            };
+            row(outLabel, outPicker); row(chLabel, chPicker); row(bufLabel, bufPicker);
+            helpAfter(chLabel, chHelp); helpAfter(bufLabel, bufHelp);
+            separatorY = y + rowH + 12; // output settings above, the "Testing" group below; 12 px either side
+            y = separatorY + 1 + 12;
+            prev = nullptr;
+            row(monLabel, monPicker); row(levelLabel, monSlider);
+            helpAfter(monLabel, monHelp);
             noteAt(note);
+            repaint();
         }
         return;
     }

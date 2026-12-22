@@ -191,6 +191,23 @@ TEST_CASE("snapshot: preset Save dialog (AlertWindow + text editor) and a toolti
         f.deleteFile();
         juce::FileOutputStream out(f);
         juce::PNGImageFormat().writeImageToStream(img, out);
+        // the "?" help tooltips, at the size the LookAndFeel gives them
+        const std::pair<const char*, juce::String> tips[] = { { "22-tip-plugins", AddChainPanel::pluginsHelpText() },
+                                                              { "23-tip-latency", NodeCanvas::latencyHelpText() },
+                                                              { "24-tip-channels", Inspector().channelHelp().getTooltip() },
+                                                              { "25-tip-buffer", Inspector().bufferHelp().getTooltip() },
+                                                              { "26-tip-testing", Inspector().monitorHelp().getTooltip() } };
+        for (auto& [name, text] : tips)
+        {
+            const auto b = lnf.getTooltipBounds(text, {}, { 0, 0, 2000, 2000 });
+            juce::Image ti(juce::Image::ARGB, b.getWidth(), b.getHeight(), true);
+            juce::Graphics tg(ti);
+            lnf.drawTooltip(tg, text, b.getWidth(), b.getHeight());
+            auto tf = shotsDir().getChildFile(juce::String(name) + ".png");
+            tf.deleteFile();
+            juce::FileOutputStream to(tf);
+            juce::PNGImageFormat().writeImageToStream(ti, to);
+        }
     }
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }

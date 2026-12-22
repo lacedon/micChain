@@ -74,7 +74,26 @@ std::unique_ptr<juce::Drawable> icon(Icon i)
         case Icon::chevron:     return make(dropdownchevron_svg, dropdownchevron_svgSize);
         case Icon::edit:        return make(edit_svg, edit_svgSize);
         case Icon::remove:      return make(remove_svg, remove_svgSize);
+        case Icon::question:    return make(question_svg, question_svgSize);
     }
     return nullptr;
+}
+
+HelpIcon::HelpIcon(const juce::String& tip) : drawable(icon(Icon::question))
+{
+    setTitle("Help");
+    setTip(tip);
+}
+
+void HelpIcon::setTip(const juce::String& tip)
+{
+    setTooltip(tip);
+    setDescription(tip); // screen readers get the same text
+}
+
+void HelpIcon::paint(juce::Graphics& g)
+{
+    if (drawable != nullptr)
+        drawable->drawWithin(g, getLocalBounds().toFloat().withSizeKeepingCentre(iconSize, iconSize), juce::RectanglePlacement::centred, 1.f);
 }
 }

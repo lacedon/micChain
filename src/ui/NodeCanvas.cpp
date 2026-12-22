@@ -80,12 +80,13 @@ NodeCanvas::NodeCanvas(ChainController& c, const NodeRegistry& r) : controller(c
     presetsBox.setSelectedId(1, juce::dontSendNotification);
     presetsBox.setTitle("Presets");
     addButton.onClick = [this] { select(addChainEntryId); };
+    latencyHelp.setTip(latencyHelpText());
 
     list.setViewedComponent(&content, false);
     list.setScrollBarsShown(true, false); // vertical only, and only on overflow
     dragShadow.setInterceptsMouseClicks(false, false);
     content.addChildComponent(dragShadow);
-    for (auto* x : std::initializer_list<juce::Component*> { source.get(), &processingToggle, &presetsBox, &list, &addButton, sink.get(), &latencyView, &cpuView })
+    for (auto* x : std::initializer_list<juce::Component*> { source.get(), &processingToggle, &presetsBox, &list, &addButton, sink.get(), &latencyView, &latencyHelp, &cpuView })
         addAndMakeVisible(*x);
     controller.addChangeListener(this);
     rebuild();
@@ -131,6 +132,24 @@ void NodeCanvas::setModel(const HeaderBar::Model& m)
     latencyView.set(l.text, juce::Colour(l.overBudget ? theme::danger : theme::ink));
     latencyView.setTooltip(latencyBreakdown(m.latency));
     cpuView.set(formatCpu(m.cpu));
+    layoutFooter();
+}
+
+juce::String NodeCanvas::latencyHelpText()
+{
+    return "Delay from your mic to MicChain's output.\n"
+           "Under 10 ms: feels instant. Aim for this live.\n"
+           "10-20 ms: noticeable when you monitor yourself.\n"
+           "Over 20-30 ms: distracting, lip-sync drifts.\n"
+           "Hover the value for the breakdown.";
+}
+
+void NodeCanvas::layoutFooter()
+{
+    const int y = getHeight() - 24, w = (int) std::ceil(theme::keyValueWidth("Latency:", latencyView.text())) + 1;
+    latencyView.setBounds(sideX, y, juce::jmin(w, tileW / 2), 15);
+    latencyHelp.setBounds(latencyView.getRight() + 3, latencyView.getBounds().getCentreY() - theme::HelpIcon::size / 2,
+                          theme::HelpIcon::size, theme::HelpIcon::size);
 }
 
 bool NodeCanvas::handleShortcut(const juce::KeyPress& k)
@@ -273,7 +292,7 @@ void NodeCanvas::resized()
     presetsBox.setBounds(sideX + tileW - 108, 80, 108, 18);
     addButton.setBounds(sideX, h - 160, tileW, 46);
     sink->setBounds(sideX, h - 96, tileW, tileH);
-    latencyView.setBounds(sideX, h - 24, tileW / 2, 15);
+    layoutFooter();
     cpuView.setBounds(sideX + tileW / 2, h - 24, tileW / 2, 15);
     list.setBounds(0, listTop, getWidth(), juce::jmax(0, addButton.getY() - 16 - listTop));
     layoutTiles();

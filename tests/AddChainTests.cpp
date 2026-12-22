@@ -90,6 +90,44 @@ TEST_CASE("AddChainPanel: Scan states (no plugins, known, scanning, done)", "[ui
     CHECK(p.scanButton().getY() < p.groupButton("Apple")->getY());
 }
 
+TEST_CASE("AddChainPanel: Scan button is an accent CTA (fill, no border); disabled while scanning; Plugins heading has a help icon", "[ui][addchain]")
+{
+    ContentRig f;
+    AddChainPanel p(f.r, f.known);
+    p.setSize(506, 720);
+    auto pixel = [&](juce::Button& b, int x)
+    {
+        juce::Image img(juce::Image::ARGB, b.getWidth(), b.getHeight(), true);
+        juce::Graphics g(img);
+        b.paintEntireComponent(g, false);
+        return img.getPixelAt(x, b.getHeight() / 2);
+    };
+    auto& scan = p.scanButton();
+    const auto fill = pixel(scan, 4); // left padding, clear of the text
+    CHECK(fill == juce::Colour(theme::accent));
+    CHECK(pixel(scan, 0).getAlpha() == 255); // filled to the edge: no ink border
+    CHECK(pixel(scan, 0).getRed() > 200);
+    CHECK(scan.hasShadow());
+    p.setScanStatus(true, "Scanning 3/40");
+    CHECK_FALSE(scan.hasShadow());
+    CHECK(pixel(scan, 4).getAlpha() < 200); // disabled: 50%
+    // list items stay outlined: transparent inside
+    CHECK(pixel(*p.itemButton("+ Gain"), 4).getAlpha() == 0);
+
+    auto& help = p.pluginsHelp();
+    CHECK(help.isVisible());
+    CHECK(help.getTooltip() == AddChainPanel::pluginsHelpText());
+    CHECK(help.getTooltip().contains("VST3"));
+    CHECK(help.getTooltip().contains("~/Library/Audio/Plug-Ins/VST3"));
+    // after the heading, before the Rescan button, centred on the heading line
+    p.setScanStatus(false, "done");
+    f.addPlugin("AUFilter", "Apple"); p.refresh();
+    const auto head = boundsIn(p, help);
+    CHECK(head.getX() > 12 + 40);
+    CHECK(head.getRight() < boundsIn(p, scan).getX());
+    CHECK(std::abs(head.getCentreY() - (boundsIn(p, scan).getCentreY())) <= 1);
+}
+
 TEST_CASE("Add Chain screen: an item appends to the end of the chain, selects the new tile and shows its screen", "[ui][addchain]")
 {
     ContentRig f;

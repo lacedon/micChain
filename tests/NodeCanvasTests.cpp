@@ -548,6 +548,15 @@ TEST_CASE("sidebar model: tile values, Listening, processing checkbox, footer; n
     CHECK(f.canvas->latencyView.valueColour() == juce::Colour(theme::ink));
     CHECK(f.canvas->latencyView.getTooltip() == latencyBreakdown(m.latency));
     CHECK(f.canvas->cpuView.text() == "2.8%");
+    // "?" right after the latency value, clear of the right-aligned CPU, centred on the footer line
+    auto& help = f.canvas->latencyHelp;
+    CHECK(help.isVisible());
+    CHECK(help.getTooltip() == NodeCanvas::latencyHelpText());
+    CHECK(help.getTooltip().contains("10 ms"));
+    CHECK(help.getX() >= f.canvas->latencyView.getRight());
+    CHECK(help.getX() - f.canvas->latencyView.getRight() <= 4);
+    CHECK(help.getRight() + 40 < f.canvas->cpuView.getRight() - (int) theme::keyValueWidth("CPU:", "100.0%"));
+    CHECK(help.getBounds().getCentreY() == f.canvas->latencyView.getBounds().getCentreY());
     m.rawCompare = true; m.listenMode = ListenMode::Off; m.micUid = "gone";
     m.latency.nodeLatencySamples = 480; // +10 ms
     f.canvas->setModel(m);

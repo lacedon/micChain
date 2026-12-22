@@ -19,7 +19,7 @@ set(MICCHAIN_JUCE_DEFS
 juce_add_binary_data(micchain_assets HEADER_NAME MicChainAssets.h NAMESPACE MicChainAssets SOURCES
     assets/fonts/Inter-Regular.ttf assets/fonts/Inter-Bold.ttf
     assets/ui-icons/checkbox-on.svg assets/ui-icons/checkbox-off.svg assets/ui-icons/drag-handle.svg
-    assets/ui-icons/dropdown-chevron.svg assets/ui-icons/edit.svg assets/ui-icons/remove.svg)
+    assets/ui-icons/dropdown-chevron.svg assets/ui-icons/edit.svg assets/ui-icons/remove.svg assets/ui-icons/question.svg)
 
 add_library(micchain_core STATIC src/core/Placeholder.cpp src/platform/mac/AggregateDevice.mm src/platform/mac/LoginItem.mm src/platform/mac/StatusItem.mm src/platform/mac/DeviceWatcher.mm src/platform/mac/BlackHoleConsumers.mm src/engine/AutoListen.cpp src/engine/DeviceDecision.cpp src/app/MenuBar.cpp
     src/engine/Engine.cpp src/engine/Latency.cpp src/engine/Routing.cpp src/engine/DeviceSetup.cpp src/engine/Onset.cpp

@@ -5,7 +5,7 @@
 
 namespace micchain
 {
-// Outlined list button (§4.6): 1 px ink border, radius 4, 12 Bold text 8 px from the left. Also the Scan / Rescan button.
+// Outlined list button (§4.6): 1 px ink border, radius 4, 12 Bold text 8 px from the left.
 class OutlinedButton : public juce::TextButton
 {
 public:
@@ -13,9 +13,21 @@ public:
     void paintButton(juce::Graphics&, bool over, bool down) override;
 };
 
+// The Scan / Rescan action button: like "+ Add Chain" (accent fill, hover brighter, pressed darker without shadow; the
+// parent paints theme::ctaShadow), disabled (scanning) at 50% without shadow. 12 Bold text 8 px from the left, radius 4.
+class AccentButton : public juce::TextButton
+{
+public:
+    explicit AccentButton(const juce::String& text) : juce::TextButton(text) { setMouseCursor(juce::MouseCursor::PointingHandCursor); }
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+    void buttonStateChanged() override { if (auto* p = getParentComponent()) p->repaint(getBounds().expanded(8)); }
+    bool hasShadow() const { return isEnabled() && !isDown(); }
+};
+
 // Add Chain screen (REDESIGN_PLAN §4.6): "MicChain: Add Chain", one "+ <name>" button per registry built-in, a "Plugins" heading,
 // then the usable plugins (buildPluginMenuModel) in manufacturer groups that start collapsed (state kept while this panel lives).
 // No plugins -> "No plugins found." + a Scan Plugins button; plugins known -> a small Rescan button next to the heading.
+// A "?" help icon right after the heading explains where the plugins come from (pluginsHelpText).
 // The list below the title scrolls when it overflows.
 class AddChainPanel : public juce::Component
 {
@@ -29,7 +41,9 @@ public:
     OutlinedButton* itemButton(const juce::String& text) const; // "+ Gain", "+ AUFilter"; nullptr if not shown
     juce::Button* groupButton(const juce::String& manufacturer) const;
     bool isExpanded(const juce::String& manufacturer) const { return expanded.count(manufacturer) > 0; }
-    OutlinedButton& scanButton() { return scan; }
+    AccentButton& scanButton() { return scan; }
+    theme::HelpIcon& pluginsHelp() { return help; }
+    static juce::String pluginsHelpText();
     bool showsNoPlugins() const { return noPlugins.isVisible(); }
 
     void paint(juce::Graphics&) override;
@@ -49,9 +63,16 @@ private:
     std::vector<std::pair<std::unique_ptr<GroupButton>, std::vector<OutlinedButton*>>> groups;
     size_t numBuiltIns = 0;
     bool scanning = false;
+    struct Content : juce::Component
+    {
+        AddChainPanel& owner;
+        explicit Content(AddChainPanel& o) : owner(o) {}
+        void paint(juce::Graphics&) override; // the Scan button's CTA shadow
+    };
     juce::Label heading, noPlugins;
-    OutlinedButton scan { "Scan Plugins" };
+    theme::HelpIcon help;
+    AccentButton scan { "Scan Plugins" };
     juce::Viewport vp;
-    juce::Component content;
+    Content content { *this };
 };
 }
