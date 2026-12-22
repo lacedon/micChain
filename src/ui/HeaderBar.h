@@ -57,6 +57,7 @@ public:
         bool rawCompare = false;                    // A/B: raw mic instead of the processed signal
         ListenMode listenMode = ListenMode::On;
         bool autoAvailable = true;                  // false greys the "Auto" item
+        bool blackHoleInstalled = true;             // false shows the Output screen's "Install BlackHole" button
     };
     HeaderBar();
     ~HeaderBar() override;

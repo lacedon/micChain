@@ -2,6 +2,7 @@
 #include <memory>
 #include <vector>
 #include "engine/ChainController.h"
+#include "ui/AddChainPanel.h"
 #include "ui/EqCurveEditor.h"
 #include "ui/HeaderBar.h"
 #include "ui/Theme.h"
@@ -43,9 +44,9 @@ public:
     std::function<void(juce::String)> onMicChanged;
     std::function<void(ListenMode)> onListenModeChanged;
 
-    // Output screen (§4.5): Output, Channels, Buffer size, a separator line, then the "Testing" group: Testing output,
-    // Testing level (hidden when monitor = None); then the note. "?" help icons after the Channels, Buffer size and
-    // Testing output labels.
+    // Output screen (§4.5): Output, Channels, Buffer size, the note (0 px when empty), "Install BlackHole" + "?" (hidden when
+    // m.blackHoleInstalled), a separator line, then the "Testing" group: Testing output, Testing level (hidden when monitor = None).
+    // "?" help icons after the Channels, Buffer size and Testing output labels. Hidden rows take no space.
     void showOutput(const HeaderBar::Model&);
     void setOutputModel(const HeaderBar::Model&); // keeps the controls in sync; never fires callbacks
     void setOutputNote(const juce::String& s);
@@ -59,6 +60,11 @@ public:
     theme::HelpIcon& channelHelp() { return chHelp; }
     theme::HelpIcon& bufferHelp() { return bufHelp; }
     theme::HelpIcon& monitorHelp() { return monHelp; }
+    AccentButton& blackHoleButton() { return bhButton; }
+    theme::HelpIcon& blackHoleHelp() { return bhHelp; }
+    juce::Label& outputNoteLabel() { return note; }
+    static inline const juce::URL blackHoleUrl { "https://existential.audio/blackhole/" };
+    std::function<bool(const juce::URL&)> openUrl = [](const juce::URL& u) { return u.launchInDefaultBrowser(); }; // tests replace it
     std::function<void(juce::String)> onSinkChanged;
     std::function<void(int)> onSinkChannelChanged; // 0-based first channel
     std::function<void(juce::String)> onMonitorChanged; // "" = None
@@ -110,7 +116,8 @@ private:
     juce::ComboBox outPicker, chPicker, monPicker, bufPicker;
     juce::Slider monSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::StringArray sinkUids, monitorUids;
-    theme::HelpIcon chHelp, bufHelp, monHelp;
+    theme::HelpIcon chHelp, bufHelp, monHelp, bhHelp;
+    AccentButton bhButton { "Install BlackHole" };
     int separatorY = -1;
     juce::Viewport vp;
     juce::Component panel;

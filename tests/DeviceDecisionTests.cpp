@@ -176,4 +176,6 @@ TEST_CASE("autoAvailable / sinkWarning / resolveSink")
     CHECK(resolveSink(all, "A", "A") == "bh");      // no outputs
     CHECK(resolveSink(all, "hp", "hp") == "bh");    // is the mic
     CHECK(resolveSink({ micA }, "", "A").isEmpty());
+    CHECK(hasBlackHole(all));
+    CHECK_FALSE(hasBlackHole({ micA }));
 }

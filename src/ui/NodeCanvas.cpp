@@ -140,8 +140,7 @@ juce::String NodeCanvas::latencyHelpText()
     return "Delay from your mic to MicChain's output.\n"
            "Under 10 ms: feels instant. Aim for this live.\n"
            "10-20 ms: noticeable when you monitor yourself.\n"
-           "Over 20-30 ms: distracting, lip-sync drifts.\n"
-           "Hover the value for the breakdown.";
+           "Over 20-30 ms: distracting, lip-sync drifts.";
 }
 
 void NodeCanvas::layoutFooter()

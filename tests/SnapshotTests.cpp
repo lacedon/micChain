@@ -85,6 +85,14 @@ TEST_CASE("snapshot: render every body screen to PNG", "[.snapshot]")
     w.canvas.setOutputNote("Output warning");
     w.select(NodeCanvas::sinkEntryId);          save(w, "09-output-monitor-note");
 
+    s.m.blackHoleInstalled = false; s.m.sinkUid = "hp"; s.m.monitorUid = "";
+    s.apply();
+    w.inspector.setOutputNote("Output goes to a real device - watch for feedback if the mic can hear it");
+    w.select(NodeCanvas::sinkEntryId);          save(w, "09b-output-no-blackhole-note");
+    w.inspector.setOutputNote({});              save(w, "09c-output-no-blackhole");
+    s.m.blackHoleInstalled = true; s.m.sinkUid = "bh"; s.m.monitorUid = "hp";
+    s.apply();
+
     s.m.status = "Error: microphone disconnected"; s.m.listenMode = ListenMode::On;
     s.apply();
     w.select(NodeCanvas::sourceEntryId);        save(w, "10-input-error");
@@ -196,7 +204,8 @@ TEST_CASE("snapshot: preset Save dialog (AlertWindow + text editor) and a toolti
                                                               { "23-tip-latency", NodeCanvas::latencyHelpText() },
                                                               { "24-tip-channels", Inspector().channelHelp().getTooltip() },
                                                               { "25-tip-buffer", Inspector().bufferHelp().getTooltip() },
-                                                              { "26-tip-testing", Inspector().monitorHelp().getTooltip() } };
+                                                              { "26-tip-testing", Inspector().monitorHelp().getTooltip() },
+                                                              { "27-tip-blackhole", Inspector().blackHoleHelp().getTooltip() } };
         for (auto& [name, text] : tips)
         {
             const auto b = lnf.getTooltipBounds(text, {}, { 0, 0, 2000, 2000 });

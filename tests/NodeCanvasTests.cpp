@@ -553,6 +553,7 @@ TEST_CASE("sidebar model: tile values, Listening, processing checkbox, footer; n
     CHECK(help.isVisible());
     CHECK(help.getTooltip() == NodeCanvas::latencyHelpText());
     CHECK(help.getTooltip().contains("10 ms"));
+    CHECK_FALSE(help.getTooltip().contains("Hover")); // the value's own tooltip is the breakdown; no need to say so
     CHECK(help.getX() >= f.canvas->latencyView.getRight());
     CHECK(help.getX() - f.canvas->latencyView.getRight() <= 4);
     CHECK(help.getRight() + 40 < f.canvas->cpuView.getRight() - (int) theme::keyValueWidth("CPU:", "100.0%"));

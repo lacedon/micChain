@@ -201,6 +201,7 @@ private:
             m.sinkUid = currentSinkUid(m.devices);
             m.sinkChannel = sinkChannel;
             m.autoAvailable = micchain::autoAvailable(m.devices, m.sinkUid);
+            m.blackHoleInstalled = micchain::hasBlackHole(m.devices);
             m.monitorGainDb = juce::jmax(-60.f, monitorDb);
             m.bufferSize = bufferSize;
             m.latency = lat;

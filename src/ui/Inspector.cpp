@@ -85,6 +85,11 @@ Inspector::Inspector()
     monHelp.setTip("Lets you hear the processed mic on headphones or speakers.\n"
                    "It doesn't change what apps receive.\n"
                    "Testing level sets only this volume.");
+    bhHelp.setTip("BlackHole is a free virtual audio device.\n"
+                  "MicChain sends the processed mic to it.\n"
+                  "In Zoom, Teams or OBS, pick \"BlackHole 2ch\" as the microphone.\n"
+                  "Or in Terminal: brew install blackhole-2ch");
+    bhButton.onClick = [this] { if (openUrl) openUrl(blackHoleUrl); };
 }
 Inspector::~Inspector() { if (controller) controller->removeChangeListener(this); }
 
@@ -178,7 +183,7 @@ void Inspector::showOutput(const HeaderBar::Model& m)
     clear(Mode::output);
     titleName = "Output";
     for (auto* c : std::initializer_list<juce::Component*> { &outLabel, &outPicker, &chLabel, &chPicker, &chHelp, &bufLabel, &bufPicker,
-                                                             &bufHelp, &monLabel, &monPicker, &monHelp, &levelLabel, &monSlider, &note })
+                                                             &bufHelp, &note, &bhButton, &bhHelp, &monLabel, &monPicker, &monHelp, &levelLabel, &monSlider })
         addAndMakeVisible(*c);
     setOutputModel(m);
     resized();
@@ -193,7 +198,11 @@ void Inspector::setOutputModel(const HeaderBar::Model& m)
     monSlider.setValue(m.monitorGainDb, juce::dontSendNotification);
     bufPicker.setSelectedId(m.bufferSize == 128 ? 2 : 1, juce::dontSendNotification);
     const bool level = monPicker.getSelectedItemIndex() > 0; // item 0 = None
-    if (level != monSlider.isVisible()) { levelLabel.setVisible(level); monSlider.setVisible(level); resized(); }
+    const bool install = !m.blackHoleInstalled;
+    if (level == monSlider.isVisible() && install == bhButton.isVisible()) return;
+    levelLabel.setVisible(level); monSlider.setVisible(level);
+    bhButton.setVisible(install); bhHelp.setVisible(install);
+    resized();
 }
 
 void Inspector::setOutputNote(const juce::String& s)
@@ -266,6 +275,7 @@ void Inspector::paint(juce::Graphics& g)
         g.drawText(l.text, body::pad, y, getWidth() - 2 * body::pad, body::rowH, juce::Justification::centredLeft, true);
         y += body::rowH;
     }
+    if (mode == Mode::output && bhButton.isVisible() && bhButton.hasShadow()) theme::drawShadow(g, bhButton.getBounds().toFloat(), theme::ctaShadow());
     if (mode == Mode::output && separatorY >= 0)
     {
         g.setColour(juce::Colour(theme::ink).withAlpha(0.25f));
@@ -316,12 +326,20 @@ void Inspector::resized()
             };
             row(outLabel, outPicker); row(chLabel, chPicker); row(bufLabel, bufPicker);
             helpAfter(chLabel, chHelp); helpAfter(bufLabel, bufHelp);
-            separatorY = y + rowH + 12; // output settings above, the "Testing" group below; 12 px either side
+            noteAt(note);
+            int bottom = note.getHeight() > 0 ? note.getBottom() : y + rowH;
+            if (bhButton.isVisible())
+            {
+                bhButton.setBounds(pad, bottom + rowGap, 172, 23); // Scan Plugins size
+                bhHelp.setBounds(bhButton.getRight() + 6, bhButton.getBounds().getCentreY() - theme::HelpIcon::size / 2,
+                                 theme::HelpIcon::size, theme::HelpIcon::size);
+                bottom = bhButton.getBottom();
+            }
+            separatorY = bottom + 12; // output settings above, the "Testing" group below; 12 px either side
             y = separatorY + 1 + 12;
             prev = nullptr;
             row(monLabel, monPicker); row(levelLabel, monSlider);
             helpAfter(monLabel, monHelp);
-            noteAt(note);
             repaint();
         }
         return;

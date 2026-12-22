@@ -56,7 +56,8 @@ TEST_CASE("look and feel: every help tooltip keeps its explicit lines (paths and
     micchain::MicChainLookAndFeel lnf;
     micchain::Inspector ins;
     const juce::String tips[] = { micchain::AddChainPanel::pluginsHelpText(), micchain::NodeCanvas::latencyHelpText(),
-                                  ins.channelHelp().getTooltip(), ins.bufferHelp().getTooltip(), ins.monitorHelp().getTooltip() };
+                                  ins.channelHelp().getTooltip(), ins.bufferHelp().getTooltip(), ins.monitorHelp().getTooltip(),
+                                  ins.blackHoleHelp().getTooltip() };
     const int lineH = lnf.getTooltipBounds("X", {}, { 0, 0, 2000, 2000 }).getHeight() - 8;
     for (auto& t : tips)
     {

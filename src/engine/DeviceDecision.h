@@ -42,6 +42,8 @@ bool autoAvailable(const std::vector<mac::DeviceInfo>& all, const juce::String& 
 juce::String sinkWarning(const std::vector<mac::DeviceInfo>& all, const juce::String& sinkUid, bool bluetooth);
 // The sink decideDevices would pick ignoring mic fallback: preferred if output-capable and not the mic, else first "BlackHole", else "".
 juce::String resolveSink(const std::vector<mac::DeviceInfo>& all, const juce::String& preferred, const juce::String& micUid);
+// True when a device named "BlackHole" exists (same test the sink fallback uses); drives the Output screen's Install BlackHole button.
+bool hasBlackHole(const std::vector<mac::DeviceInfo>& all);
 // {"1-2","3-4",...}; an odd last channel is labelled alone ("5").
 juce::StringArray channelPairLabels(int numOutputChannels);
 }

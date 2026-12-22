@@ -506,6 +506,64 @@ TEST_CASE("Inspector: Output row order, separator between the settings and the T
     CHECK(ins.channelHelp().getParentComponent() == nullptr);
 }
 
+TEST_CASE("Inspector: Output note and Install BlackHole sit between the output block and the separator; hidden ones take no space", "[ui]")
+{
+    HeaderBar::Model m;
+    m.devices = { { "u1", "Mic", 1, 0 }, { "spk", "Speakers", 0, 2 } };
+    m.micUid = "u1"; m.sinkUid = "spk"; m.blackHoleInstalled = false;
+    Inspector ins; ins.setSize(500, 400);
+    juce::Array<juce::URL> opened;
+    ins.openUrl = [&](const juce::URL& u) { opened.add(u); return true; };
+    int fired = 0;
+    ins.onSinkChanged = [&](juce::String) { ++fired; };
+    ins.onSinkChannelChanged = [&](int) { ++fired; };
+    ins.onMonitorChanged = [&](juce::String) { ++fired; };
+    ins.onBufferSizeChanged = [&](int) { ++fired; };
+    ins.showOutput(m);
+    auto& buf = ins.bufferBox(); auto& mon = ins.monitorBox(); auto& bh = ins.blackHoleButton(); auto& help = ins.blackHoleHelp();
+    auto& note = ins.outputNoteLabel();
+
+    // no note: Buffer size -> button -> separator -> Testing group
+    REQUIRE(bh.isVisible()); REQUIRE(help.isVisible());
+    CHECK(bh.getButtonText() == "Install BlackHole");
+    CHECK(note.getHeight() == 0);
+    CHECK(bh.getX() == body::pad);
+    CHECK(bh.getWidth() == 172); CHECK(bh.getHeight() == 23); // Scan Plugins size
+    CHECK(bh.getY() == buf.getBottom() + 9);
+    CHECK(help.getX() == bh.getRight() + 6);
+    CHECK(std::abs(help.getBounds().getCentreY() - bh.getBounds().getCentreY()) <= 1);
+    CHECK(help.getTooltip().contains("BlackHole 2ch"));
+    CHECK(ins.outputSeparatorY() == bh.getBottom() + 12);
+    CHECK(mon.getY() - 1 == ins.outputSeparatorY() + 1 + 12);
+
+    // note: Buffer size -> note -> button -> separator, no overlaps
+    ins.setOutputNote("Line one\nLine two");
+    CHECK(note.getHeight() == 2 * 16 + 2);
+    CHECK(note.getY() == buf.getBottom() + 8);
+    CHECK(bh.getY() == note.getBottom() + 8);
+    CHECK(ins.outputSeparatorY() == bh.getBottom() + 12);
+    CHECK(mon.getY() > ins.outputSeparatorY());
+
+    // click -> the injected launcher gets the official page
+    bh.onClick(); // sync, unlike triggerClick()
+    REQUIRE(opened.size() == 1);
+    CHECK(opened[0].toString(false) == "https://existential.audio/blackhole/");
+
+    // BlackHole appears (live refresh): button + "?" hide, the separator moves up to the note; no callbacks
+    m.devices.push_back({ "bh", "BlackHole 2ch", 2, 2 }); m.blackHoleInstalled = true;
+    ins.setOutputModel(m);
+    CHECK_FALSE(bh.isVisible()); CHECK_FALSE(help.isVisible());
+    CHECK(ins.outputSeparatorY() == note.getBottom() + 12);
+    ins.setOutputNote({});
+    CHECK(note.getHeight() == 0);
+    CHECK(ins.outputSeparatorY() == buf.getY() - 1 + body::rowH + 12); // same as the plain layout
+    m.blackHoleInstalled = false;
+    ins.setOutputModel(m);
+    CHECK(bh.isVisible()); CHECK(help.isVisible());
+    CHECK(ins.outputSeparatorY() == bh.getBottom() + 12);
+    CHECK(fired == 0);
+}
+
 TEST_CASE("Inspector: rows follow the design grid (label x 12, control x 128 .. right-12, from y 62, slider pitch 28, slider -> dropdown 27)")
 {
     Fix f; f.c.insert(0, "compressor");
