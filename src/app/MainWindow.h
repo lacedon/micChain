@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "app/AppVersion.h"
 #include "persistence/ChainSerializer.h"
 #include "persistence/PresetStore.h"
 #include "engine/PlaceholderNode.h"
@@ -52,6 +53,7 @@ public:
     struct Content : juce::Component
     {
         static constexpr int sidebarW = 320;
+        static constexpr int versionStripH = 30; // body bottom strip that holds the version label (y = h - 24)
         Content(micchain::ChainController& c, const micchain::NodeRegistry& r, micchain::PresetStore& s,
                 juce::KnownPluginList& k, micchain::PluginScanner& sc, juce::File xml, bool showEditorWindows = true)
             : controller(c), store(s), canvas(c, r), addPanel(r, k), editors(c, showEditorWindows), scanJob(k, sc, xml)
@@ -75,6 +77,7 @@ public:
             inspector.setController(&c);
             inspector.setRegistry(&r);
             addChildComponent(addPanel);
+            addAndMakeVisible(version); // added last: stays above every body screen
             tooltips.setOpaque(false); // TooltipWindow forces opaque; the LookAndFeel paints radius-4 corners that must stay clear
         }
         // Sidebar + the shown body screen follow the model hub's model. Never fires a callback.
@@ -138,9 +141,26 @@ public:
         {
             auto b = getLocalBounds();
             canvas.setBounds(b.removeFromLeft(sidebarW));
+            b.removeFromBottom(versionStripH); // scrolled body content (and scrollbars) end 6 px above the version label
             inspector.setBounds(b);
             addPanel.setBounds(b);
+            // bottom-right, body's 12 px padding, on the sidebar footer's line (NodeCanvas::layoutFooter: y = h - 24, h 15)
+            const int w = (int) std::ceil(juce::GlyphArrangement::getStringWidth(version.font, version.text)) + 1;
+            version.setBounds(getWidth() - 12 - w, getHeight() - 24, w, 15);
         }
+        // The app version, ink @25% like the Home watermark, 12 Regular like the footer's values. Click-through.
+        struct VersionLabel : juce::Component
+        {
+            VersionLabel() { setInterceptsMouseClicks(false, false); }
+            void paint(juce::Graphics& g) override
+            {
+                g.setColour(juce::Colour(micchain::theme::watermark));
+                g.setFont(font);
+                g.drawText(text, getLocalBounds().toFloat(), juce::Justification::centredRight, false);
+            }
+            const juce::String text = micchain::appVersionLabel();
+            const juce::Font font = micchain::theme::font(micchain::theme::fontBody);
+        } version;
         void showMenu()
         {
             juce::PopupMenu m;

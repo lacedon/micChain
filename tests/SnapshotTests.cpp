@@ -78,6 +78,9 @@ TEST_CASE("snapshot: render every body screen to PNG", "[.snapshot]")
     w.select(gain);                             save(w, "07-edit-gain");
     const auto eq = f.c.insert(f.c.size(), "eq");
     w.select(eq);                               save(w, "08-edit-eq");
+    for (auto* k : w.inspector.getChildren())  // rows scrolled to the bottom: the last row ends above the version label
+        if (auto* vp = dynamic_cast<juce::Viewport*>(k); vp != nullptr && vp->isVisible()) vp->setViewPosition(0, 100000);
+    save(w, "08b-edit-eq-scrolled");
 
     s.m.monitorUid = "hp"; s.m.monitorGainDb = -24.f;
     s.apply();

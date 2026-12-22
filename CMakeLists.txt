@@ -104,5 +104,9 @@ add_executable(micchain_tests tests/SmokeTests.cpp tests/AggregateDeviceTests.cp
 target_link_libraries(micchain_tests PRIVATE micchain_core Catch2::Catch2)
 add_dependencies(micchain_tests micchain_scanner)
 target_compile_definitions(micchain_tests PRIVATE MICCHAIN_SCANNER_PATH="$<TARGET_FILE:micchain_scanner>")
+# same version define as the app (appVersionLabel), taken from the MicChain target so the two never diverge
+get_target_property(MICCHAIN_APP_DEFS MicChain COMPILE_DEFINITIONS)
+list(FILTER MICCHAIN_APP_DEFS INCLUDE REGEX "^JUCE_APPLICATION_VERSION_STRING=")
+target_compile_definitions(micchain_tests PRIVATE ${MICCHAIN_APP_DEFS})
 include(Catch)
 catch_discover_tests(micchain_tests)
