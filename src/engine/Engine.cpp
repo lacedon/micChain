@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 namespace micchain
 {
 void Engine::setRouting(int inputChannel, std::vector<int> outputChannels)
@@ -55,7 +56,9 @@ bool Engine::retire(Chain* c) noexcept
 
 void Engine::collectGarbage()
 {
+    if (holds > 0) return;
     for (auto& g : graveyard) delete g.exchange(nullptr);
+    const auto dead = std::exchange(superseded, {}); // moved out first: a node's destructor may run a message loop and get here again
 }
 
 void Engine::publishChain(std::unique_ptr<Chain> chain)
@@ -65,8 +68,8 @@ void Engine::publishChain(std::unique_ptr<Chain> chain)
     if (chain == nullptr) chain = std::make_unique<Chain>(std::vector<std::unique_ptr<NodeBase>> {});
     chain->prepare(sr, maxBlock);
     // A chain the audio thread never adopted is superseded; the exchange guarantees exactly one side owns it.
-    // Retire it rather than free it: with audio stopped it is the chain the UI still points into until it is notified.
-    if (Chain* old = pending.exchange(chain.release()); old != nullptr && !retire(old)) delete old; // full: unreachable, just collected
+    // Keep it rather than free it: with audio stopped it is the chain the UI still points into until it is notified.
+    if (Chain* old = pending.exchange(chain.release())) superseded.emplace_back(old);
 }
 
 void Engine::audioDeviceAboutToStart(juce::AudioIODevice* d)

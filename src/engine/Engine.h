@@ -34,11 +34,20 @@ public:
     // from the previous chain (or dry input) to this one; the old chain goes to a fixed-capacity lock-free graveyard
     // only after the crossfade completes, and is freed solely by collectGarbage() on the message thread.
     // Never fails: the graveyard is fixed-size, so publishChain first collects garbage; if the audio thread still
-    // can't retire a chain (graveyard full) it keeps it and defers adopting new chains until there is room.
-    // A chain superseded before the audio thread adopted it also goes to the graveyard, so nodes of the previous chain
-    // stay valid until the next publishChain() or collectGarbage().
+    // can't retire a chain (graveyard full, possible during a long GarbageHold) it keeps it and defers adopting new
+    // chains until there is room.
+    // A chain superseded before the audio thread adopted it is kept in a message-thread list, so nodes of the previous
+    // chain stay valid until the next publishChain() or collectGarbage() made while no GarbageHold exists.
     void publishChain(std::unique_ptr<Chain> chain);
-    void collectGarbage();            // message thread: frees retired chains
+    void collectGarbage();            // message thread: frees retired chains; does nothing while a GarbageHold exists
+    // Message thread, nestable. Frees what is already retired, then keeps every chain replaced during its lifetime alive.
+    struct GarbageHold
+    {
+        explicit GarbageHold(Engine& en) : e(en) { e.collectGarbage(); ++e.holds; }
+        ~GarbageHold() { --e.holds; }
+        Engine& e;
+        JUCE_DECLARE_NON_COPYABLE(GarbageHold)
+    };
     int crossfadeSamples() const;     // round(0.005 * sampleRate)
 
     Engine();
@@ -69,7 +78,10 @@ private:
 
     static constexpr size_t graveyardSize = 64;
     // Ownership: a Chain* lives in exactly one of: pending (message->audio), current/fading/stuck (audio thread only),
-    // graveyard (audio/message->message). Hand-offs are atomic exchanges, so there is never a shared owner.
+    // graveyard (audio->message), superseded (message thread only). Hand-offs between threads are atomic exchanges,
+    // so there is never a shared owner.
+    std::vector<std::unique_ptr<Chain>> superseded; // message thread: chains the audio thread never adopted
+    int holds = 0;                                  // message thread: number of GarbageHolds
     std::atomic<Chain*> pending { nullptr };
     std::array<std::atomic<Chain*>, graveyardSize> graveyard {};
     Chain* current = nullptr;   // audio thread
@@ -81,7 +93,7 @@ private:
     int maxBlock = 512;
     std::vector<float> work, oldWork; // preallocated in prepare()
 
-    bool retire(Chain* c) noexcept;   // any thread, lock-free; false if graveyard full
+    bool retire(Chain* c) noexcept;   // audio thread, lock-free; false if graveyard full
     void processChunk(const float* in, float* dst, int n) noexcept;
 };
 }

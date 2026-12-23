@@ -271,3 +271,42 @@ TEST_CASE("controller: with audio stopped the replaced nodes outlive the change 
     SECTION("loadDefault") { f.c.loadDefault(); CHECK(l.live == before + 5); }
     f.c.removeChangeListener(&l);
 }
+
+TEST_CASE("controller: garbage collected during a notification frees nothing until every listener was told")
+{
+    struct First : juce::ChangeListener // stands for a plugin editor whose nested message loop runs the app's timer
+    {
+        std::function<void()> f;
+        void changeListenerCallback(juce::ChangeBroadcaster*) override { if (auto g = std::exchange(f, nullptr)) g(); }
+    } first;
+    struct Last : juce::ChangeListener
+    {
+        int live = 0;
+        void changeListenerCallback(juce::ChangeBroadcaster*) override { live = Tracking::live; }
+    } last;
+    Tracking::reset();
+    Fix f;
+    for (auto id : { "gain", "gate" }) f.r.registerNode(id, id, [] { return std::make_unique<test::GainNode>(1.f); });
+    const auto a = f.c.insert(0, "gain");
+    f.c.insert(1, "gate");
+    const bool running = GENERATE(false, true);
+    if (running) f.rig.blocks(6);
+    f.rig.e.collectGarbage();
+    REQUIRE(Tracking::live == 2);
+    f.c.addChangeListener(&first);
+    f.c.addChangeListener(&last);
+    const auto collect = [&] { if (running) f.rig.blocks(12); f.rig.e.collectGarbage(); };
+    SECTION("move") { first.f = collect; f.c.move(a, 1); CHECK(last.live == 4); }
+    SECTION("loadEntries") { first.f = collect; f.c.loadEntries({ { "gain", false, {} } }); CHECK(last.live == 3); }
+    SECTION("edits made inside the notification")
+    {
+        first.f = [&] { for (int i = 0; i < 100; ++i) { f.c.move(a, i % 2); collect(); } }; // more than the graveyard holds
+        f.c.move(a, 1);
+        CHECK(last.live == 2 + 2 + 200);
+    }
+    f.c.removeChangeListener(&first);
+    f.c.removeChangeListener(&last);
+    for (int i = 0; i < 3; ++i) collect(); // normal collection resumes; a full graveyard needs more than one round
+    CHECK(Tracking::live == f.c.size());
+    CHECK(Tracking::destroyedElsewhere == 0);
+}

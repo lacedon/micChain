@@ -7,6 +7,7 @@ ChainController::ChainController(Engine& e, const NodeRegistry& r) : engine(e), 
 
 void ChainController::rebuild(std::vector<Entry> wanted)
 {
+    const Engine::GarbageHold hold(engine); // listeners may run a message loop (plugin editors do), and with it collectGarbage()
     std::vector<std::unique_ptr<NodeBase>> nodes;
     std::vector<Entry> kept;
     for (auto& e : wanted)
@@ -80,6 +81,7 @@ void ChainController::loadDefault()
 
 int ChainController::loadEntries(const std::vector<EntrySpec>& specs)
 {
+    const Engine::GarbageHold hold(engine); // listeners may run a message loop (plugin editors do), and with it collectGarbage()
     std::vector<Entry> wanted;
     std::vector<std::unique_ptr<NodeBase>> nodes;
     for (auto& s : specs)
