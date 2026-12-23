@@ -35,7 +35,7 @@ struct Fix
         Updater::Config c;
         c.currentVersion = current;
         c.arch = hostArch();
-        c.bundleId = "com.micchain.app";
+        c.bundleId = "com.lacedon.micchain.app";
         c.feedUrl = juce::URL(t / "feed/latest.json").toString(false);
         c.allowLocalFeed = true;
         c.appBundle = target;
@@ -142,7 +142,7 @@ TEST_CASE("updater: starting downloads, asks to restart, and only installs on ye
     REQUIRE(f.restart != nullptr);
     f.restart();
     REQUIRE(f.installed.size() == 1);
-    CHECK(verifyApp(f.installed[0], "com.micchain.app", "0.2.0", hostArch()).isEmpty());
+    CHECK(verifyApp(f.installed[0], "com.lacedon.micchain.app", "0.2.0", hostArch()).isEmpty());
 }
 
 TEST_CASE("updater: an installer that does not start is reported", "[update]")

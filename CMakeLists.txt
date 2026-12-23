@@ -65,7 +65,7 @@ target_link_libraries(micchain_core PUBLIC "-framework CoreAudio" "-framework Co
 
 juce_add_gui_app(MicChain
     PRODUCT_NAME "MicChain"
-    BUNDLE_ID com.micchain.app
+    BUNDLE_ID com.lacedon.micchain.app
     VERSION "${MICCHAIN_VERSION_FULL}"             # CFBundleShortVersionString
     BUILD_VERSION "${MICCHAIN_VERSION_NUMERIC}"    # CFBundleVersion (must be numeric)
     ICON_BIG ${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/MicChain-1024.png
@@ -76,10 +76,11 @@ target_sources(MicChain PRIVATE src/app/Main.cpp src/app/MainWindow.cpp src/app/
 target_compile_definitions(MicChain PRIVATE JUCE_APPLICATION_NAME_STRING="MicChain" JUCE_APPLICATION_VERSION_STRING="${MICCHAIN_VERSION_FULL}")
 add_dependencies(MicChain micchain_scanner)
 # Bundle the scan helper next to the app executable (Main.cpp resolves it there); re-sign ad hoc since the bundle changed.
+# The fixed designated requirement makes macOS treat every build as the same app (Launch at Login). Not for the scanner.
 add_custom_command(TARGET MicChain POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:micchain_scanner> $<TARGET_FILE_DIR:MicChain>/micchain_scanner
     COMMAND codesign --force --sign - $<TARGET_FILE_DIR:MicChain>/micchain_scanner
-    COMMAND codesign --force --sign - $<TARGET_BUNDLE_DIR:MicChain>
+    COMMAND codesign --force --sign - "-r=designated => identifier \"com.lacedon.micchain.app\"" $<TARGET_BUNDLE_DIR:MicChain>
     VERBATIM)
 target_link_libraries(MicChain PRIVATE micchain_core juce::juce_recommended_warning_flags)
 

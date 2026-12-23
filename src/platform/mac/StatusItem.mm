@@ -79,7 +79,7 @@ StatusItem::StatusItem(std::function<TrayState()> getState, std::function<void(i
     impl->item.button.image = image;
     impl->item.button.toolTip = @"MicChain";
     impl->item.button.accessibilityTitle = @"MicChain";
-    impl->item.autosaveName = @"com.micchain.app";
+    impl->item.autosaveName = @"com.lacedon.micchain.app";
 
     NSMenu* menu = [[NSMenu alloc] init];
     menu.delegate = t;

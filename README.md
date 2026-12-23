@@ -93,7 +93,7 @@ When a newer release exists, an **update** link appears next to the version in t
 - Only stable releases are offered. Local builds never check automatically.
 - The checksum catches a damaged download. It does not protect against a compromised GitHub account.
 - macOS may ask for microphone access again after an update (see Troubleshooting).
-- v0.1.0 and earlier have no updater: install the next release by hand.
+- v0.2.1 and earlier cannot update to later releases by themselves: install the next release by hand. Turn off **Launch at Login** first, and turn it on again in the new version.
 
 ### Plugins
 
@@ -155,7 +155,8 @@ Command-line tools (in `build/micchain_<name>_artefacts/`):
 - **Orange mic indicator all the time:** set Listening to **Off** or **Auto**.
 - **Crackles or dropouts:** switch the buffer to 128. Heavy plugins also add latency and CPU.
 - **A plugin is missing:** its tile becomes a "Missing: …" placeholder. Reinstall the plugin and the node can be replaced. The chain still loads.
-- **Mic permission asked again after reinstall/update:** the app is ad-hoc signed, so macOS treats each build as new. Allow it again, or reset with `tccutil reset Microphone com.micchain.app`.
+- **Mic permission asked again after reinstall/update:** the app is ad-hoc signed, not with an Apple Developer ID, so macOS may ask again. Allow it, or reset with `tccutil reset Microphone com.lacedon.micchain.app`.
+- **Launch at login failed**, or **MicChain still opens at login with the option off:** an entry of an older version may be left. Remove MicChain in System Settings → General → Login Items, then set the option again.
 - **Bluetooth devices** add their own latency; the picker marks them.
 
 ## License
