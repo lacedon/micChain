@@ -24,9 +24,10 @@ void ChainController::rebuild(const Engine::GarbageHold&, std::vector<Entry> wan
         nodes.push_back(std::move(n));
         kept.push_back(e);
     }
+    // Publishing prepares the nodes, which may run a message loop that edits the chain: entries must change after it.
+    engine.publishChain(std::make_unique<Chain>(std::move(nodes)));
     entries = std::move(kept);
     if (beforeChange) beforeChange();
-    engine.publishChain(std::make_unique<Chain>(std::move(nodes)));
     sendSynchronousChangeMessage();
 }
 
@@ -96,9 +97,10 @@ int ChainController::loadEntries(const std::vector<EntrySpec>& specs)
         wanted.push_back({ nextId++, s.typeId, n.get() });
         nodes.push_back(std::move(n));
     }
+    // Publishing prepares the nodes, which may run a message loop that edits the chain: entries must change after it.
+    engine.publishChain(std::make_unique<Chain>(std::move(nodes)));
     entries = std::move(wanted);
     if (beforeChange) beforeChange();
-    engine.publishChain(std::make_unique<Chain>(std::move(nodes)));
     sendSynchronousChangeMessage();
     return size();
 }

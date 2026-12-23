@@ -26,7 +26,7 @@ public:
     // Replaces the whole chain with ONE rebuild: one publish, one change notification. Unknown typeIds are skipped.
     // Returns the number of entries loaded. Fresh entry ids.
     int loadEntries(const std::vector<EntrySpec>&);
-    std::function<void()> beforeChange; // called just before the old chain may be freed (publish); lets UI drop editors of old plugin instances
+    std::function<void()> beforeChange; // called after the new chain is published, before the change notification (old nodes still alive); lets UI drop editors of old plugin instances
     bool isKnownType(const juce::String& typeId) const { return registry.has(typeId); }
     void loadDefault();                   // gain, gate, eq, compressor, limiter; fresh ids
 

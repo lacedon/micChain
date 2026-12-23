@@ -54,7 +54,7 @@ void PluginEditorWindow::closeButtonPressed() { auto f = onClose; if (f) f(); } 
 PluginEditorManager::PluginEditorManager(ChainController& c, bool s) : controller(c), show(s)
 {
     controller.addChangeListener(this);
-    controller.beforeChange = [this] { for (auto& w : windows) w.second->release(); }; // old plugin instances may die inside publish
+    controller.beforeChange = [this] { for (auto& w : windows) w.second->release(); }; // old plugin instances may die once the edit ends
 }
 PluginEditorManager::~PluginEditorManager()
 {
