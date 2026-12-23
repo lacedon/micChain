@@ -35,6 +35,8 @@ public:
     // only after the crossfade completes, and is freed solely by collectGarbage() on the message thread.
     // Never fails: the graveyard is fixed-size, so publishChain first collects garbage; if the audio thread still
     // can't retire a chain (graveyard full) it keeps it and defers adopting new chains until there is room.
+    // A chain superseded before the audio thread adopted it also goes to the graveyard, so nodes of the previous chain
+    // stay valid until the next publishChain() or collectGarbage().
     void publishChain(std::unique_ptr<Chain> chain);
     void collectGarbage();            // message thread: frees retired chains
     int crossfadeSamples() const;     // round(0.005 * sampleRate)

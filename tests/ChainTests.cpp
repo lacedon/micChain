@@ -178,6 +178,17 @@ TEST_CASE("crossfade: engine destruction frees all chains, including a pending o
     CHECK(Tracking::live == 0);
 }
 
+TEST_CASE("engine: a chain superseded before the audio thread adopts it stays alive until collectGarbage")
+{
+    Tracking::reset();
+    Rig r; // no block(): audio is stopped
+    r.e.publishChain(gains({ 1.f }));
+    r.e.publishChain(gains({ 2.f }));
+    CHECK(Tracking::live == 2);
+    r.e.collectGarbage();
+    CHECK(Tracking::live == 1);
+}
+
 TEST_CASE("crossfade: publish landing mid-crossfade waits; output stays continuous; all chains freed")
 {
     Tracking::reset();

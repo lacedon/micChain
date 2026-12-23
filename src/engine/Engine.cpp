@@ -65,8 +65,8 @@ void Engine::publishChain(std::unique_ptr<Chain> chain)
     if (chain == nullptr) chain = std::make_unique<Chain>(std::vector<std::unique_ptr<NodeBase>> {});
     chain->prepare(sr, maxBlock);
     // A chain the audio thread never adopted is superseded; the exchange guarantees exactly one side owns it.
-    // Free it here directly: the audio thread can't hold it (it only ever sees pointers it exchanged out of `pending`).
-    delete pending.exchange(chain.release());
+    // Retire it rather than free it: with audio stopped it is the chain the UI still points into until it is notified.
+    if (Chain* old = pending.exchange(chain.release()); old != nullptr && !retire(old)) delete old; // full: unreachable, just collected
 }
 
 void Engine::audioDeviceAboutToStart(juce::AudioIODevice* d)

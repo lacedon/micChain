@@ -1,5 +1,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cmath>
 #include "ChainHarness.h"
 #include "engine/ChainController.h"
@@ -243,4 +244,30 @@ TEST_CASE("controller: bypassed nodes contribute no latency")
     CHECK(f.c.totalLatencySamples() == 0);
     f.c.setBypassed(id, false);
     CHECK(f.c.totalLatencySamples() == 144);
+}
+
+TEST_CASE("controller: with audio stopped the replaced nodes outlive the change notification")
+{
+    struct LiveCount : juce::ChangeListener
+    {
+        int live = 0;
+        void changeListenerCallback(juce::ChangeBroadcaster*) override { live = Tracking::live; }
+    };
+    Tracking::reset();
+    Fix f;
+    for (auto id : { "gain", "gate", "eq", "compressor", "limiter" })
+        f.r.registerNode(id, id, [] { return std::make_unique<test::GainNode>(1.f); });
+    const auto a = f.c.insert(0, "gain");
+    f.c.insert(1, "gate");
+    if (GENERATE(false, true)) { f.rig.blocks(6); f.c.move(a, 1); } // audio never started / ran, then stopped
+    f.rig.e.collectGarbage();
+    const int before = Tracking::live;
+    LiveCount l;
+    f.c.addChangeListener(&l);
+    SECTION("insert") { f.c.insert(0, "eq"); CHECK(l.live == before + 3); }
+    SECTION("remove") { f.c.remove(a); CHECK(l.live == before + 1); }
+    SECTION("move") { f.c.move(a, 0); CHECK(l.live == before + 2); }
+    SECTION("loadEntries") { f.c.loadEntries({ { "gain", false, {} } }); CHECK(l.live == before + 1); }
+    SECTION("loadDefault") { f.c.loadDefault(); CHECK(l.live == before + 5); }
+    f.c.removeChangeListener(&l);
 }
