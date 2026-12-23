@@ -169,7 +169,7 @@ private:
         trayStatus = running ? "Running" : status;
     }
 
-    bool presetsUsable() const { return running || (eff() != micchain::ListenMode::On && autoSaver != nullptr); }
+    bool presetsUsable() const { return autoSaver != nullptr; }
 
     // Auto only works when the sink's input can be read by other apps; otherwise it behaves as On (saved mode untouched).
     bool autoOn() const { return mode == micchain::ListenMode::Auto && autoOk; }
@@ -318,13 +318,11 @@ private:
         sinkChannel = juce::jmax(0, (int) saved["sinkChannel"]);
         mode = listenModeFromSaved(saved);
         { const auto devs = mac::listDevices(); autoOk = autoAvailable(devs, resolveSink(devs, sinkPref, preferredUid)); }
-        if (!shouldBringUp(eff())) { initChain(preferredUid); return mode == ListenMode::Auto ? autoWaiting : juce::String("Stopped (mic released)"); } // never opens the mic
+        initChain(); // before any early return: the chain must be shown, editable and saved without audio
+        if (!shouldBringUp(eff())) return mode == ListenMode::Auto ? autoWaiting : juce::String("Stopped (mic released)"); // never opens the mic
         const auto action = decideDevices(snapshot(), { preferredUid, monitorUid, sinkPref }, {});
         if (action.kind == Action::Kind::Stop) return "Error: " + action.errorText;
         auto status = bringUp(action);
-        if (!status.startsWith("Running")) return status;
-
-        initChain(action.inputUid);
         return status;
     }
 
@@ -357,6 +355,7 @@ private:
         if (!r.monitorChannels.empty() && r.monitorChannels.back() >= activeOut) r.monitorChannels.clear(); // monitor didn't open: BlackHole path unaffected
         engine.setRouting(r);
         deviceManager.addAudioCallback(&engine); // device is running: prepares the engine with the real sr/block
+        if (autoSaver != nullptr) autoSaver->rememberInputDeviceUid(action.inputUid); // every successful start passes here
         active = { action.inputUid, action.sinkUid, true, action.monitorUid };
         if (watcher != nullptr) watcher->watchSubDevices(mac::objectIdsForUids({ action.inputUid.toStdString(), action.sinkUid.toStdString(), action.monitorUid.toStdString() }));
 
@@ -395,15 +394,11 @@ private:
         if (action.kind == Action::Kind::Stop) { applyStatus("Error: " + action.errorText); return; }
         const auto status = bringUp(action);
         applyStatus(status);
-        if (status.startsWith("Running") && autoSaver == nullptr) initChain(action.inputUid);
         if (autoOn() && !running && !status.startsWith("Error")) applyStatus(autoWaiting);
     }
-    void initChain(const juce::String& fallbackUid)
+    void initChain()
     {
-        juce::StringArray warnings;
-        const bool restored = restore(controller, saved, warnings);
-        if (!restored && store.currentFile().existsAsFile()) store.quarantineCurrent();
-        if (!restored || controller.size() == 0) controller.loadDefault();
+        micchain::restoreCurrent(controller, store, saved);
         autoSaver = std::make_unique<micchain::AutoSaver>(controller, store);
         autoSaver->setMonitorDeviceUid(monitorUid);
         autoSaver->setSinkDeviceUid(sinkPref);
@@ -411,7 +406,7 @@ private:
         if (saved.hasProperty("bufferSize")) autoSaver->setBufferSize(bufferSize);
         if (saved.hasProperty("monitorGainDb")) autoSaver->setMonitorGainDb(monitorDb);
         // Keep the saved device even if it is currently missing (fallback must not overwrite the preference).
-        autoSaver->setInputDeviceUid(restored && preferredUid.isNotEmpty() ? preferredUid : fallbackUid);
+        autoSaver->setInputDeviceUid(preferredUid);
         if (mode != micchain::ListenMode::On || saved.hasProperty("listenMode") || saved.hasProperty("processingEnabled")) autoSaver->setListenMode(mode);
     }
     void stop()

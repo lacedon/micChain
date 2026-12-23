@@ -16,6 +16,7 @@ void AutoSaver::setListenMode(ListenMode m) { listenMode = m; }
 void AutoSaver::setSinkDeviceUid(const juce::String& u) { sinkUid = u; }
 void AutoSaver::setSinkChannel(int c) { sinkCh = c; }
 void AutoSaver::setInputDeviceUid(const juce::String& u) { uid = u; }
+void AutoSaver::rememberInputDeviceUid(const juce::String& u) { if (uid.isEmpty()) uid = u; }
 juce::ValueTree AutoSaver::tree() const
 {
     auto t = toValueTree(controller);
@@ -46,4 +47,13 @@ void AutoSaver::flush()
     if (xml != savedXml && store.saveCurrent(t)) savedXml = xml;
 }
 void AutoSaver::timerCallback() { tick((juce::int64) juce::Time::getMillisecondCounter()); }
+
+void restoreCurrent(ChainController& c, PresetStore& store, const juce::ValueTree& saved)
+{
+    juce::StringArray warnings;
+    const bool restored = restore(c, saved, warnings);
+    const bool complete = restored && c.size() == saved.getChildWithName("Chain").getNumChildren(); // restore() skips unknown nodes
+    if (!restored || c.size() == 0) c.loadDefault();
+    if (!complete) store.backupCurrent(); // if it fails, the store retries before it saves anything
+}
 }

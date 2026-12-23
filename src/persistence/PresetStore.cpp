@@ -1,15 +1,37 @@
 #include "PresetStore.h"
+#include <filesystem>
 namespace micchain
 {
 namespace
 {
+// f ends up holding all of `data` or is left as it was. JUCE's replaceWithText ignores write errors (full disk), hence the size check.
+bool writeWhole(const juce::File& f, const void* data, size_t size)
+{
+    if (!f.getParentDirectory().createDirectory()) return false;
+    juce::TemporaryFile tmp(f, f.getSiblingFile(f.getFileName() + ".tmp")); // not *.xml, so never listed; removed by destructor if not moved
+    tmp.getFile().deleteFile(); // a crash may have left one, and the stream appends
+    {
+        juce::FileOutputStream out(tmp.getFile());
+        if (!out.openedOk()) return false;
+        out.write(data, size);
+    }
+    return tmp.getFile().getSize() == (juce::int64) size && tmp.overwriteTargetFileWithTemporary();
+}
 bool write(const juce::File& f, const juce::ValueTree& t)
 {
     auto xml = t.createXml();
-    if (xml == nullptr || !f.getParentDirectory().createDirectory()) return false;
-    juce::TemporaryFile tmp(f, f.getSiblingFile(f.getFileName() + ".tmp")); // not *.xml, so never listed; removed by destructor if not moved
-    return tmp.getFile().replaceWithText(xml->toString()) && tmp.overwriteTargetFileWithTemporary();
+    if (xml == nullptr) return false;
+    const auto text = xml->toString();
+    return writeWhole(f, text.toRawUTF8(), text.getNumBytesAsUTF8());
 }
+// False also when we cannot tell, e.g. the folder is not searchable.
+bool isMissing(const juce::File& f)
+{
+    std::error_code ec; // char8_t: a plain char path is read in the ANSI code page on Windows
+    const std::filesystem::path path(reinterpret_cast<const char8_t*>(f.getFullPathName().toRawUTF8()));
+    return std::filesystem::status(path, ec).type() == std::filesystem::file_type::not_found;
+}
+bool readWhole(const juce::File& f, juce::MemoryBlock& bytes) { return f.loadFileAsData(bytes) && (juce::int64) bytes.getSize() == f.getSize(); }
 juce::ValueTree read(const juce::File& f)
 {
     if (auto xml = juce::parseXML(f)) return juce::ValueTree::fromXml(*xml);
@@ -49,13 +71,34 @@ static juce::File presetFile(const PresetStore& s, const juce::String& name)
     const auto safe = PresetStore::sanitizeName(name);
     return safe.isEmpty() ? juce::File() : s.presetsDir().getChildFile(safe + ".xml");
 }
-bool PresetStore::quarantineCurrent()
+bool PresetStore::backupCurrent()
 {
-    return currentFile().moveFileTo(base.getChildFile("current.bad-" + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S") + ".xml"));
+    const auto current = currentFile();
+    const auto keep = [&]
+    {
+        if (isMissing(current)) return true; // nothing to keep
+        juce::MemoryBlock bytes;
+        if (!readWhole(current, bytes)) return false;
+        for (auto& old : base.findChildFiles(juce::File::findFiles, false, "current.bad-*.xml"))
+            if (old.hasIdenticalContentTo(current)) return true; // one copy per content, however often it is launched
+        const auto bad = base.getChildFile("current.bad-" + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S") + ".xml");
+        return writeWhole(bad.getNonexistentSibling(), bytes.getData(), bytes.getSize());
+    };
+    backupPending = !keep();
+    return !backupPending;
 }
 
-bool PresetStore::saveCurrent(const juce::ValueTree& t) { return write(currentFile(), t); }
-juce::ValueTree PresetStore::loadCurrent() { return read(currentFile()); }
+bool PresetStore::saveCurrent(const juce::ValueTree& t)
+{
+    if (unreadAtLaunch || (backupPending && !backupCurrent())) return false;
+    return write(currentFile(), t);
+}
+juce::ValueTree PresetStore::loadCurrent()
+{
+    juce::MemoryBlock bytes;
+    unreadAtLaunch = !isMissing(currentFile()) && !readWhole(currentFile(), bytes);
+    return read(currentFile());
+}
 bool PresetStore::savePreset(const juce::String& n, const juce::ValueTree& t)
 {
     const auto f = presetFile(*this, n);
