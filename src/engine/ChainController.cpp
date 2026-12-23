@@ -5,7 +5,7 @@ namespace micchain
 {
 ChainController::ChainController(Engine& e, const NodeRegistry& r) : engine(e), registry(r) {}
 
-void ChainController::rebuild(std::vector<Entry> wanted)
+void ChainController::rebuild(const Engine::GarbageHold&, std::vector<Entry> wanted)
 {
     std::vector<std::unique_ptr<NodeBase>> nodes;
     std::vector<Entry> kept;
@@ -33,32 +33,35 @@ void ChainController::rebuild(std::vector<Entry> wanted)
 ChainController::EntryId ChainController::insert(int index, const juce::String& type)
 {
     if (!registry.has(type)) return invalidId;
+    const Engine::GarbageHold hold(engine);
     auto wanted = entries;
     const auto id = nextId++;
     wanted.insert(wanted.begin() + juce::jlimit(0, size(), index), Entry { id, type, nullptr });
-    rebuild(std::move(wanted));
+    rebuild(hold, std::move(wanted));
     return id;
 }
 
 bool ChainController::remove(EntryId id)
 {
+    const Engine::GarbageHold hold(engine);
     const auto i = indexOf(id);
     if (i < 0) return false;
     auto wanted = entries;
     wanted.erase(wanted.begin() + i);
-    rebuild(std::move(wanted));
+    rebuild(hold, std::move(wanted));
     return true;
 }
 
 bool ChainController::move(EntryId id, int newIndex)
 {
+    const Engine::GarbageHold hold(engine);
     const auto i = indexOf(id);
     if (i < 0) return false;
     auto wanted = entries;
     auto e = wanted[(size_t) i];
     wanted.erase(wanted.begin() + i);
     wanted.insert(wanted.begin() + juce::jlimit(0, size() - 1, newIndex), e);
-    rebuild(std::move(wanted));
+    rebuild(hold, std::move(wanted));
     return true;
 }
 
@@ -72,14 +75,16 @@ bool ChainController::setBypassed(EntryId id, bool b)
 
 void ChainController::loadDefault()
 {
+    const Engine::GarbageHold hold(engine);
     std::vector<Entry> wanted;
     for (auto id : { "gain", "gate", "eq", "compressor", "limiter" })
         wanted.push_back({ nextId++, id, nullptr });
-    rebuild(std::move(wanted));
+    rebuild(hold, std::move(wanted));
 }
 
 int ChainController::loadEntries(const std::vector<EntrySpec>& specs)
 {
+    const Engine::GarbageHold hold(engine); // listeners may run a message loop (plugin editors do), and with it collectGarbage()
     std::vector<Entry> wanted;
     std::vector<std::unique_ptr<NodeBase>> nodes;
     for (auto& s : specs)

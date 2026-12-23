@@ -271,3 +271,66 @@ TEST_CASE("controller: with audio stopped the replaced nodes outlive the change 
     SECTION("loadDefault") { f.c.loadDefault(); CHECK(l.live == before + 5); }
     f.c.removeChangeListener(&l);
 }
+
+TEST_CASE("controller: garbage collected during a notification frees nothing until every listener was told")
+{
+    struct First : juce::ChangeListener // stands for a plugin editor whose nested message loop runs the app's timer
+    {
+        std::function<void()> f;
+        void changeListenerCallback(juce::ChangeBroadcaster*) override { if (auto g = std::exchange(f, nullptr)) g(); }
+    } first;
+    struct Last : juce::ChangeListener
+    {
+        int live = 0;
+        void changeListenerCallback(juce::ChangeBroadcaster*) override { live = Tracking::live; }
+    } last;
+    Tracking::reset();
+    Fix f;
+    for (auto id : { "gain", "gate" }) f.r.registerNode(id, id, [] { return std::make_unique<test::GainNode>(1.f); });
+    const auto a = f.c.insert(0, "gain");
+    f.c.insert(1, "gate");
+    const bool running = GENERATE(false, true);
+    if (running) f.rig.blocks(6);
+    f.rig.e.collectGarbage();
+    REQUIRE(Tracking::live == 2);
+    f.c.addChangeListener(&first);
+    f.c.addChangeListener(&last);
+    const auto collect = [&] { if (running) f.rig.blocks(12); f.rig.e.collectGarbage(); };
+    SECTION("move") { first.f = collect; f.c.move(a, 1); CHECK(last.live == 4); }
+    SECTION("loadEntries") { first.f = collect; f.c.loadEntries({ { "gain", false, {} } }); CHECK(last.live == 3); }
+    SECTION("edits made inside the notification")
+    {
+        first.f = [&] { for (int i = 0; i < 100; ++i) { f.c.move(a, i % 2); collect(); } }; // more than the graveyard holds
+        f.c.move(a, 1);
+        CHECK(last.live == 2 + 2 + 200);
+    }
+    f.c.removeChangeListener(&first);
+    f.c.removeChangeListener(&last);
+    for (int i = 0; i < 3; ++i) collect(); // normal collection resumes; a full graveyard needs more than one round
+    CHECK(Tracking::live == f.c.size());
+    CHECK(Tracking::destroyedElsewhere == 0);
+}
+
+TEST_CASE("controller: a chain edit made while an old node is destroyed is not overwritten by the outer edit")
+{
+    struct Dying : test::GainNode // stands for a plugin whose destructor runs a message loop
+    {
+        std::function<void()>& onDie;
+        explicit Dying(std::function<void()>& f) : GainNode(1.f), onDie(f) {}
+        ~Dying() override { if (auto g = std::exchange(onDie, nullptr)) g(); }
+    };
+    std::function<void()> onDie;
+    Fix f;
+    f.r.registerNode("dying", "dying", [&] { return std::make_unique<Dying>(onDie); });
+    const auto a = f.c.insert(0, "dying");
+    const auto b = f.c.insert(1, "eq");
+    f.c.move(a, 1); // the replaced chain now waits to be freed by the next collection
+    const bool timer = GENERATE(false, true); // true also frees what the nested edit replaced
+    const auto nested = [&](std::function<void()> edit) { onDie = [&f, edit, timer] { edit(); if (timer) f.rig.e.collectGarbage(); }; };
+    SECTION("insert") { nested([&] { f.c.insert(0, "gate"); }); f.c.insert(99, "gain"); CHECK(f.ids() == V { "gate", "eq", "dying", "gain" }); }
+    SECTION("remove") { nested([&] { f.c.insert(0, "gate"); }); CHECK(f.c.remove(b)); CHECK(f.ids() == V { "gate", "dying" }); }
+    SECTION("move") { nested([&] { f.c.insert(0, "gate"); }); CHECK(f.c.move(a, 0)); CHECK(f.ids() == V { "dying", "gate", "eq" }); }
+    SECTION("move of a node the nested edit removed") { nested([&] { f.c.remove(b); }); CHECK_FALSE(f.c.move(b, 1)); CHECK(f.ids() == V { "dying" }); }
+    SECTION("remove of a node the nested edit removed") { nested([&] { f.c.remove(b); }); CHECK_FALSE(f.c.remove(b)); CHECK(f.ids() == V { "dying" }); }
+    onDie = nullptr; // the chain's last nodes die with the fixture
+}

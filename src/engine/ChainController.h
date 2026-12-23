@@ -43,7 +43,9 @@ private:
     const NodeRegistry& registry;
     struct Entry { EntryId id; juce::String typeId; NodeBase* live; };
     std::vector<Entry> entries;
-    void rebuild(std::vector<Entry> wanted); // entries with live == nullptr get fresh nodes; others copy state + bypass
+    // Entries with live == nullptr get fresh nodes; others copy state + bypass. The caller takes the hold BEFORE reading
+    // entries: its garbage collection runs node destructors, which may run a message loop that edits the chain.
+    void rebuild(const Engine::GarbageHold&, std::vector<Entry> wanted);
     EntryId nextId = 1;
 };
 }
