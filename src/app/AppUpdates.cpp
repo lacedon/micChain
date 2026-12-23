@@ -34,7 +34,7 @@ AppUpdates::AppUpdates(const juce::File& appDataDir, std::function<bool()> autoC
 #else
     c.arch = "x86_64";
 #endif
-    c.bundleId = "com.lacedon.micchain.app";
+    c.bundleId = MICCHAIN_BUNDLE_ID;
     c.feedUrl = feed.isNotEmpty() ? feed : juce::String("https://api.github.com/repos/lacedon/micChain/releases/latest");
     c.allowLocalFeed = feed.isNotEmpty();
     c.appBundle = juce::File::getSpecialLocation(juce::File::currentApplicationFile);
