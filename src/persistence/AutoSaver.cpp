@@ -50,10 +50,11 @@ void AutoSaver::flush()
 juce::String AutoSaver::problem() const
 {
     if (store.isCurrentLocked())
-        return "Changes are not being saved, because the saved chain could not be read when MicChain started. Check the permissions of "
-               + store.currentFile().getFullPathName() + ", then quit and reopen MicChain.";
+        return "Changes are not being saved: the saved chain could not be read at launch. Fix the permissions of current.xml, "
+               "then quit and reopen MicChain. File: " + store.currentFile().getFullPathName(); // path last: a long one is cut off
     if (failed)
-        return "Changes are not being saved. Check the free disk space and the permissions of " + store.currentFile().getParentDirectory().getFullPathName() + ".";
+        return "Changes are not being saved. Check the free disk space, and that the files are not locked or read-only in "
+               + store.currentFile().getParentDirectory().getFullPathName();
     return {};
 }
 void AutoSaver::timerCallback() { tick((juce::int64) juce::Time::getMillisecondCounter()); }

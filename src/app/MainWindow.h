@@ -100,7 +100,8 @@ public:
         // A lasting warning above every body screen (empty: none). Autosave retries by itself, so there is no popup.
         void setSaveWarning(const juce::String& text)
         {
-            if (text == saveWarning.getText()) return;
+            // never move the screens under a held button (a dragged EQ handle would jump the gain); the next poll applies it
+            if (text == saveWarning.getText() || juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return;
             saveWarning.setText(text, juce::dontSendNotification);
             saveWarning.setTooltip(text);
             saveWarning.setVisible(text.isNotEmpty());
@@ -115,7 +116,7 @@ public:
         void savePreset(const juce::String& name)
         {
             if (store.savePreset(name, toValueTree(controller))) current = name;
-            else showError("Could not save the preset \"" + name + "\". Check the free disk space and the permissions of "
+            else showError("Could not save the preset \"" + name + "\". Check the free disk space, and that the files are not locked or read-only in "
                            + store.presetsDir().getFullPathName() + ".");
         }
 

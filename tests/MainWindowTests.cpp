@@ -1,6 +1,10 @@
+#include <sys/stat.h>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "ContentFixture.h"
 #include "nodes/GainNode.h"
+#include "persistence/AutoSaver.h"
 using namespace micchain;
 using namespace micchain::test;
 
@@ -275,4 +279,90 @@ TEST_CASE("Content: a preset that cannot be saved is reported once and does not 
     w.savePreset("Voice");
     CHECK(errors.size() == 1);
     CHECK(w.current == "Voice");
+}
+
+namespace
+{
+juce::MouseEvent mouse(juce::Component& c, juce::Point<float> pos, juce::Point<float> down)
+{
+    const auto now = juce::Time::getCurrentTime();
+    return { juce::Desktop::getInstance().getMainMouseSource(), pos, juce::ModifierKeys::leftButtonModifier, 0.f, 0.f, 0.f, 0.f, 0.f,
+             &c, &c, now, down, now, 1, pos != down };
+}
+struct ButtonDown // what the window's peer sets while a mouse button is held anywhere in it
+{
+    ButtonDown() { juce::ModifierKeys::currentModifiers = juce::ModifierKeys::leftButtonModifier; }
+    ~ButtonDown() { juce::ModifierKeys::currentModifiers = {}; }
+};
+}
+
+TEST_CASE("Content: the save warning never moves a control under a held mouse button", "[ui][window]")
+{
+    const bool appearing = GENERATE(true, false);
+    CAPTURE(appearing);
+    ContentRig f;
+    const auto eq = f.c.insert(0, "eq");
+    auto& w = f.build();
+    const juce::String text = "Changes are not being saved.";
+    const auto before = appearing ? juce::String() : text, after = appearing ? text : juce::String();
+    w.setSaveWarning(before);
+    w.select(eq);
+    auto* ed = w.inspector.eqEditor();
+    REQUIRE(ed != nullptr);
+    const auto pos = ed->handlePosition(3);
+    auto* gain = f.c.liveNode(eq)->apvts.getRawParameterValue("b4_gain");
+    const float held = gain->load();
+    const auto screenPos = w.getLocalPoint(ed, pos);
+    const auto bounds = w.inspector.getBounds();
+    auto& tile = *w.canvas.tileForEntry(eq);
+    const auto tileBounds = tile.getBounds();
+    {
+        ButtonDown down;
+        ed->mouseDown(mouse(*ed, pos, pos));
+        w.setSaveWarning(after);
+        ed->mouseDrag(mouse(*ed, ed->getLocalPoint(&w, screenPos), pos)); // the mouse has not moved
+        ed->mouseUp(mouse(*ed, pos, pos));
+        CHECK(gain->load() == Catch::Approx(held).margin(0.05));
+        CHECK(w.inspector.getBounds() == bounds); // so no slider moves either
+        CHECK(tile.getBounds() == tileBounds);    // nor a tile being dragged
+        CHECK(w.saveWarning.getText() == before);
+    }
+    w.setSaveWarning(after); // the next poll
+    CHECK(w.saveWarning.isVisible() == appearing);
+    CHECK((w.inspector.getBounds() != bounds));
+    CHECK(tile.getBounds() == tileBounds); // the sidebar never moves
+}
+
+TEST_CASE("Content: the save warning says what to do before a long path cuts it off", "[ui][window]")
+{
+    ContentRig f;
+    auto& w = f.build();
+    w.setSize(826, 560);
+    juce::File dir = f.dir;
+    for (int i = 0; i < 4; ++i) dir = dir.getChildFile("a-very-long-folder-name-" + juce::String::repeatedString("x", 60));
+    PresetStore store(dir);
+    REQUIRE(store.saveCurrent(juce::ValueTree("MicChain")));
+    REQUIRE(::chmod(store.currentFile().getFullPathName().toRawUTF8(), 0000) == 0);
+    store.loadCurrent();
+    ::chmod(store.currentFile().getFullPathName().toRawUTF8(), 0600);
+    const auto unread = AutoSaver(f.c, store).problem();
+    REQUIRE(f.dir.getChildFile("file").replaceWithText("not a folder"));
+    PresetStore broken(f.dir.getChildFile("file").getChildFile(juce::String::repeatedString("y", 200)));
+    AutoSaver as(f.c, broken);
+    f.c.insert(0, "gain");
+    as.flush();
+    const auto unwritable = as.problem();
+
+    CHECK(unwritable.contains("not locked"));
+    for (auto& text : { unread, unwritable })
+    {
+        w.setSaveWarning(text);
+        const auto instruction = text.upToFirstOccurrenceOf("/", false, false); // everything before the path
+        CHECK(instruction.contains(text == unread ? "reopen MicChain" : "disk space"));
+        juce::AttributedString a;
+        a.append(instruction, w.saveWarning.getFont());
+        juce::TextLayout layout;
+        layout.createLayout(a, (float) w.saveWarning.getWidth());
+        CHECK(layout.getHeight() <= (float) w.saveWarning.getHeight() - w.saveWarning.getFont().getHeight()); // room for the path to start
+    }
 }

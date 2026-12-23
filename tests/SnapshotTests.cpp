@@ -269,8 +269,8 @@ TEST_CASE("snapshot: save warning in both themes", "[.snapshot]")
     const auto comp = s.f.c.insert(0, "compressor");
     auto& w = s.f.build();
     s.apply();
-    w.setSaveWarning("Changes are not being saved. Check the free disk space and the permissions of "
-                     "/Users/firstname.lastname/Library/Application Support/MicChain.");
+    w.setSaveWarning("Changes are not being saved. Check the free disk space, and that the files are not locked or read-only in "
+                     "/Users/firstname.lastname/Library/Application Support/MicChain");
     for (auto [name, p] : { std::pair<const char*, const theme::Palette*> { "light", &theme::light() }, { "dark", &theme::dark() } })
     {
         s.lnf->applyPalette(*p);
@@ -278,6 +278,16 @@ TEST_CASE("snapshot: save warning in both themes", "[.snapshot]")
         w.select(ChainController::invalidId); save(w, juce::String("warning-home-") + name, 2.f);
         w.select(comp);                       save(w, juce::String("warning-node-") + name, 2.f);
         w.select(NodeCanvas::sinkEntryId);    save(w, juce::String("warning-output-") + name, 2.f);
+    }
+    w.setSize(826, 560);
+    w.setSaveWarning("Changes are not being saved: the saved chain could not be read at launch. Fix the permissions of current.xml, "
+                     "then quit and reopen MicChain. File: /Users/" + juce::String::repeatedString("averylongname", 12)
+                     + "/Library/Application Support/MicChain/current.xml");
+    for (auto [name, p] : { std::pair<const char*, const theme::Palette*> { "light", &theme::light() }, { "dark", &theme::dark() } })
+    {
+        s.lnf->applyPalette(*p);
+        w.sendLookAndFeelChange();
+        w.select(comp); save(w, juce::String("warning-long-") + name, 2.f);
     }
     s.lnf->applyPalette(theme::light());
 }
