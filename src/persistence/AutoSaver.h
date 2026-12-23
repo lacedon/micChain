@@ -41,4 +41,8 @@ private:
     juce::int64 changedAt = 0;
     bool changing = false;
 };
+
+// Launch: shows the saved chain, or the default chain if nothing usable is saved. A current.xml that could not be loaded completely
+// is renamed to current.bad-*.xml first, so the autosave that follows never replaces the only copy.
+void restoreCurrent(ChainController&, PresetStore&, const juce::ValueTree& saved);
 }

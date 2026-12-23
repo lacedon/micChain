@@ -46,4 +46,17 @@ void AutoSaver::flush()
     if (xml != savedXml && store.saveCurrent(t)) savedXml = xml;
 }
 void AutoSaver::timerCallback() { tick((juce::int64) juce::Time::getMillisecondCounter()); }
+
+void restoreCurrent(ChainController& c, PresetStore& store, const juce::ValueTree& saved)
+{
+    juce::StringArray warnings;
+    const bool restored = restore(c, saved, warnings);
+    const bool complete = restored && c.size() == saved.getChildWithName("Chain").getNumChildren(); // restore() skips unknown nodes
+    if (!restored || c.size() == 0) c.loadDefault();
+    if (complete || !store.currentFile().existsAsFile() || !store.quarantineCurrent() || !restored) return;
+    auto t = saved.createCopy(); // keep the settings and the nodes that did load, even if nothing is edited in this session
+    t.removeChild(t.getChildWithName("Chain"), nullptr);
+    t.addChild(toValueTree(c).getChildWithName("Chain").createCopy(), -1, nullptr);
+    store.saveCurrent(t);
+}
 }

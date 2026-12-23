@@ -51,7 +51,8 @@ static juce::File presetFile(const PresetStore& s, const juce::String& name)
 }
 bool PresetStore::quarantineCurrent()
 {
-    return currentFile().moveFileTo(base.getChildFile("current.bad-" + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S") + ".xml"));
+    const auto bad = base.getChildFile("current.bad-" + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S") + ".xml");
+    return currentFile().moveFileTo(bad.getNonexistentSibling()); // moveFileTo replaces its target: never an older backup
 }
 
 bool PresetStore::saveCurrent(const juce::ValueTree& t) { return write(currentFile(), t); }

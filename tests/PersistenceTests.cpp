@@ -1,5 +1,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "ChainHarness.h"
 #include "engine/ChainController.h"
 #include "nodes/BuiltInNodes.h"
@@ -551,4 +552,97 @@ TEST_CASE("autosaver: listenMode round-trips as off/on/auto strings")
         CHECK(saved["listenMode"].toString() == text);
         CHECK(listenModeFromSaved(saved) == mode);
     }
+}
+
+// ---------------- restoreCurrent (launch) ----------------
+namespace
+{
+juce::Array<juce::File> badFiles(const TempDir& t) { return t.dir.findChildFiles(juce::File::findFiles, false, "current.bad-*.xml"); }
+juce::ValueTree node(const juce::String& type) { juce::ValueTree n("Node"); n.setProperty("typeId", type, nullptr); n.setProperty("bypassed", false, nullptr); return n; }
+juce::ValueTree savedWith(std::initializer_list<const char*> types)
+{
+    auto t = sample("keep"); juce::ValueTree chain("Chain");
+    for (auto* x : types) chain.addChild(node(x), -1, nullptr);
+    t.addChild(chain, -1, nullptr);
+    return t;
+}
+using Ids = std::vector<juce::String>;
+const Ids defaults { "gain", "gate", "eq", "compressor", "limiter" };
+}
+
+TEST_CASE("restoreCurrent: loads the saved chain and leaves current.xml untouched")
+{
+    Fix a; a.c.insert(0, "limiter"); a.c.insert(1, "gain"); Fix::setParam(a.c.liveNode(a.c.entryId(1)), "gain", -6.f);
+    Fix f; TempDir t; PresetStore s(t.dir);
+    REQUIRE(s.saveCurrent(toValueTree(a.c)));
+    const auto before = s.currentFile().loadFileAsString();
+    restoreCurrent(f.c, s, s.loadCurrent());
+    AutoSaver as(f.c, s); as.flush();
+    CHECK(f.ids() == Ids { "limiter", "gain" });
+    CHECK(s.currentFile().loadFileAsString() == before);
+    CHECK(badFiles(t).isEmpty());
+}
+
+TEST_CASE("restoreCurrent: first launch loads the default chain and writes nothing")
+{
+    Fix f; TempDir t; PresetStore s(t.dir);
+    restoreCurrent(f.c, s, s.loadCurrent());
+    AutoSaver as(f.c, s); as.flush();
+    CHECK(f.ids() == defaults);
+    CHECK(t.dir.getNumberOfChildFiles(juce::File::findFiles) == 0);
+}
+
+TEST_CASE("restoreCurrent: a current.xml that cannot be loaded is set aside before the default chain can be saved")
+{
+    const juce::String content = GENERATE("<MicChain version=\"1\"><Chain> precious",
+                                          "<MicChain version=\"2\"><Chain><Node typeId=\"precious\"/></Chain></MicChain>");
+    Fix f; TempDir t; PresetStore s(t.dir);
+    s.currentFile().replaceWithText(content);
+    restoreCurrent(f.c, s, s.loadCurrent());
+    AutoSaver as(f.c, s); f.c.remove(f.c.entryId(0)); as.flush();
+    REQUIRE(badFiles(t).size() == 1);
+    CHECK(badFiles(t)[0].loadFileAsString() == content);
+}
+
+TEST_CASE("restoreCurrent: unknown nodes are kept in a backup; settings and known nodes stay in current.xml")
+{
+    const bool allUnknown = GENERATE(false, true);
+    Fix f; TempDir t; PresetStore s(t.dir);
+    REQUIRE(s.saveCurrent(allUnknown ? savedWith({ "future" }) : savedWith({ "gate", "future" })));
+    const auto original = s.currentFile().loadFileAsString();
+    restoreCurrent(f.c, s, s.loadCurrent());
+    CHECK(f.ids() == (allUnknown ? defaults : Ids { "gate" }));
+    REQUIRE(badFiles(t).size() == 1);
+    CHECK(badFiles(t)[0].loadFileAsString() == original);
+    CHECK(s.loadCurrent()["marker"].toString() == "keep");
+    Fix again; restoreCurrent(again.c, s, s.loadCurrent());
+    CHECK(again.ids() == f.ids());
+    CHECK(badFiles(t).size() == 1);
+}
+
+TEST_CASE("restoreCurrent: edits made before audio starts are saved and survive the start")
+{
+    Fix f; TempDir t; PresetStore s(t.dir);
+    REQUIRE(s.saveCurrent(savedWith({ "gate" })));
+    restoreCurrent(f.c, s, s.loadCurrent());
+    AutoSaver as(f.c, s);
+    const auto id = f.c.insert(1, "gain"); Fix::setParam(f.c.liveNode(id), "gain", -6.f);
+    as.flush();
+    f.rig.e.prepare(44100.0, 128); f.rig.blocks(4); // what a device start does to the engine
+    CHECK(f.ids() == Ids { "gate", "gain" });
+    CHECK(Fix::param(f.c.liveNode(id), "gain") == Catch::Approx(-6.f).margin(0.1));
+    Fix next; restoreCurrent(next.c, s, s.loadCurrent());
+    CHECK(next.ids() == Ids { "gate", "gain" });
+    CHECK(Fix::param(next.c.liveNode(next.c.entryId(1)), "gain") == Catch::Approx(-6.f).margin(0.1));
+}
+
+TEST_CASE("store: a second quarantine in the same second keeps the first backup")
+{
+    TempDir t; PresetStore s(t.dir);
+    for (auto* content : { "first", "second", "third" })
+    {
+        s.currentFile().replaceWithText(content);
+        REQUIRE(s.quarantineCurrent());
+    }
+    CHECK(badFiles(t).size() == 3);
 }
