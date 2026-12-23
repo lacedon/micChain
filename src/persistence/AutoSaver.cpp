@@ -36,8 +36,9 @@ void AutoSaver::tick(juce::int64 now)
 {
     const auto xml = serialize();
     if (xml == savedXml) { changing = failed = false; return; }
-    if (!changing || xml != seenXml) { seenXml = xml; changedAt = now; changing = true; return; }
-    if (now - changedAt >= debounceMs) flush();
+    if (!changing) firstChangeAt = now;
+    if (!changing || xml != seenXml) { seenXml = xml; changedAt = now; changing = true; }
+    if (now - changedAt >= debounceMs || now - firstChangeAt >= maxWaitMs) flush();
 }
 void AutoSaver::flush()
 {
@@ -57,7 +58,7 @@ juce::String AutoSaver::problem() const
                + store.currentFile().getParentDirectory().getFullPathName();
     return {};
 }
-void AutoSaver::timerCallback() { tick((juce::int64) juce::Time::getMillisecondCounter()); }
+void AutoSaver::timerCallback() { tick((juce::int64) juce::Time::getMillisecondCounterHiRes()); }
 
 void restoreCurrent(ChainController& c, PresetStore& store, const juce::ValueTree& saved)
 {

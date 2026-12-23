@@ -6,7 +6,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include "ChainHarness.h"
+#include "FakePlugin.h"
 #include "engine/ChainController.h"
+#include "engine/PluginNode.h"
 #include "nodes/BuiltInNodes.h"
 #include "persistence/AutoSaver.h"
 #include "persistence/ChainSerializer.h"
@@ -409,6 +411,78 @@ TEST_CASE("autosaver: continued changes restart the debounce")
     CHECK(a.store.loadCurrent().getChildWithName("Chain").getNumChildren() == 3);
 }
 
+namespace
+{
+// Permissions are restored even when a REQUIRE throws, so TempDir can always be deleted.
+struct Mode
+{
+    juce::File f;
+    Mode(juce::File file, mode_t m) : f(std::move(file)) { ::chmod(f.getFullPathName().toRawUTF8(), m); }
+    ~Mode() { ::chmod(f.getFullPathName().toRawUTF8(), 0700); }
+};
+}
+
+namespace
+{
+// A plugin whose state differs on every read, so the chain never looks unchanged.
+struct Restless : Fake
+{
+    int reads = 0;
+    void getStateInformation(juce::MemoryBlock& b) override { ++reads; b.append(&reads, sizeof(reads)); }
+};
+
+void addRestless(Fix& f, AutoSaver& s) // inserted after the AutoSaver took its baseline
+{
+    f.r.registerNode("restless", "Restless", [] { return std::make_unique<PluginNode>(std::make_unique<Restless>(), desc("Restless", "Test")); });
+    f.c.insert(0, "restless");
+    s.tick(0);
+}
+}
+
+TEST_CASE("autosaver: a state that never settles is saved every 30 s")
+{
+    Fix f; TempDir t; PresetStore store(t.dir); AutoSaver s(f.c, store, 1000);
+    f.c.insert(0, "limiter");
+    addRestless(f, s);
+    std::vector<int> times;
+    for (int now = 250; now <= 95000; now += 250)
+    {
+        s.tick(now);
+        if (!store.currentFile().existsAsFile()) continue;
+        times.push_back(now);
+        CHECK(store.loadCurrent().getChildWithName("Chain").getNumChildren() == 2);
+        store.currentFile().deleteFile();
+    }
+    CHECK(times == std::vector<int> { 30000, 60250, 90500 });
+}
+
+TEST_CASE("autosaver: a failed save of a state that never settles is reported until a save works")
+{
+    Fix f; TempDir t; PresetStore store(t.dir); AutoSaver s(f.c, store, 1000);
+    addRestless(f, s);
+    int now = 250;
+    {
+        Mode readOnly(t.dir, 0500);
+        for (; now < 30000; now += 250) s.tick(now);
+        CHECK(s.problem().isEmpty());
+        for (; now < 60250; now += 250) { s.tick(now); REQUIRE(s.problem().isNotEmpty()); }
+    }
+    s.tick(now);
+    CHECK(s.problem().isEmpty());
+    CHECK(store.currentFile().existsAsFile());
+}
+
+TEST_CASE("autosaver: the 30 s limit counts from the first unsaved change, not from the last save")
+{
+    AsFix a; AutoSaver s(a.f.c, a.store, 1000);
+    a.f.c.remove(a.f.c.entryId(0)); s.tick(0); s.tick(1000);
+    REQUIRE(a.store.currentFile().deleteFile());
+    a.f.c.remove(a.f.c.entryId(0)); s.tick(100000); s.tick(100250);
+    CHECK_FALSE(a.store.currentFile().existsAsFile());
+    s.tick(101000);
+    CHECK(a.store.currentFile().existsAsFile());
+}
+
 TEST_CASE("autosaver: a parameter-only change is saved")
 {
     AsFix a; AutoSaver s(a.f.c, a.store, 1000);
@@ -656,13 +730,6 @@ TEST_CASE("store: a second backup in the same second keeps the first backup")
 // ---------------- current.xml under failures ----------------
 namespace
 {
-// Permissions are restored even when a REQUIRE throws, so TempDir can always be deleted.
-struct Mode
-{
-    juce::File f;
-    Mode(juce::File file, mode_t m) : f(std::move(file)) { ::chmod(f.getFullPathName().toRawUTF8(), m); }
-    ~Mode() { ::chmod(f.getFullPathName().toRawUTF8(), 0700); }
-};
 // A full disk for this process: no file can grow past `bytes`, so writes stop part way.
 struct FileSizeLimit
 {
