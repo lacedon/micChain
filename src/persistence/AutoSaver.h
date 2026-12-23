@@ -22,6 +22,7 @@ public:
     void setSinkDeviceUid(const juce::String&);    // saved as root "sinkDeviceUid" (always; empty = BlackHole default)
     void setSinkChannel(int);                      // saved as root "sinkChannel" (0-based first channel of the pair)
     void setInputDeviceUid(const juce::String&); // included in the saved root; a change counts as a change
+    void rememberInputDeviceUid(const juce::String&); // audio started: keeps this mic only if none is saved or chosen yet
     // Deterministic driver; the real timer calls tick(Time::getMillisecondCounter()).
     void tick(juce::int64 nowMs);
     void flush(); // save now if the state differs from the last save (call on quit)
@@ -43,6 +44,6 @@ private:
 };
 
 // Launch: shows the saved chain, or the default chain if nothing usable is saved. A current.xml that could not be loaded completely
-// is renamed to current.bad-*.xml first, so the autosave that follows never replaces the only copy.
+// is copied to current.bad-*.xml before anything may replace it (see PresetStore::backupCurrent).
 void restoreCurrent(ChainController&, PresetStore&, const juce::ValueTree& saved);
 }

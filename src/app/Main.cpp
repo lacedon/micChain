@@ -323,7 +323,6 @@ private:
         const auto action = decideDevices(snapshot(), { preferredUid, monitorUid, sinkPref }, {});
         if (action.kind == Action::Kind::Stop) return "Error: " + action.errorText;
         auto status = bringUp(action);
-        if (status.startsWith("Running") && preferredUid.isEmpty()) autoSaver->setInputDeviceUid(action.inputUid); // first run: remember the mic in use
         return status;
     }
 
@@ -356,6 +355,7 @@ private:
         if (!r.monitorChannels.empty() && r.monitorChannels.back() >= activeOut) r.monitorChannels.clear(); // monitor didn't open: BlackHole path unaffected
         engine.setRouting(r);
         deviceManager.addAudioCallback(&engine); // device is running: prepares the engine with the real sr/block
+        if (autoSaver != nullptr) autoSaver->rememberInputDeviceUid(action.inputUid); // every successful start passes here
         active = { action.inputUid, action.sinkUid, true, action.monitorUid };
         if (watcher != nullptr) watcher->watchSubDevices(mac::objectIdsForUids({ action.inputUid.toStdString(), action.sinkUid.toStdString(), action.monitorUid.toStdString() }));
 

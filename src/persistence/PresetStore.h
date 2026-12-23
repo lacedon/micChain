@@ -16,14 +16,15 @@ public:
     // Name actually used on disk (illegal chars -> '_'); empty if the name is unusable (empty, leading '.', > 200 bytes).
     // Distinct names can collide ("a?b" vs "a*b"): saving then overwrites, so callers should confirm.
     static juce::String sanitizeName(const juce::String&);
-    bool quarantineCurrent();           // renames current.xml to current.bad-<timestamp>.xml
+    bool backupCurrent();               // copies current.xml to current.bad-<timestamp>.xml; until that works, saveCurrent writes nothing
     bool saveCurrent(const juce::ValueTree&);
-    juce::ValueTree loadCurrent();      // invalid tree if missing/corrupt
+    juce::ValueTree loadCurrent();      // invalid tree if missing/corrupt. A file that exists but cannot be read is never saved over
     bool savePreset(const juce::String& name, const juce::ValueTree&); // false for empty/illegal names (e.g. "../x")
     juce::ValueTree loadPreset(const juce::String& name);
     bool deletePreset(const juce::String& name);
     juce::StringArray presetNames() const; // sorted, without ".xml"
 private:
     juce::File base;
+    bool backupPending = false, unreadAtLaunch = false; // either keeps saveCurrent from touching current.xml
 };
 }

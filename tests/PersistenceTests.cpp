@@ -1,3 +1,6 @@
+#include <csignal>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -310,16 +313,18 @@ TEST_CASE("store: Unicode names round-trip; colliding names overwrite; temp file
     CHECK(s.presetNames().size() == 2);
 }
 
-TEST_CASE("store: quarantineCurrent renames current.xml to current.bad-*.xml")
+TEST_CASE("store: backupCurrent copies current.xml to current.bad-*.xml")
 {
     TempDir t; PresetStore s(t.dir);
     REQUIRE(s.saveCurrent(sample("keep")));
-    REQUIRE(s.quarantineCurrent());
-    CHECK_FALSE(s.currentFile().existsAsFile());
+    REQUIRE(s.backupCurrent());
+    CHECK(s.loadCurrent()["marker"].toString() == "keep"); // the original stays until a save replaces it
     auto bad = t.dir.findChildFiles(juce::File::findFiles, false, "current.bad-*.xml");
     REQUIRE(bad.size() == 1);
     CHECK(bad[0].loadFileAsString().contains("keep"));
-    CHECK_FALSE(s.quarantineCurrent()); // nothing left to move
+    s.currentFile().deleteFile();
+    CHECK(s.backupCurrent()); // nothing to keep, so saving is not blocked
+    CHECK(s.saveCurrent(sample("new")));
 }
 
 TEST_CASE("serializer: missing node state warns and loads defaults")
@@ -614,7 +619,7 @@ TEST_CASE("restoreCurrent: unknown nodes are kept in a backup; settings and know
     CHECK(f.ids() == (allUnknown ? defaults : Ids { "gate" }));
     REQUIRE(badFiles(t).size() == 1);
     CHECK(badFiles(t)[0].loadFileAsString() == original);
-    CHECK(s.loadCurrent()["marker"].toString() == "keep");
+    CHECK(s.currentFile().loadFileAsString() == original);
     Fix again; restoreCurrent(again.c, s, s.loadCurrent());
     CHECK(again.ids() == f.ids());
     CHECK(badFiles(t).size() == 1);
@@ -636,13 +641,141 @@ TEST_CASE("restoreCurrent: edits made before audio starts are saved and survive 
     CHECK(Fix::param(next.c.liveNode(next.c.entryId(1)), "gain") == Catch::Approx(-6.f).margin(0.1));
 }
 
-TEST_CASE("store: a second quarantine in the same second keeps the first backup")
+TEST_CASE("store: a second backup in the same second keeps the first backup")
 {
     TempDir t; PresetStore s(t.dir);
     for (auto* content : { "first", "second", "third" })
     {
         s.currentFile().replaceWithText(content);
-        REQUIRE(s.quarantineCurrent());
+        REQUIRE(s.backupCurrent());
     }
     CHECK(badFiles(t).size() == 3);
+}
+
+// ---------------- current.xml under failures ----------------
+namespace
+{
+// Permissions are restored even when a REQUIRE throws, so TempDir can always be deleted.
+struct Mode
+{
+    juce::File f;
+    Mode(juce::File file, mode_t m) : f(std::move(file)) { ::chmod(f.getFullPathName().toRawUTF8(), m); }
+    ~Mode() { ::chmod(f.getFullPathName().toRawUTF8(), 0700); }
+};
+// A full disk for this process: no file can grow past `bytes`, so writes stop part way.
+struct FileSizeLimit
+{
+    rlimit old {};
+    void (*handler)(int);
+    explicit FileSizeLimit(juce::int64 bytes) : handler(std::signal(SIGXFSZ, SIG_IGN))
+    {
+        getrlimit(RLIMIT_FSIZE, &old);
+        rlimit r { (rlim_t) bytes, old.rlim_max };
+        setrlimit(RLIMIT_FSIZE, &r);
+    }
+    ~FileSizeLimit() { setrlimit(RLIMIT_FSIZE, &old); std::signal(SIGXFSZ, handler); }
+};
+const juce::String damaged = "<MicChain version=\"1\"><Chain> precious";
+juce::String unknownNodeFile() { return savedWith({ "gate", "future" }).toXmlString(); }
+void edit(Fix& f) { f.c.insert(0, "limiter"); }
+int tmpFiles(const TempDir& t) { return t.dir.findChildFiles(juce::File::findFiles, false, "*.tmp").size(); }
+}
+
+TEST_CASE("current.xml: nothing is written while the backup fails; it is retried before the first save")
+{
+    const auto content = GENERATE(damaged, unknownNodeFile());
+    Fix f; TempDir t; PresetStore s(t.dir);
+    s.currentFile().replaceWithText(content);
+    const auto original = s.currentFile().loadFileAsString();
+    std::unique_ptr<AutoSaver> as;
+    {
+        Mode readOnly(t.dir, 0500);
+        restoreCurrent(f.c, s, s.loadCurrent());
+        as = std::make_unique<AutoSaver>(f.c, s);
+        edit(f); as->flush();
+        CHECK(s.currentFile().loadFileAsString() == original);
+    }
+    as->flush();
+    REQUIRE(badFiles(t).size() == 1);
+    CHECK(badFiles(t)[0].loadFileAsString() == original);
+    CHECK(s.currentFile().loadFileAsString() != original);
+}
+
+TEST_CASE("current.xml: a save that runs out of space leaves the original, and a later save succeeds")
+{
+    Fix f; TempDir t; PresetStore s(t.dir);
+    s.currentFile().replaceWithText(unknownNodeFile());
+    const auto original = s.currentFile().loadFileAsString();
+    std::unique_ptr<AutoSaver> as;
+    {
+        FileSizeLimit full(s.currentFile().getSize()); // room for the backup, not for the bigger replacement
+        restoreCurrent(f.c, s, s.loadCurrent());
+        as = std::make_unique<AutoSaver>(f.c, s);
+        edit(f); as->flush();
+    }
+    CHECK(s.currentFile().loadFileAsString() == original);
+    REQUIRE(badFiles(t).size() == 1);
+    CHECK(badFiles(t)[0].loadFileAsString() == original);
+    CHECK(tmpFiles(t) == 0);
+    as->flush();
+    CHECK(s.currentFile().loadFileAsString() != original);
+    CHECK(badFiles(t).size() == 1);
+}
+
+TEST_CASE("current.xml: a partial copy is not a backup and is not left behind")
+{
+    Fix f; TempDir t; PresetStore s(t.dir);
+    s.currentFile().replaceWithText(unknownNodeFile());
+    const auto original = s.currentFile().loadFileAsString();
+    std::unique_ptr<AutoSaver> as;
+    {
+        FileSizeLimit full(20);
+        restoreCurrent(f.c, s, s.loadCurrent());
+        as = std::make_unique<AutoSaver>(f.c, s);
+        edit(f); as->flush();
+    }
+    CHECK(s.currentFile().loadFileAsString() == original);
+    CHECK(badFiles(t).isEmpty());
+    CHECK(tmpFiles(t) == 0);
+    as->flush();
+    REQUIRE(badFiles(t).size() == 1);
+    CHECK(badFiles(t)[0].loadFileAsString() == original);
+}
+
+TEST_CASE("current.xml: a file that could not be read at launch is never written over")
+{
+    const bool wholeFolder = GENERATE(true, false);
+    Fix f; TempDir t; PresetStore s(t.dir);
+    REQUIRE(s.saveCurrent(savedWith({ "gate" })));
+    const auto original = s.currentFile().loadFileAsString();
+    std::unique_ptr<AutoSaver> as;
+    {
+        Mode locked(wholeFolder ? t.dir : s.currentFile(), 0000);
+        restoreCurrent(f.c, s, s.loadCurrent());
+        as = std::make_unique<AutoSaver>(f.c, s);
+    }
+    edit(f); as->flush();
+    CHECK(f.ids().size() == defaults.size() + 1);
+    CHECK(s.currentFile().loadFileAsString() == original);
+}
+
+TEST_CASE("current.xml: a temp file left by a crash does not block saving")
+{
+    TempDir t; PresetStore s(t.dir);
+    t.dir.getChildFile("current.xml.tmp").replaceWithText("leftover");
+    REQUIRE(s.saveCurrent(sample("new")));
+    CHECK(s.loadCurrent()["marker"].toString() == "new");
+}
+
+TEST_CASE("autosaver: audio starting remembers the first microphone and never replaces a saved one")
+{
+    Fix f; TempDir t; PresetStore s(t.dir);
+    restoreCurrent(f.c, s, s.loadCurrent());
+    AutoSaver as(f.c, s);
+    as.flush();
+    CHECK_FALSE(s.currentFile().exists()); // first run without changes or audio
+    as.rememberInputDeviceUid("first"); as.rememberInputDeviceUid("fallback"); as.flush();
+    CHECK(s.loadCurrent()["inputDeviceUid"].toString() == "first");
+    as.setInputDeviceUid("chosen"); as.rememberInputDeviceUid("fallback"); as.flush();
+    CHECK(s.loadCurrent()["inputDeviceUid"].toString() == "chosen");
 }

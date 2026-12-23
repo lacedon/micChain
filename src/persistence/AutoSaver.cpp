@@ -16,6 +16,7 @@ void AutoSaver::setListenMode(ListenMode m) { listenMode = m; }
 void AutoSaver::setSinkDeviceUid(const juce::String& u) { sinkUid = u; }
 void AutoSaver::setSinkChannel(int c) { sinkCh = c; }
 void AutoSaver::setInputDeviceUid(const juce::String& u) { uid = u; }
+void AutoSaver::rememberInputDeviceUid(const juce::String& u) { if (uid.isEmpty()) uid = u; }
 juce::ValueTree AutoSaver::tree() const
 {
     auto t = toValueTree(controller);
@@ -53,10 +54,6 @@ void restoreCurrent(ChainController& c, PresetStore& store, const juce::ValueTre
     const bool restored = restore(c, saved, warnings);
     const bool complete = restored && c.size() == saved.getChildWithName("Chain").getNumChildren(); // restore() skips unknown nodes
     if (!restored || c.size() == 0) c.loadDefault();
-    if (complete || !store.currentFile().existsAsFile() || !store.quarantineCurrent() || !restored) return;
-    auto t = saved.createCopy(); // keep the settings and the nodes that did load, even if nothing is edited in this session
-    t.removeChild(t.getChildWithName("Chain"), nullptr);
-    t.addChild(toValueTree(c).getChildWithName("Chain").createCopy(), -1, nullptr);
-    store.saveCurrent(t);
+    if (!complete) store.backupCurrent(); // if it fails, the store retries before it saves anything
 }
 }

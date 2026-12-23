@@ -114,7 +114,7 @@ Press **Scan Plugins** once (in **+ Add Chain**). Found AU/VST3 effects appear u
 - **Structural changes.** Add/remove/reorder/load-preset builds a new `Chain` on the message thread, publishes it with an atomic pointer swap and crossfades for 5 ms. Retired chains go to a graveyard and are freed off the audio thread.
 - **Parameters and meters** are atomics: parameters are smoothed in the nodes, and the UI polls meter atomics from a timer.
 - **ChainController** is the message-thread model the UI and menu bar go through.
-- **Persistence.** `current.xml` is autosaved shortly after each change. It is loaded at launch before audio starts, so the chain can be edited without a device. A file that cannot be loaded completely is kept as `current.bad-<time>.xml`. Presets are `presets/<name>.xml`. Devices are stored by UID. Plugins store their description and state.
+- **Persistence.** `current.xml` is autosaved shortly after each change. It is loaded at launch before audio starts, so the chain can be edited without a device. A file that cannot be loaded completely is kept as `current.bad-<time>.xml`. Nothing is saved over it until that copy exists. If it cannot be read at all, it is left alone and changes are not saved until the next launch. Presets are `presets/<name>.xml`. Devices are stored by UID. Plugins store their description and state.
 - **Plugin scanner.** `micchain_scanner`, bundled next to the app executable, scans in a child process.
 - **Auto mode.** CoreAudio process objects (`kAudioHardwarePropertyProcessObjectList`) tell the app whether another process is running input on the output device.
 
