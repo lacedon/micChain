@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include "ContentFixture.h"
+#include "nodes/GainNode.h"
 using namespace micchain;
 using namespace micchain::test;
 
@@ -176,4 +177,28 @@ TEST_CASE("Content: the version label keeps the version and adds a clickable upd
     w.setUpdate({}, false);
     CHECK(v.text == appVersionLabel());
     CHECK(v.getWidth() == plain);
+}
+
+TEST_CASE("Content: with audio stopped, no node dies while the inspector still shows it")
+{
+    static micchain::Inspector* shown = nullptr;
+    static int diedWhileShown = 0;
+    struct Probe : micchain::GainNode
+    {
+        ~Probe() override { if (shown != nullptr && shown->node() == this) ++diedWhileShown; }
+    };
+    diedWhileShown = 0;
+    ContentRig f;
+    f.r.registerNode("gain", "Gain", [] { return std::make_unique<Probe>(); });
+    f.c.loadDefault();
+    auto& w = f.build();
+    const auto id = f.c.entryId(0);
+    w.select(id);
+    REQUIRE(w.inspector.node() == f.c.liveNode(id));
+    shown = &w.inspector;
+    SECTION("reorder") { f.c.move(id, 1); CHECK(w.inspector.node() == f.c.liveNode(id)); }
+    SECTION("remove") { f.c.remove(id); CHECK(w.inspector.node() == nullptr); }
+    SECTION("load a chain") { f.c.loadDefault(); CHECK(w.inspector.node() == nullptr); }
+    CHECK(diedWhileShown == 0);
+    shown = nullptr;
 }
