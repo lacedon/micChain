@@ -859,3 +859,28 @@ TEST_CASE("autosaver: an unreadable current.xml is reported from launch until a 
     next.loadCurrent();
     CHECK(AutoSaver(f.c, next).problem().isEmpty());
 }
+
+TEST_CASE("store: a temp file that cannot be removed fails the save at once, without growing it")
+{
+    TempDir t; PresetStore s(t.dir);
+    REQUIRE(s.saveCurrent(sample("old")));
+    const auto before = s.currentFile().loadFileAsString();
+    const auto tmp = t.dir.getChildFile("current.xml.tmp");
+    const int kind = GENERATE(0, 1, 2); // read-only folder, locked leftover, append-only folder
+    CAPTURE(kind);
+    REQUIRE(tmp.replaceWithText("leftover"));
+    const auto locked = (kind == 1 ? tmp : t.dir).getFullPathName();
+    if (kind == 0) REQUIRE(::chmod(locked.toRawUTF8(), 0500) == 0);
+    else REQUIRE(::chflags(locked.toRawUTF8(), kind == 1 ? UF_IMMUTABLE : UF_APPEND) == 0);
+    const auto start = std::chrono::steady_clock::now();
+    const bool saved = s.saveCurrent(sample("new"));
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    ::chflags(locked.toRawUTF8(), 0); // before any check, so TempDir can be deleted
+    ::chmod(t.dir.getFullPathName().toRawUTF8(), 0700);
+    CHECK_FALSE(saved);
+    CHECK(took.count() < 40);
+    CHECK(s.currentFile().loadFileAsString() == before);
+    CHECK(tmp.loadFileAsString() == "leftover");
+    REQUIRE(s.saveCurrent(sample("new")));
+    CHECK(tmpFiles(t) == 0);
+}
