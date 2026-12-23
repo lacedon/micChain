@@ -44,7 +44,7 @@ struct Fix
 
 struct TempDir
 {
-    juce::File dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("micchain_t14_" + juce::Uuid().toString());
+    juce::File dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(juce::String::fromUTF8("micchain_t14_\xc3\xa9\xd0\x96_") + juce::Uuid().toString()); // non-ASCII on purpose
     TempDir() { dir.createDirectory(); }
     ~TempDir() { dir.deleteRecursively(); }
 };
@@ -757,6 +757,20 @@ TEST_CASE("current.xml: a file that could not be read at launch is never written
     edit(f); as->flush();
     CHECK(f.ids().size() == defaults.size() + 1);
     CHECK(s.currentFile().loadFileAsString() == original);
+}
+
+TEST_CASE("store: a preset save that fails keeps the old preset")
+{
+    TempDir t; PresetStore s(t.dir);
+    REQUIRE(s.savePreset("p", sample("old")));
+    bool saved = true;
+    {
+        FileSizeLimit full(20);
+        saved = s.savePreset("p", sample("new"));
+    }
+    CHECK_FALSE(saved);
+    CHECK(s.loadPreset("p")["marker"].toString() == "old");
+    CHECK(s.presetsDir().getNumberOfChildFiles(juce::File::findFiles) == 1);
 }
 
 TEST_CASE("current.xml: a temp file left by a crash does not block saving")

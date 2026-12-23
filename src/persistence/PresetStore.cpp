@@ -1,6 +1,5 @@
 #include "PresetStore.h"
-#include <cerrno>
-#include <sys/stat.h>
+#include <filesystem>
 namespace micchain
 {
 namespace
@@ -28,8 +27,9 @@ bool write(const juce::File& f, const juce::ValueTree& t)
 // False also when we cannot tell, e.g. the folder is not searchable.
 bool isMissing(const juce::File& f)
 {
-    struct stat s;
-    return ::stat(f.getFullPathName().toRawUTF8(), &s) != 0 && errno == ENOENT;
+    std::error_code ec; // char8_t: a plain char path is read in the ANSI code page on Windows
+    const std::filesystem::path path(reinterpret_cast<const char8_t*>(f.getFullPathName().toRawUTF8()));
+    return std::filesystem::status(path, ec).type() == std::filesystem::file_type::not_found;
 }
 bool readWhole(const juce::File& f, juce::MemoryBlock& bytes) { return f.loadFileAsData(bytes) && (juce::int64) bytes.getSize() == f.getSize(); }
 juce::ValueTree read(const juce::File& f)
