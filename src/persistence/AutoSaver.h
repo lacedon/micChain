@@ -8,7 +8,7 @@
 namespace micchain
 {
 // Baseline = state at construction (no save if nothing changes). Debounced autosave. Each tick serializes the chain; if the XML differs from the last saved/seen XML and has been
-// unchanged for debounceMs, writes PresetStore::saveCurrent. Preserves "inputDeviceUid" via setInputDeviceUid.
+// unchanged for debounceMs, or maxWaitMs have passed since the first unsaved change, writes PresetStore::saveCurrent. Preserves "inputDeviceUid" via setInputDeviceUid.
 class AutoSaver : private juce::Timer
 {
 public:
@@ -23,7 +23,7 @@ public:
     void setSinkChannel(int);                      // saved as root "sinkChannel" (0-based first channel of the pair)
     void setInputDeviceUid(const juce::String&); // included in the saved root; a change counts as a change
     void rememberInputDeviceUid(const juce::String&); // audio started: keeps this mic only if none is saved or chosen yet
-    // Deterministic driver; the real timer calls tick(Time::getMillisecondCounter()).
+    // Deterministic driver; the real timer calls tick(Time::getMillisecondCounterHiRes()).
     void tick(juce::int64 nowMs);
     juce::String problem() const; // why changes are not being saved; empty while saving works
     void flush(); // save now if the state differs from the last save (call on quit)
@@ -32,6 +32,8 @@ private:
     ChainController& controller;
     PresetStore& store;
     int debounceMs;
+    // A plugin's state may differ on every read and never rest; this then bounds what a crash loses, at one write per wait.
+    static constexpr int maxWaitMs = 30000;
     juce::ValueTree tree() const;
     juce::String serialize() const;
     std::optional<float> monDb;
@@ -40,7 +42,7 @@ private:
     std::optional<ListenMode> listenMode;
     int sinkCh = 0;
     juce::String sinkUid, monUid, uid, savedXml, seenXml;
-    juce::int64 changedAt = 0;
+    juce::int64 changedAt = 0, firstChangeAt = 0;
     bool changing = false, failed = false;
 };
 
