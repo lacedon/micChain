@@ -1,3 +1,4 @@
+#include <chrono>
 #include <csignal>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -792,4 +793,94 @@ TEST_CASE("autosaver: audio starting remembers the first microphone and never re
     CHECK(s.loadCurrent()["inputDeviceUid"].toString() == "first");
     as.setInputDeviceUid("chosen"); as.rememberInputDeviceUid("fallback"); as.flush();
     CHECK(s.loadCurrent()["inputDeviceUid"].toString() == "chosen");
+}
+
+// ---------------- issue #27: a save that fails ----------------
+TEST_CASE("store: a save over a locked file fails at once and leaves it intact")
+{
+    TempDir t; PresetStore s(t.dir);
+    REQUIRE(s.saveCurrent(sample("old")));
+    const auto path = s.currentFile().getFullPathName();
+    const auto before = s.currentFile().loadFileAsString();
+    REQUIRE(::chflags(path.toRawUTF8(), UF_IMMUTABLE) == 0);
+    const auto start = std::chrono::steady_clock::now();
+    const bool saved = s.saveCurrent(sample("new"));
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    ::chflags(path.toRawUTF8(), 0); // before any check, so TempDir can be deleted
+    CHECK_FALSE(saved);
+    CHECK(took.count() < 250);
+    CHECK(s.currentFile().loadFileAsString() == before);
+    CHECK(tmpFiles(t) == 0);
+}
+
+TEST_CASE("autosaver: problem() is set by a failed save and cleared by the next one that works")
+{
+    Fix f; TempDir t; PresetStore s(t.dir);
+    AutoSaver as(f.c, s);
+    CHECK(as.problem().isEmpty());
+    {
+        Mode readOnly(t.dir, 0500);
+        edit(f); as.tick(0); as.tick(1000);
+        CHECK(as.problem().contains(t.dir.getFullPathName()));
+        as.tick(1250);
+        CHECK(as.problem().isNotEmpty());
+    }
+    as.tick(2250);
+    CHECK(as.problem().isEmpty());
+    CHECK(s.currentFile().existsAsFile());
+}
+
+TEST_CASE("autosaver: problem() is cleared when the unsaved change is undone")
+{
+    Fix f; TempDir t; PresetStore s(t.dir);
+    AutoSaver as(f.c, s);
+    Mode readOnly(t.dir, 0500);
+    edit(f); as.flush();
+    REQUIRE(as.problem().isNotEmpty());
+    f.c.remove(f.c.entryId(0));
+    as.tick(0);
+    CHECK(as.problem().isEmpty());
+}
+
+TEST_CASE("autosaver: an unreadable current.xml is reported from launch until a relaunch that can read it")
+{
+    Fix f; TempDir t; PresetStore s(t.dir);
+    REQUIRE(s.saveCurrent(sample("old")));
+    {
+        Mode noRead(s.currentFile(), 0000);
+        restoreCurrent(f.c, s, s.loadCurrent());
+    }
+    AutoSaver as(f.c, s);
+    CHECK(as.problem().contains("quit and reopen"));
+    CHECK(as.problem().contains(s.currentFile().getFullPathName()));
+    edit(f); as.flush();
+    CHECK(as.problem().contains("quit and reopen"));
+    PresetStore next(t.dir);
+    next.loadCurrent();
+    CHECK(AutoSaver(f.c, next).problem().isEmpty());
+}
+
+TEST_CASE("store: a temp file that cannot be removed fails the save at once, without growing it")
+{
+    TempDir t; PresetStore s(t.dir);
+    REQUIRE(s.saveCurrent(sample("old")));
+    const auto before = s.currentFile().loadFileAsString();
+    const auto tmp = t.dir.getChildFile("current.xml.tmp");
+    const int kind = GENERATE(0, 1, 2); // read-only folder, locked leftover, append-only folder
+    CAPTURE(kind);
+    REQUIRE(tmp.replaceWithText("leftover"));
+    const auto locked = (kind == 1 ? tmp : t.dir).getFullPathName();
+    if (kind == 0) REQUIRE(::chmod(locked.toRawUTF8(), 0500) == 0);
+    else REQUIRE(::chflags(locked.toRawUTF8(), kind == 1 ? UF_IMMUTABLE : UF_APPEND) == 0);
+    const auto start = std::chrono::steady_clock::now();
+    const bool saved = s.saveCurrent(sample("new"));
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    ::chflags(locked.toRawUTF8(), 0); // before any check, so TempDir can be deleted
+    ::chmod(t.dir.getFullPathName().toRawUTF8(), 0700);
+    CHECK_FALSE(saved);
+    CHECK(took.count() < 40);
+    CHECK(s.currentFile().loadFileAsString() == before);
+    CHECK(tmp.loadFileAsString() == "leftover");
+    REQUIRE(s.saveCurrent(sample("new")));
+    CHECK(tmpFiles(t) == 0);
 }

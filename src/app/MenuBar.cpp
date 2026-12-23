@@ -16,6 +16,7 @@ std::vector<TrayItem> buildTrayMenuModel(const TrayState& s)
         { "Quit", TrayId::quit, false, true, {} },
     };
     if (s.updateLabel.isNotEmpty()) items.insert(items.begin() + 2, { s.updateLabel, TrayId::update, false, s.updateEnabled, {} });
+    if (s.saveFailing) items.insert(items.begin() + 1, { "Changes are not being saved", -1, false, false, {} });
     return items;
 }
 

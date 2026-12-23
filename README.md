@@ -151,6 +151,7 @@ Command-line tools (in `build/micchain_<name>_artefacts/`):
 
 ## Troubleshooting
 
+- **Changes are not being saved:** the warning in the window (and in the menu bar menu) means the chain will be lost on quit. If it asks you to check the free disk space and that the files are not locked or read-only, free some space, or unlock the files in the MicChain data folder and make them writable; the warning goes away once a save works. If the saved chain could not be read at launch, give yourself permission to read `current.xml`, then quit and reopen MicChain.
 - **No sound in Zoom/OBS:** the output in MicChain must be BlackHole 2ch, and the app's microphone must also be BlackHole 2ch. Check that Listening isn't Off, and **Processing is on** is checked (unchecked passes the raw mic).
 - **Orange mic indicator all the time:** set Listening to **Off** or **Auto**.
 - **Crackles or dropouts:** switch the buffer to 128. Heavy plugins also add latency and CPU.

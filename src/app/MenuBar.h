@@ -13,6 +13,7 @@ struct TrayState
     juce::String currentPreset;
     juce::String updateLabel; // empty: no update item
     bool updateEnabled = false;
+    bool saveFailing = false;
 };
 
 struct TrayItem

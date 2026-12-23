@@ -122,6 +122,7 @@ private:
         s.status = running ? "Running" : trayStatus;
         s.presets = store.presetNames();
         s.currentPreset = currentPreset;
+        s.saveFailing = autoSaver != nullptr && autoSaver->problem().isNotEmpty();
         if (updates != nullptr) { s.updateLabel = updates->menuLabel(); s.updateEnabled = updates->canStart(); }
         return s;
     }
@@ -266,6 +267,7 @@ private:
             m.listenMode = mode;
             m.rawCompare = engine.isRawCompare(); // shown by the sidebar's Processing checkbox
             window->setModel(m);
+            window->setSaveWarning(autoSaver != nullptr ? autoSaver->problem() : juce::String()); // null on the first refresh
             return m;
         };
         h.onMicChanged = [this](juce::String uid)

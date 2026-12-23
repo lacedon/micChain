@@ -18,6 +18,7 @@ public:
     static juce::String sanitizeName(const juce::String&);
     bool backupCurrent();               // copies current.xml to current.bad-<timestamp>.xml; until that works, saveCurrent writes nothing
     bool saveCurrent(const juce::ValueTree&);
+    bool isCurrentLocked() const { return unreadAtLaunch; } // current.xml is not written for the rest of the session
     juce::ValueTree loadCurrent();      // invalid tree if missing/corrupt. A file that exists but cannot be read is never saved over
     bool savePreset(const juce::String& name, const juce::ValueTree&); // false for empty/illegal names (e.g. "../x")
     juce::ValueTree loadPreset(const juce::String& name);

@@ -190,3 +190,15 @@ TEST_CASE("app menu: the ids do not clash with the tray's")
     for (int id : { AppMenuId::theme, AppMenuId::themeLight, AppMenuId::themeDark, AppMenuId::themeAuto, AppMenuId::login })
         CHECK(id > TrayId::quit);
 }
+
+TEST_CASE("tray menu: says when changes are not being saved")
+{
+    TrayState s; s.status = "Running"; s.updateLabel = "Update to v0.3.0";
+    const auto fine = buildTrayMenuModel(s);
+    s.saveFailing = true;
+    const auto m = buildTrayMenuModel(s);
+    REQUIRE(m.size() == fine.size() + 1);
+    CHECK(m[1].label == "Changes are not being saved");
+    CHECK_FALSE(m[1].enabled);
+    CHECK(m[2].id == 0); // separator
+}

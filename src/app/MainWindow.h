@@ -23,6 +23,7 @@ public:
     void setOutputNote(const juce::String& s) { content.inspector.setOutputNote(s); content.canvas.setOutputNote(s); }
     void setLevelMeters(const micchain::Meter* in, const micchain::Meter* out) { content.canvas.setLevelMeters(in, out); }
     micchain::HeaderBar& header() { return content.header; }
+    void setSaveWarning(const juce::String& s) { content.setSaveWarning(s); }
     void setUpdate(const juce::String& label, bool clickable) { content.setUpdate(label, clickable); }
     void onUpdateClicked(std::function<void()> f) { content.onUpdateClicked = std::move(f); }
     void lookAndFeelChanged() override { setBackgroundColour(juce::Colour(micchain::theme::current().surface)); }
@@ -80,6 +81,11 @@ public:
             inspector.setController(&c);
             inspector.setRegistry(&r);
             addChildComponent(addPanel);
+            saveWarning.setFont(micchain::theme::font(micchain::theme::fontBody));
+            saveWarning.setColour(juce::Label::textColourId, juce::Colour(micchain::theme::danger));
+            saveWarning.setBorderSize({}); // lines up with the screen titles
+            saveWarning.setMinimumHorizontalScale(1.f);
+            addChildComponent(saveWarning);
             version.onClick = [this] { if (onUpdateClicked) onUpdateClicked(); };
             addAndMakeVisible(version); // added last: stays above every body screen
             tooltips.setOpaque(false); // TooltipWindow forces opaque; the LookAndFeel paints radius-4 corners that must stay clear
@@ -91,6 +97,28 @@ public:
             resized();
         }
         std::function<void()> onUpdateClicked;
+        // A lasting warning above every body screen (empty: none). Autosave retries by itself, so there is no popup.
+        void setSaveWarning(const juce::String& text)
+        {
+            // never move the screens under a held button (a dragged EQ handle would jump the gain); the next poll applies it
+            if (text == saveWarning.getText() || juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return;
+            saveWarning.setText(text, juce::dontSendNotification);
+            saveWarning.setTooltip(text);
+            saveWarning.setVisible(text.isNotEmpty());
+            resized();
+            if (text.isNotEmpty()) juce::AccessibilityHandler::postAnnouncement(text, juce::AccessibilityHandler::AnnouncementPriority::medium);
+        }
+        juce::Label saveWarning;
+        std::function<void(const juce::String&)> showError = [](const juce::String& message)
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "MicChain", message);
+        };
+        void savePreset(const juce::String& name)
+        {
+            if (store.savePreset(name, toValueTree(controller))) current = name;
+            else showError("Could not save the preset \"" + name + "\". Check the free disk space, and that the files are not locked or read-only in "
+                           + store.presetsDir().getFullPathName() + ".");
+        }
 
         // Sidebar + the shown body screen follow the model hub's model. Never fires a callback.
         void setModel(const micchain::HeaderBar::Model& m)
@@ -154,6 +182,7 @@ public:
             auto b = getLocalBounds();
             canvas.setBounds(b.removeFromLeft(sidebarW));
             b.removeFromBottom(versionStripH); // scrolled body content (and scrollbars) end 6 px above the version label
+            if (saveWarning.isVisible()) saveWarning.setBounds(b.removeFromTop(60).reduced(12, 6));
             inspector.setBounds(b);
             addPanel.setBounds(b);
             // bottom-right, body's 12 px padding, on the sidebar footer's line (NodeCanvas::layoutFooter: y = h - 24, h 15)
@@ -242,7 +271,7 @@ public:
                                                      .withMessage("Illegal preset name (empty, starts with '.', or too long).").withButton("OK"), nullptr);
                     return;
                 }
-                auto save = [safe, name] { if (safe != nullptr && safe->store.savePreset(name, toValueTree(safe->controller))) safe->current = name; };
+                auto save = [safe, name] { if (safe != nullptr) safe->savePreset(name); };
                 if (safe->store.presetNames().contains(name, true)) safe->confirm("Overwrite preset \"" + name + "\"?", save);
                 else save();
             }), true);

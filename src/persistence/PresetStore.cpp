@@ -4,18 +4,31 @@ namespace micchain
 {
 namespace
 {
+std::filesystem::path toPath(const juce::File& f) // char8_t: a plain char path is read in the ANSI code page on Windows
+{
+    return reinterpret_cast<const char8_t*>(f.getFullPathName().toRawUTF8());
+}
 // f ends up holding all of `data` or is left as it was. JUCE's replaceWithText ignores write errors (full disk), hence the size check.
 bool writeWhole(const juce::File& f, const void* data, size_t size)
 {
     if (!f.getParentDirectory().createDirectory()) return false;
-    juce::TemporaryFile tmp(f, f.getSiblingFile(f.getFileName() + ".tmp")); // not *.xml, so never listed; removed by destructor if not moved
-    tmp.getFile().deleteFile(); // a crash may have left one, and the stream appends
+    // Not juce::TemporaryFile: its destructor sleeps between retries when the temp file cannot be deleted.
+    const auto tmp = f.getSiblingFile(f.getFileName() + ".tmp"); // not *.xml, so never listed
+    std::error_code ec;
+    std::filesystem::remove(toPath(tmp), ec); // a crash may have left one, and the stream appends
+    if (ec) return false;
     {
-        juce::FileOutputStream out(tmp.getFile());
+        juce::FileOutputStream out(tmp);
         if (!out.openedOk()) return false;
         out.write(data, size);
     }
-    return tmp.getFile().getSize() == (juce::int64) size && tmp.overwriteTargetFileWithTemporary();
+    if (tmp.getSize() == (juce::int64) size)
+    {
+        std::filesystem::rename(toPath(tmp), toPath(f), ec); // one attempt: the caller runs on the message thread
+        if (!ec) return true;
+    }
+    std::filesystem::remove(toPath(tmp), ec);
+    return false;
 }
 bool write(const juce::File& f, const juce::ValueTree& t)
 {
@@ -27,9 +40,8 @@ bool write(const juce::File& f, const juce::ValueTree& t)
 // False also when we cannot tell, e.g. the folder is not searchable.
 bool isMissing(const juce::File& f)
 {
-    std::error_code ec; // char8_t: a plain char path is read in the ANSI code page on Windows
-    const std::filesystem::path path(reinterpret_cast<const char8_t*>(f.getFullPathName().toRawUTF8()));
-    return std::filesystem::status(path, ec).type() == std::filesystem::file_type::not_found;
+    std::error_code ec;
+    return std::filesystem::status(toPath(f), ec).type() == std::filesystem::file_type::not_found;
 }
 bool readWhole(const juce::File& f, juce::MemoryBlock& bytes) { return f.loadFileAsData(bytes) && (juce::int64) bytes.getSize() == f.getSize(); }
 juce::ValueTree read(const juce::File& f)
