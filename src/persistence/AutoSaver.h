@@ -25,6 +25,7 @@ public:
     void rememberInputDeviceUid(const juce::String&); // audio started: keeps this mic only if none is saved or chosen yet
     // Deterministic driver; the real timer calls tick(Time::getMillisecondCounter()).
     void tick(juce::int64 nowMs);
+    juce::String problem() const; // why changes are not being saved; empty while saving works
     void flush(); // save now if the state differs from the last save (call on quit)
 private:
     void timerCallback() override;
@@ -40,7 +41,7 @@ private:
     int sinkCh = 0;
     juce::String sinkUid, monUid, uid, savedXml, seenXml;
     juce::int64 changedAt = 0;
-    bool changing = false;
+    bool changing = false, failed = false;
 };
 
 // Launch: shows the saved chain, or the default chain if nothing usable is saved. A current.xml that could not be loaded completely

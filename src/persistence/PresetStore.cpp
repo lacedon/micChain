@@ -4,6 +4,10 @@ namespace micchain
 {
 namespace
 {
+std::filesystem::path toPath(const juce::File& f) // char8_t: a plain char path is read in the ANSI code page on Windows
+{
+    return reinterpret_cast<const char8_t*>(f.getFullPathName().toRawUTF8());
+}
 // f ends up holding all of `data` or is left as it was. JUCE's replaceWithText ignores write errors (full disk), hence the size check.
 bool writeWhole(const juce::File& f, const void* data, size_t size)
 {
@@ -15,7 +19,10 @@ bool writeWhole(const juce::File& f, const void* data, size_t size)
         if (!out.openedOk()) return false;
         out.write(data, size);
     }
-    return tmp.getFile().getSize() == (juce::int64) size && tmp.overwriteTargetFileWithTemporary();
+    if (tmp.getFile().getSize() != (juce::int64) size) return false;
+    std::error_code ec; // one attempt: JUCE's overwriteTargetFileWithTemporary sleeps 5 x 100 ms on the message thread when it fails
+    std::filesystem::rename(toPath(tmp.getFile()), toPath(f), ec);
+    return !ec;
 }
 bool write(const juce::File& f, const juce::ValueTree& t)
 {
@@ -27,9 +34,8 @@ bool write(const juce::File& f, const juce::ValueTree& t)
 // False also when we cannot tell, e.g. the folder is not searchable.
 bool isMissing(const juce::File& f)
 {
-    std::error_code ec; // char8_t: a plain char path is read in the ANSI code page on Windows
-    const std::filesystem::path path(reinterpret_cast<const char8_t*>(f.getFullPathName().toRawUTF8()));
-    return std::filesystem::status(path, ec).type() == std::filesystem::file_type::not_found;
+    std::error_code ec;
+    return std::filesystem::status(toPath(f), ec).type() == std::filesystem::file_type::not_found;
 }
 bool readWhole(const juce::File& f, juce::MemoryBlock& bytes) { return f.loadFileAsData(bytes) && (juce::int64) bytes.getSize() == f.getSize(); }
 juce::ValueTree read(const juce::File& f)

@@ -35,7 +35,7 @@ juce::String AutoSaver::serialize() const { return tree().toXmlString(); }
 void AutoSaver::tick(juce::int64 now)
 {
     const auto xml = serialize();
-    if (xml == savedXml) { changing = false; return; }
+    if (xml == savedXml) { changing = failed = false; return; }
     if (!changing || xml != seenXml) { seenXml = xml; changedAt = now; changing = true; return; }
     if (now - changedAt >= debounceMs) flush();
 }
@@ -44,7 +44,17 @@ void AutoSaver::flush()
     const auto t = tree();
     const auto xml = t.toXmlString();
     changing = false;
-    if (xml != savedXml && store.saveCurrent(t)) savedXml = xml;
+    failed = xml != savedXml && !store.saveCurrent(t);
+    if (!failed) savedXml = xml;
+}
+juce::String AutoSaver::problem() const
+{
+    if (store.isCurrentLocked())
+        return "Changes are not being saved, because the saved chain could not be read when MicChain started. Check the permissions of "
+               + store.currentFile().getFullPathName() + ", then quit and reopen MicChain.";
+    if (failed)
+        return "Changes are not being saved. Check the free disk space and the permissions of " + store.currentFile().getParentDirectory().getFullPathName() + ".";
+    return {};
 }
 void AutoSaver::timerCallback() { tick((juce::int64) juce::Time::getMillisecondCounter()); }
 

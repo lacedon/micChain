@@ -202,3 +202,77 @@ TEST_CASE("Content: with audio stopped, no node dies while the inspector still s
     CHECK(diedWhileShown == 0);
     shown = nullptr;
 }
+
+TEST_CASE("Content: the save warning is above every screen and goes away", "[ui][window]")
+{
+    ContentRig f;
+    const auto comp = f.c.insert(0, "compressor");
+    auto& w = f.build();
+    auto& warn = w.saveWarning;
+    CHECK_FALSE(warn.isVisible());
+    w.select(comp);
+    const auto before = w.inspector.getBounds();
+    const juce::String text = "Changes are not being saved, because the saved chain could not be read when MicChain started. Check the permissions of "
+                              "/Users/firstname.lastname/Library/Application Support/MicChain/current.xml, then quit and reopen MicChain.";
+    w.setSaveWarning(text);
+    CHECK(warn.getText() == text);
+    CHECK(warn.getTooltip() == text);
+    for (auto id : { ChainController::invalidId, NodeCanvas::sourceEntryId, comp, NodeCanvas::sinkEntryId, NodeCanvas::addChainEntryId })
+    {
+        w.select(id);
+        CHECK(warn.isVisible());
+        CHECK(warn.getX() >= MainWindow::Content::sidebarW);
+        CHECK(warn.getRight() <= w.getWidth());
+        CHECK(warn.getBottom() <= w.inspector.getY());
+        CHECK(warn.getBottom() <= w.addPanel.getY());
+        juce::AttributedString a;
+        a.append(text, warn.getFont());
+        juce::TextLayout layout;
+        layout.createLayout(a, (float) warn.getWidth());
+        CHECK(layout.getHeight() <= (float) warn.getHeight());
+    }
+    w.select(comp);
+    w.setSaveWarning({});
+    CHECK_FALSE(warn.isVisible());
+    CHECK(w.inspector.getBounds() == before);
+}
+
+TEST_CASE("Content: the save warning is red text on the surface in both themes", "[ui][window]")
+{
+    ContentRig f;
+    auto& w = f.build();
+    w.setSaveWarning("Changes are not being saved. Check the free disk space.");
+    for (auto* p : { &theme::light(), &theme::dark() })
+    {
+        theme::setCurrent(*p);
+        const auto img = w.createComponentSnapshot(w.saveWarning.getBounds(), false);
+        int red = 0;
+        for (int y = 0; y < img.getHeight(); ++y)
+            for (int x = 0; x < img.getWidth(); ++x)
+            {
+                const auto c = img.getPixelAt(x, y);
+                if (c.getRed() > 200 && c.getGreen() < 80 && c.getBlue() < 80) ++red;
+            }
+        CHECK(red > 50);
+        CHECK(img.getPixelAt(img.getWidth() - 1, img.getHeight() - 1) == juce::Colour(p->surface));
+    }
+    theme::setCurrent(theme::light());
+}
+
+TEST_CASE("Content: a preset that cannot be saved is reported once and does not become current", "[ui][window]")
+{
+    ContentRig f;
+    auto& w = f.build();
+    juce::StringArray errors;
+    w.showError = [&](const juce::String& e) { errors.add(e); };
+    REQUIRE(f.store.presetsDir().replaceWithText("not a folder"));
+    w.savePreset("Voice");
+    REQUIRE(errors.size() == 1);
+    CHECK(errors[0].contains("\"Voice\""));
+    CHECK(errors[0].contains(f.store.presetsDir().getFullPathName()));
+    CHECK(w.current.isEmpty());
+    REQUIRE(f.store.presetsDir().deleteFile());
+    w.savePreset("Voice");
+    CHECK(errors.size() == 1);
+    CHECK(w.current == "Voice");
+}
