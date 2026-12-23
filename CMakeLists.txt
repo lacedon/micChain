@@ -49,6 +49,8 @@ juce_add_binary_data(micchain_assets HEADER_NAME MicChainAssets.h NAMESPACE MicC
     assets/ui-icons/checkbox-on.svg assets/ui-icons/checkbox-off.svg assets/ui-icons/drag-handle.svg
     assets/ui-icons/dropdown-chevron.svg assets/ui-icons/edit.svg assets/ui-icons/remove.svg assets/ui-icons/question.svg)
 
+# The app's identity: Info.plist, code signature, updater and status item. scripts/package.sh checks it independently.
+set(MICCHAIN_BUNDLE_ID com.lacedon.micchain.app)
 add_library(micchain_core STATIC src/core/Placeholder.cpp src/platform/mac/AggregateDevice.mm src/platform/mac/LoginItem.mm src/platform/mac/StatusItem.mm src/platform/mac/DeviceWatcher.mm src/platform/mac/BlackHoleConsumers.mm src/engine/AutoListen.cpp src/engine/DeviceDecision.cpp src/app/MenuBar.cpp
     src/engine/Engine.cpp src/engine/Latency.cpp src/engine/Routing.cpp src/engine/DeviceSetup.cpp src/engine/Onset.cpp
     src/engine/Meter.cpp src/engine/NodeBase.cpp src/engine/NodeRegistry.cpp src/engine/Chain.cpp src/engine/ChainController.cpp
@@ -57,7 +59,7 @@ add_library(micchain_core STATIC src/core/Placeholder.cpp src/platform/mac/Aggre
     src/ui/NodeTile.cpp src/ui/NodeCanvas.cpp src/ui/EqCurveEditor.cpp src/ui/Inspector.cpp src/ui/PluginEditorWindow.cpp src/ui/PluginScanJob.cpp src/ui/HeaderBar.cpp
     src/ui/Theme.cpp src/ui/MicChainLookAndFeel.cpp src/ui/AddChainPanel.cpp)
 target_include_directories(micchain_core PUBLIC src)
-target_compile_definitions(micchain_core PUBLIC ${MICCHAIN_JUCE_DEFS})
+target_compile_definitions(micchain_core PUBLIC ${MICCHAIN_JUCE_DEFS} PRIVATE MICCHAIN_BUNDLE_ID="${MICCHAIN_BUNDLE_ID}")
 target_link_libraries(micchain_core PUBLIC
     juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_gui_extra juce::juce_cryptography
     PRIVATE micchain_assets juce::juce_recommended_config_flags)
@@ -65,7 +67,7 @@ target_link_libraries(micchain_core PUBLIC "-framework CoreAudio" "-framework Co
 
 juce_add_gui_app(MicChain
     PRODUCT_NAME "MicChain"
-    BUNDLE_ID com.micchain.app
+    BUNDLE_ID ${MICCHAIN_BUNDLE_ID}
     VERSION "${MICCHAIN_VERSION_FULL}"             # CFBundleShortVersionString
     BUILD_VERSION "${MICCHAIN_VERSION_NUMERIC}"    # CFBundleVersion (must be numeric)
     ICON_BIG ${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/MicChain-1024.png
@@ -73,13 +75,15 @@ juce_add_gui_app(MicChain
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "MicChain processes your microphone signal in real time.")
 target_sources(MicChain PRIVATE src/app/Main.cpp src/app/MainWindow.cpp src/app/AppUpdates.cpp)
-target_compile_definitions(MicChain PRIVATE JUCE_APPLICATION_NAME_STRING="MicChain" JUCE_APPLICATION_VERSION_STRING="${MICCHAIN_VERSION_FULL}")
+target_compile_definitions(MicChain PRIVATE JUCE_APPLICATION_NAME_STRING="MicChain" JUCE_APPLICATION_VERSION_STRING="${MICCHAIN_VERSION_FULL}"
+    MICCHAIN_BUNDLE_ID="${MICCHAIN_BUNDLE_ID}")
 add_dependencies(MicChain micchain_scanner)
 # Bundle the scan helper next to the app executable (Main.cpp resolves it there); re-sign ad hoc since the bundle changed.
+# The fixed designated requirement makes macOS treat every build as the same app (Launch at Login). Not for the scanner.
 add_custom_command(TARGET MicChain POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:micchain_scanner> $<TARGET_FILE_DIR:MicChain>/micchain_scanner
     COMMAND codesign --force --sign - $<TARGET_FILE_DIR:MicChain>/micchain_scanner
-    COMMAND codesign --force --sign - $<TARGET_BUNDLE_DIR:MicChain>
+    COMMAND codesign --force --sign - "-r=designated => identifier \"${MICCHAIN_BUNDLE_ID}\"" $<TARGET_BUNDLE_DIR:MicChain>
     VERBATIM)
 target_link_libraries(MicChain PRIVATE micchain_core juce::juce_recommended_warning_flags)
 

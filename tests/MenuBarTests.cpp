@@ -67,6 +67,15 @@ TEST_CASE("login item status mapping")
     CHECK_FALSE(mac::loginStatusIsOn(3));
 }
 
+TEST_CASE("login item: a refused registration says where to fix it")
+{
+    const juce::String domain = "SMAppServiceErrorDomain";
+    CHECK(mac::loginErrorText(true, domain, 1, "sys").contains("Login Items"));
+    CHECK(mac::loginErrorText(false, domain, 1, "sys") == "sys");
+    CHECK(mac::loginErrorText(true, domain, 2, "sys") == "sys");
+    CHECK(mac::loginErrorText(true, "NSPOSIXErrorDomain", 1, "sys") == "sys");
+}
+
 TEST_CASE("tray NSMenu built from the model")
 {
     TrayState s; s.status = "Running"; s.presets = { "a", "b" }; s.currentPreset = "b";

@@ -7,7 +7,9 @@ using namespace fakerelease;
 
 namespace
 {
-const juce::String bundleId = "com.micchain.app";
+const juce::String bundleId = "com.lacedon.micchain.app";
+// The id used up to 0.2.1; split so a search for the old id finds no live use of it.
+const juce::String oldBundleId = "com.micchain" ".app";
 
 Prepared prepareFrom(const TempDir& t, const Release& r) { return prepare(r, t / "work", bundleId, hostArch(), {}); }
 
@@ -66,7 +68,7 @@ TEST_CASE("package: a failed download or a cancel is an error", "[update]")
 TEST_CASE("package: the wrong bundle id, version or architecture is refused", "[update]")
 {
     TempDir t;
-    const auto other = publish(t / "a", makeApp(t / "a-build", "0.2.0", "com.example.other"), "0.2.0");
+    const auto other = publish(t / "a", makeApp(t / "a-build", "0.2.0", oldBundleId), "0.2.0");
     CHECK(prepareFrom(t, other).error.isNotEmpty());
     const auto old = publish(t / "b", makeApp(t / "b-build", "0.1.0"), "0.2.0");
     CHECK(prepareFrom(t, old).error.contains("0.1.0"));

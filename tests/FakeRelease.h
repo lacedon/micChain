@@ -34,7 +34,7 @@ inline void run(const juce::StringArray& args)
     REQUIRE(p.getExitCode() == 0);
 }
 
-inline juce::File makeApp(const juce::File& parent, const juce::String& version, const juce::String& bundleId = "com.micchain.app")
+inline juce::File makeApp(const juce::File& parent, const juce::String& version, const juce::String& bundleId = "com.lacedon.micchain.app")
 {
     const auto app = parent.getChildFile("MicChain.app");
     const auto exe = app.getChildFile("Contents/MacOS/MicChain");
