@@ -66,7 +66,7 @@ public:
         stop();
         tray.reset();
         window.reset();
-        juce::LookAndFeel::setDefaultLookAndFeel(nullptr); // every component is gone; detach before freeing it
+        juce::LookAndFeel::setDefaultLookAndFeel(nullptr); // only an open alert may be left, and it falls back to JUCE's own; detach before freeing it
         lookAndFeel.reset();
     }
 
