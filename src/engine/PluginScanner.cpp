@@ -22,7 +22,8 @@ ScanResult PluginScanner::runHelper(const juce::String& format, const juce::Stri
     ScanResult r;
     auto out = juce::File::createTempFile(".xml");
     juce::ChildProcess p;
-    if (!p.start(juce::StringArray{exe.getFullPathName(), "--format", format, "--id", id, "--out", out.getFullPathName()}))
+    // No output flags: nobody reads the pipe, so a plugin that prints a lot would block until the timeout.
+    if (!p.start(juce::StringArray{exe.getFullPathName(), "--format", format, "--id", id, "--out", out.getFullPathName()}, 0))
         return r;
     // Wait in short slices so a cancel (app quit) kills the child promptly instead of waiting out the full timeout.
     const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) timeout;
@@ -45,7 +46,7 @@ ScanResult PluginScanner::runHelper(const juce::String& format, const juce::Stri
 bool PluginScanner::helperRuns() const
 {
     juce::ChildProcess p;
-    if (!exe.existsAsFile() || !p.start(juce::StringArray{exe.getFullPathName()})) return false;
+    if (!exe.existsAsFile() || !p.start(juce::StringArray{exe.getFullPathName()}, 0)) return false;
     const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) timeout;
     // No isRunning() here: once the child is reaped, another call resets JUCE's exit code to 0.
     while (!p.waitForProcessToFinish(50))
