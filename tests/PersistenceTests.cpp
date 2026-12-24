@@ -743,6 +743,71 @@ TEST_CASE("restoreCurrent: unknown nodes are kept in a backup; settings and know
     CHECK(badFiles(t).size() == 1);
 }
 
+TEST_CASE("restoreCurrent: tells what was not loaded, but not a first launch or a replaced value")
+{
+    Fix f; TempDir t; PresetStore s(t.dir);
+    auto launch = [&](const juce::String& content) { s.currentFile().replaceWithText(content); return restoreCurrent(f.c, s, s.loadCurrent()); };
+    CHECK(restoreCurrent(f.c, s, s.loadCurrent()).isEmpty()); // first launch
+    CHECK(launch(savedWith({}).toXmlString()).isEmpty());     // an empty chain is no problem
+    CHECK(launch(savedWith({ "gate" }).toXmlString()).isEmpty()); // no saved state: defaults
+    const auto damagedText = launch("<MicChain version=\"1\"><Chain> x");
+    CHECK(damagedText.contains("could not be opened"));
+    CHECK(damagedText.contains("default chain"));
+    CHECK(damagedText.contains(t.dir.getFullPathName()));
+    const auto partial = launch(savedWith({ "gate", "future", "future" }).toXmlString());
+    CHECK(partial.contains("left out: \"future\"."));
+    CHECK_FALSE(partial.contains("default chain"));
+    CHECK(launch(savedWith({ "future" }).toXmlString()).contains("default chain"));
+    const auto text = launch(savedWith({ "future2" }).toXmlString()); // names the copy of this file, not of an earlier one
+    juce::Array<juce::File> named;
+    for (auto& bad : badFiles(t)) if (text.contains(bad.getFullPathName())) named.add(bad);
+    REQUIRE(named.size() == 1);
+    CHECK(named[0].hasIdenticalContentTo(s.currentFile()));
+    CHECK(launch(s.currentFile().loadFileAsString()).contains(named[0].getFullPathName())); // the existing copy, when launched again
+    {
+        Mode readOnly(t.dir, 0500); // the copy cannot be made
+        Fix g; const auto before = badFiles(t).size();
+        juce::FileOutputStream out(s.currentFile()); // rewrite in place
+        REQUIRE(out.openedOk());
+        out.setPosition(0); out.truncate(); out << savedWith({ "future3" }).toXmlString(); out.flush();
+        const auto notKept = restoreCurrent(g.c, s, s.loadCurrent());
+        CHECK(notKept.contains("\"future3\""));
+        CHECK_FALSE(notKept.contains("is kept"));
+        CHECK(badFiles(t).size() == before);
+    }
+    Mode locked(s.currentFile(), 0000);
+    CHECK(restoreCurrent(f.c, s, s.loadCurrent()).isEmpty()); // the lasting warning in the window tells it
+}
+
+TEST_CASE("unknownNodes: ids from a file are made safe to show")
+{
+    Fix f;
+    auto listed = [&](std::initializer_list<juce::String> ids)
+    {
+        juce::ValueTree t("MicChain"), chain("Chain");
+        for (auto& id : ids) chain.addChild(node(id), -1, nullptr);
+        t.addChild(chain, -1, nullptr);
+        return unknownNodes(f.c, t);
+    };
+    const auto x = [](int n) { return juce::String::repeatedString("x", n); };
+    CHECK(listed({ x(60) }) == x(60).quoted());
+    CHECK(listed({ x(100000) }) == (x(57) + "...").quoted());
+    CHECK(listed({ " !~" + juce::String("\n\r\t\x7f") }) == "\" !~????\"");
+    // combining accent, zero-width space, right-to-left override, soft hyphen: JUCE's alert layout never returns for some of these
+    for (juce::juce_wchar c : { 0x301, 0x200b, 0x202e, 0xad, 0x2028, 0x85, 0x4e2d, 0xe9, 0x1f3a4 })
+        CHECK(listed({ "a" + juce::String::charToString(c) + "b" }) == "\"a?b\"");
+    CHECK(listed({ "", "gate", "f" }) == "a node without a name, \"f\"");
+    CHECK(listed({ x(60) + "a", x(60) + "b", x(60) + "a" }) == (x(57) + "...").quoted() + ", " + (x(57) + "...").quoted());
+    juce::StringArray same;
+    for (int i = 0; i < 10; ++i) same.add((x(57) + "...").quoted());
+    CHECK(listed({ x(61) + "0", x(61) + "1", x(61) + "2", x(61) + "3", x(61) + "4", x(61) + "5", x(61) + "6", x(61) + "7", x(61) + "8",
+                   x(61) + "9", x(61) + "a", x(61) + "b" }) == same.joinIntoString(", ") + " and 2 more");
+    juce::String ten;
+    for (int i = 0; i < 10; ++i) ten << (i ? ", " : "") << juce::String(i).quoted();
+    CHECK(listed({ "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" }) == ten);
+    CHECK(listed({ "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "b" }) == ten + " and 2 more");
+}
+
 TEST_CASE("restoreCurrent: edits made before audio starts are saved and survive the start")
 {
     Fix f; TempDir t; PresetStore s(t.dir);
@@ -1100,7 +1165,8 @@ TEST_CASE("restoreCurrent: a skipped plugin's saved state is kept verbatim, with
     NodeRegistry r = reg();
     r.setFallback([](const juce::String& id) { return std::make_unique<PlaceholderNode>(id); });
     Rig rig { 1.f }; ChainController c(rig.e, r);
-    restoreCurrent(c, s, s.loadCurrent());
+    CHECK(restoreCurrent(c, s, s.loadCurrent()).isEmpty());
+    CHECK(unknownNodes(c, saved).isEmpty()); // a missing plugin stays in the chain, so it is not "left out"
     CHECK(c.liveNode(c.entryId(0))->getStateTree().isEquivalentTo(plugin));
     CHECK(badFiles(t).isEmpty());
 }

@@ -46,6 +46,34 @@ bool restore(ChainController& c, const juce::ValueTree& t, juce::StringArray& wa
     return true;
 }
 
+namespace
+{
+// The id comes from a file, and JUCE's text layout in the message can freeze the app: seconds for one very long word, forever
+// for some non-ASCII characters. So only printable ASCII is kept (MicChain's own ids are ASCII).
+juce::String shown(const juce::String& id)
+{
+    juce::String text;
+    for (auto p = id.getCharPointer(); !p.isEmpty() && text.length() <= 60;)
+    {
+        const auto c = p.getAndAdvance();
+        text << (c >= 32 && c <= 126 ? c : (juce::juce_wchar) '?');
+    }
+    if (text.trim().isEmpty()) return "a node without a name";
+    return (text.length() > 60 ? text.substring(0, 57) + "..." : text).quoted();
+}
+}
+
+juce::String unknownNodes(const ChainController& c, const juce::ValueTree& t)
+{
+    juce::StringArray ids, names; // duplicates go by the id itself: different ids can look the same once shortened
+    for (auto node : t.getChildWithName("Chain"))
+        if (const auto id = node["typeId"].toString(); !c.isKnownType(id)) ids.addIfNotAlreadyThere(id);
+    for (auto& id : ids) names.add(shown(id));
+    const int more = names.size() - 10;
+    if (more <= 0) return names.joinIntoString(", ");
+    names.removeRange(10, more);
+    return names.joinIntoString(", ") + " and " + juce::String(more) + " more";
+}
 
 float savedMonitorGainDb(const juce::ValueTree& root)
 {

@@ -50,10 +50,12 @@ public:
                                                            [this](int id, juce::String preset) { onTrayChoice(id, preset); });
         startTimerHz(10);
         reportUnfinishedLoad();
+        if (launchProblem.isNotEmpty()) window->showError(launchProblem);
     }
     void shutdown() override
     {
         stopTimer();
+        tray.reset(); // first: its menu uses the window, and a plugin closing below can run a message loop
         juce::Desktop::getInstance().removeDarkModeSettingListener(&darkModeListener);
         updates.reset();
         juce::MenuBarModel::setMacMainMenu(nullptr);
@@ -64,8 +66,6 @@ public:
         if (autoSaver != nullptr) autoSaver->flush();
         autoSaver.reset();
         stop();
-        tray.reset();
-        window.reset();
         juce::LookAndFeel::setDefaultLookAndFeel(nullptr); // only an open alert may be left, and it falls back to JUCE's own; detach before freeing it
         lookAndFeel.reset();
     }
@@ -134,7 +134,7 @@ private:
         micchain::TrayState s;
         s.status = running ? "Running" : trayStatus;
         s.presets = store.presetNames();
-        s.currentPreset = currentPreset;
+        s.currentPreset = window->currentPreset();
         s.saveFailing = autoSaver != nullptr && autoSaver->problem().isNotEmpty();
         if (updates != nullptr) { s.updateLabel = updates->menuLabel(); s.updateEnabled = updates->canStart(); }
         return s;
@@ -145,11 +145,7 @@ private:
         if (id == TrayId::quit) quit();
         else if (id == TrayId::open) window->showWindow();
         else if (id == TrayId::update) { if (updates != nullptr) updates->start(); }
-        else if (preset.isNotEmpty() && presetsUsable())
-        {
-            juce::StringArray warnings;
-            if (restore(controller, store.loadPreset(preset), warnings)) currentPreset = preset;
-        }
+        else if (preset.isNotEmpty() && presetsUsable()) window->loadPreset(preset);
     }
 public:
     // For the monitor UI (T18b). Empty uid = no monitor. Rebuilds the aggregate if the device changed.
@@ -437,7 +433,7 @@ private:
     }
     void initChain()
     {
-        micchain::restoreCurrent(controller, store, saved);
+        launchProblem = micchain::restoreCurrent(controller, store, saved);
         autoSaver = std::make_unique<micchain::AutoSaver>(controller, store);
         autoSaver->setMonitorDeviceUid(monitorUid);
         autoSaver->setSinkDeviceUid(sinkPref);
@@ -468,7 +464,7 @@ private:
     micchain::MicWatch micWatch;
     std::unique_ptr<AppUpdates> updates;
     std::unique_ptr<micchain::mac::ConsumerWatcher> consumerWatcher;
-    juce::String trayStatus, currentPreset, preferredUid, monitorUid;
+    juce::String trayStatus, launchProblem, preferredUid, monitorUid;
     juce::String sinkPref; // saved output preference; empty = BlackHole. Never rewritten by fallbacks
     int sinkChannel = 0;
     bool autoOk = true;    // active sink has inputs (autoAvailable)
