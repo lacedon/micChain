@@ -233,6 +233,25 @@ TEST_CASE("Add Chain screen: an item appends to the end of the chain, selects th
     CHECK(w.inspector.shownEntry() == id);
 }
 
+TEST_CASE("Add Chain screen: De-esser is listed after EQ and appends to the chain", "[ui][addchain]")
+{
+    ContentRig f;
+    const auto ids = f.r.ids();
+    const auto eq = std::find(ids.begin(), ids.end(), juce::String("eq"));
+    REQUIRE(eq != ids.end());
+    REQUIRE(eq + 1 != ids.end());
+    CHECK(*(eq + 1) == "deesser");
+    f.c.insert(0, "gain");
+    auto& w = f.build();
+    w.canvas.addButton.onClick();
+    auto* add = w.addPanel.itemButton("+ De-esser");
+    REQUIRE(add != nullptr);
+    add->onClick();
+    REQUIRE(f.c.size() == 2);
+    CHECK(f.c.typeId(1) == "deesser");
+    CHECK(w.inspector.titleText() == "MicChain: De-esser");
+}
+
 TEST_CASE("Add Chain screen: a plugin item appends the plugin and opens its editor", "[ui][addchain][plugin]")
 {
     ContentRig f;

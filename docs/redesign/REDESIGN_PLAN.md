@@ -106,7 +106,7 @@ The body always shows exactly one of these. Selecting a sidebar item switches th
 | 4.1 | Home | nothing selected (startup; selected node removed) | `4504:1952` |
 | 4.2 | Input | Input tile clicked | `4512:2292` |
 | 4.3 | External plugin | hosted-plugin tile clicked | `4512:2455` |
-| 4.4 | Built-in node | Gain / Noise Gate / EQ / Compressor / Limiter tile clicked | `4512:2604` |
+| 4.4 | Built-in node | Gain / Noise Gate / EQ / Compressor / Limiter / De-esser tile clicked | `4512:2604` |
 | 4.5 | Output | Output tile clicked | `4512:2753` |
 | 4.6 | Add Chain | "+ Add Chain" clicked | `4511:2125` |
 | 4.7 | Missing plugin | placeholder ("Missing: …") tile clicked | not in Figma, defined here |
@@ -189,7 +189,7 @@ This is the generic `Inspector` restyled: one row per parameter in declaration o
 
 ![Add Chain panel](screenshots/elements/panel-add-chain.png)
 
-- Built-in list: one outlined button per registry built-in, in registry order (`+ Gain`, `+ Noise Gate`, `+ Compressor`, `+ Limiter`, `+ EQ`). Button: 172×23, 1 px `ink` border, radius 4, text `"+ " + displayName`, 12 Bold, 8 px left padding, **31 px pitch**, x 12, starting at y 65.
+- Built-in list: one outlined button per registry built-in, in registry order (`+ Gain`, `+ Noise Gate`, `+ Compressor`, `+ Limiter`, `+ EQ`, `+ De-esser`). Button: 172×23, 1 px `ink` border, radius 4, text `"+ " + displayName`, 12 Bold, 8 px left padding, **31 px pitch**, x 12, starting at y 65.
 - "Plugins" heading (12 Bold), 12 px below the last built-in.
 - One manufacturer group per `buildPluginMenuModel()` entry: a disclosure row (12 Regular, x 20, chevron ⌄ when expanded, › when collapsed). Expanded groups list their plugins as the same outlined buttons, indented to x 24, 31 px pitch. Groups start **collapsed**, clicking the row toggles them, and the state is kept for the session. The empty-manufacturer group is labelled **"Other"** (today it is "Unknown").
 - **Click an item**: `controller.insert(controller.size(), typeId)` (append before Output), then select the new tile and show its screen (plugins also open their editor window).

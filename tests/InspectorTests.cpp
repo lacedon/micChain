@@ -88,6 +88,21 @@ TEST_CASE("Inspector: compressor detector is a ComboBox bound to the choice para
     CHECK(as<juce::Slider>(ins.control("ratio")) != nullptr);
 }
 
+TEST_CASE("Inspector: de-esser shows frequency, threshold and range sliders")
+{
+    Fix f; f.c.insert(0, "deesser");
+    REQUIRE(f.c.size() == 1);
+    Inspector ins; ins.setSize(400, 400);
+    ins.setNode(f.c.liveNode(f.c.entryId(0)));
+    auto* freq = as<juce::Slider>(ins.control("frequency"));
+    REQUIRE(freq != nullptr);
+    CHECK(freq->getMinimum() == Approx(4000.0));
+    CHECK(freq->getMaximum() == Approx(10000.0));
+    CHECK(as<juce::Slider>(ins.control("threshold")) != nullptr);
+    CHECK(as<juce::Slider>(ins.control("range")) != nullptr);
+    CHECK(ins.eqEditor() == nullptr);
+}
+
 TEST_CASE("Inspector: EQ node shows an EqCurveEditor above the generic controls")
 {
     Fix f; f.c.insert(0, "eq"); f.c.insert(1, "gain");

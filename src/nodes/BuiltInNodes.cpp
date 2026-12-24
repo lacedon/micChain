@@ -1,5 +1,6 @@
 #include "BuiltInNodes.h"
 #include "CompressorNode.h"
+#include "DeEsserNode.h"
 #include "EqNode.h"
 #include "GainNode.h"
 #include "GateNode.h"
@@ -13,6 +14,7 @@ void registerBuiltInNodes(NodeRegistry& r)
     r.registerNode("compressor", "Compressor", [] { return std::make_unique<CompressorNode>(); });
     r.registerNode("limiter", "Limiter", [] { return std::make_unique<LimiterNode>(); });
     r.registerNode("eq", "EQ", [] { return std::make_unique<EqNode>(); });
+    r.registerNode("deesser", "De-esser", [] { return std::make_unique<DeEsserNode>(); });
 }
 }
 namespace micchain

@@ -13,7 +13,7 @@ Real-time mic processor for macOS, inspired by Audio Hijack. The mic signal goes
 | 5 | Limiter | Zero latency by default (fast attack + soft clip); optional 0–3 ms lookahead |
 | 6 | EQ | 6-band parametric (low cut, low shelf, 3× bell, high shelf); draggable curve; zero-latency biquads |
 | 7 | App mode | Window + menu bar icon; audio keeps running when the window closes; optional launch at login |
-| 8 | Metering | In/out meters on every node, gain-reduction meters on gate/comp/limiter; optional headphone monitor |
+| 8 | Metering | In/out meters on every node, gain-reduction meters on gate/comp/limiter/de-esser; optional headphone monitor |
 | 9 | Persistence | Auto-save the current chain + named whole-chain presets (XML) |
 | 10 | Format | Mono, 48 kHz, 64–128 sample buffer; output copied to the chosen sink channel pair (default BlackHole 1-2) |
 | 11 | License | Personal / GPLv3, ad-hoc signing |
@@ -74,6 +74,7 @@ Every node is a `juce::AudioProcessor`, so built-in nodes and hosted plugins are
 | EQ | 6 bands: type, freq, gain, Q, on/off | TPT SVF or RBJ biquads, coefficients recalculated when a parameter changes; UI computes the curve from the same coefficient code |
 | Compressor | threshold, ratio, knee, attack, release, makeup, peak/RMS | feed-forward, log-domain gain computer; GR meter |
 | Limiter | ceiling, release, lookahead 0–3 ms (default 0) | output is guaranteed ≤ ceiling thanks to a final soft clip; reports latency when lookahead > 0 |
+| De-esser | frequency 4–10 kHz, threshold, range (most the band is cut) | one band-pass (Q 2) is both detector and cut, 4:1, zero latency; only if "s" sounds are harsh; GR meter |
 
 Default chain: Gain → Gate → EQ → Compressor → Limiter.
 
@@ -93,7 +94,7 @@ Default chain: Gain → Gate → EQ → Compressor → Limiter.
 CMakeLists.txt            (JUCE via FetchContent / submodule)
 src/app/                  Main, MainWindow, MenuBar
 src/engine/               Engine, Chain, NodeBase, NodeRegistry, PluginNode, Meter
-src/nodes/                Gain, Gate, Eq, Compressor, Limiter
+src/nodes/                Gain, Gate, Eq, Compressor, Limiter, DeEsser
 src/ui/                   NodeCanvas, NodeTile, Inspector, EqCurveEditor, Meters
 src/persistence/          ChainSerializer, PresetStore
 src/platform/mac/         AggregateDevice.mm, DeviceWatcher.mm, LoginItem.mm
