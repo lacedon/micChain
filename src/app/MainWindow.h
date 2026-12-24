@@ -330,7 +330,8 @@ public:
         // Call the result with the typed name. The chain is fixed here: the status item menu can load another preset while the user answers.
         std::function<void(const juce::String&)> prepareSave()
         {
-            return [safe = juce::Component::SafePointer<Content>(this), chain = toValueTree(controller), load = loads](const juce::String& typed)
+            const int load = loads; // before the chain: reading a plugin's state may run a message loop that loads a preset
+            return [safe = juce::Component::SafePointer<Content>(this), chain = toValueTree(controller), load](const juce::String& typed)
             {
                 if (safe == nullptr) return;
                 const auto name = micchain::PresetStore::sanitizeName(typed);

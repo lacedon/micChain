@@ -389,12 +389,87 @@ TEST_CASE("Content: Save as saves the chain it was opened for", "[ui][window]")
         CHECK(types("Mine") == opened);
         CHECK(w.current == "Mine");
     }
+    SECTION("a preset with unknown nodes is loaded")
+    {
+        REQUIRE(f.store.presetsDir().getChildFile("Newer.xml").replaceWithText(
+            f.store.presetsDir().getChildFile("Other.xml").loadFileAsString().replace("typeId=\"gate\"", "typeId=\"future\"")));
+        CHECK(w.loadPreset("Newer").isNotEmpty());
+        save("Mine");
+        CHECK(types("Mine") == opened);
+        CHECK(w.current == "Newer");
+    }
     SECTION("a preset that cannot be opened changes nothing")
     {
         w.loadPreset("Missing");
         save("Mine");
         CHECK(w.current == "Mine");
     }
+}
+
+// Autosave reads the chain while the dialog is open, so what "Save as" holds must not share trees with the nodes.
+TEST_CASE("Content: Save as keeps the state of a missing plugin across an autosave", "[ui][window]")
+{
+    ContentRig f;
+    f.r.registerNode("missing", "Missing", [] { return std::make_unique<PlaceholderNode>("missing"); });
+    juce::ValueTree state("Plugin");
+    state.setProperty("description", "kept description", nullptr);
+    state.setProperty("state", "kept state", nullptr);
+    f.c.loadEntries({ { "missing", false, state } });
+    auto& w = f.build();
+    AutoSaver autosave(f.c, f.store);
+    std::function<void()> yes;
+    w.confirm = [&](const juce::String&, std::function<void()> y) { yes = std::move(y); };
+    auto saved = [&](const juce::ValueTree& t) { return t.getChildWithName("Chain").getChild(0).getChild(0).isEquivalentTo(state); };
+
+    SECTION("during the dialog")
+    {
+        const auto save = w.prepareSave();
+        autosave.tick(0);
+        save("Mine");
+        CHECK(saved(f.store.loadPreset("Mine")));
+    }
+    SECTION("during the overwrite question")
+    {
+        w.prepareSave()("Mine");
+        w.prepareSave()("Mine");
+        REQUIRE(yes);
+        autosave.tick(0);
+        yes();
+        CHECK(saved(f.store.loadPreset("Mine")));
+    }
+    SECTION("two trees held at once")
+    {
+        const auto first = toValueTree(f.c);
+        const auto second = toValueTree(f.c);
+        CHECK(saved(first));
+        CHECK(saved(second));
+    }
+}
+
+namespace
+{
+// Some plugins run a message loop while their state is read, so the status item menu can act there.
+struct PumpingPlugin : Fake
+{
+    std::function<void()>& onRead;
+    explicit PumpingPlugin(std::function<void()>& f) : onRead(f) {}
+    void getStateInformation(juce::MemoryBlock&) override { if (auto read = std::exchange(onRead, nullptr)) read(); }
+};
+}
+
+TEST_CASE("Content: Save as notices a preset loaded while a plugin state is read", "[ui][window]")
+{
+    ContentRig f;
+    std::function<void()> onRead;
+    f.r.registerNode("pumping", "Pumping", [&] { return std::make_unique<PluginNode>(std::make_unique<PumpingPlugin>(onRead), desc("Pumping", "Test")); });
+    auto& w = f.build();
+    f.c.insert(0, "gate");
+    w.prepareSave()("Other");
+    f.c.insert(1, "pumping");
+    const Engine::GarbageHold hold(f.rig.e); // keeps the node being read alive (#32)
+    onRead = [&] { w.loadPreset("Other"); };
+    w.prepareSave()("Mine");
+    CHECK(w.current == "Other");
 }
 
 namespace
