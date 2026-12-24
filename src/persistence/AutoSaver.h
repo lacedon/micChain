@@ -48,5 +48,6 @@ private:
 
 // Launch: shows the saved chain, or the default chain if nothing usable is saved. A current.xml that could not be loaded completely
 // is copied to current.bad-*.xml before anything may replace it (see PresetStore::backupCurrent).
-void restoreCurrent(ChainController&, PresetStore&, const juce::ValueTree& saved);
+// Returns what to tell the user; empty if nothing was left out, on a first launch, or if AutoSaver::problem() already tells it.
+juce::String restoreCurrent(ChainController&, PresetStore&, const juce::ValueTree& saved);
 }

@@ -28,6 +28,16 @@ public:
     void onUpdateClicked(std::function<void()> f) { content.onUpdateClicked = std::move(f); }
     void onRetryPlugin(std::function<void(const juce::String&)> f) { content.onRetryPlugin = std::move(f); }
     void reportUnfinishedLoad(const juce::StringArray& plugins) { content.reportUnfinishedLoad(plugins); }
+    void showError(const juce::String& message) { content.showError(message); }
+    const juce::String& currentPreset() const { return content.current; }
+    // From the status item menu: the window may be closed and another app in front, so a message must bring MicChain forward.
+    void loadPreset(const juce::String& name)
+    {
+        const auto problem = content.loadPreset(name);
+        if (problem.isEmpty()) return;
+        juce::Process::makeForegroundProcess();
+        showError(problem);
+    }
     void lookAndFeelChanged() override { setBackgroundColour(juce::Colour(micchain::theme::current().surface)); }
     bool keyPressed(const juce::KeyPress& k) override { return content.canvas.handleShortcut(k) || DocumentWindow::keyPressed(k); }
     void closeButtonPressed() override { setVisible(false); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
@@ -144,6 +154,22 @@ public:
             if (store.savePreset(name, toValueTree(controller))) current = name;
             else showError("Could not save the preset \"" + name + "\". Check the free disk space, and that the files are not locked or read-only in "
                            + store.presetsDir().getFullPathName() + ".");
+        }
+
+        // Returns what to tell the user; empty if the whole preset was loaded.
+        juce::String loadPreset(const juce::String& name)
+        {
+            const auto tree = store.loadPreset(name);
+            juce::StringArray corrected; // not shown: a replaced value was unusable, so nothing is lost
+            if (!restore(controller, tree, corrected))
+                return "Could not open the preset \"" + name + "\". Its file may be missing, damaged, not readable, or saved by a newer version of "
+                       "MicChain. The chain was not changed.\n\nThe presets are in " + store.presetsDir().getFullPathName() + ".";
+            current = name;
+            const auto unknown = unknownNodes(controller, tree);
+            if (unknown.isEmpty()) return {};
+            return "The preset \"" + name + "\" has nodes that this version of MicChain does not know, so they were left out: " + unknown + "."
+                   + (controller.size() == 0 ? " The chain is now empty." : "")
+                   + "\n\nThe preset itself still has them. If you save over it, they are lost.";
         }
 
         // Sidebar + the shown body screen follow the model hub's model. Never fires a callback.
@@ -268,14 +294,22 @@ public:
                 c.canvas.presetsBox.hidePopup(); // ends the "open" look
                 if (r >= 1 && r <= names.size())
                 {
-                    juce::StringArray warnings;
-                    if (restore(c.controller, c.store.loadPreset(names[r - 1]), warnings)) c.current = names[r - 1];
+                    if (const auto problem = c.loadPreset(names[r - 1]); problem.isNotEmpty()) c.showError(problem);
                 }
-                else if (r == 1001) c.confirm("Delete preset \"" + c.current + "\"?", [safe] { if (safe != nullptr && safe->store.deletePreset(safe->current)) safe->current.clear(); });
+                else if (r == 1001) c.deleteCurrent();
                 else if (r == 1000) c.saveAs();
             });
         }
-        void confirm(const juce::String& text, std::function<void()> yes)
+        void deleteCurrent()
+        {
+            // the name is fixed here: the status item menu can load another preset while the question is open
+            confirm("Delete preset \"" + current + "\"?", [safe = juce::Component::SafePointer<Content>(this), name = current]
+            {
+                if (safe != nullptr && safe->store.deletePreset(name) && safe->current == name) safe->current.clear();
+            });
+        }
+        std::function<void(const juce::String&, std::function<void()>)> confirm = ask;
+        static void ask(const juce::String& text, std::function<void()> yes)
         {
             juce::AlertWindow::showAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::QuestionIcon).withTitle("MicChain")
                                              .withMessage(text).withButton("Yes").withButton("Cancel"),

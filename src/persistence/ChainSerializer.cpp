@@ -46,6 +46,13 @@ bool restore(ChainController& c, const juce::ValueTree& t, juce::StringArray& wa
     return true;
 }
 
+juce::String unknownNodes(const ChainController& c, const juce::ValueTree& t)
+{
+    juce::StringArray names;
+    for (auto node : t.getChildWithName("Chain"))
+        if (const auto id = node["typeId"].toString(); !c.isKnownType(id)) names.addIfNotAlreadyThere(id.quoted());
+    return names.joinIntoString(", ");
+}
 
 float savedMonitorGainDb(const juce::ValueTree& root)
 {

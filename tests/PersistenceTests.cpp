@@ -743,6 +743,25 @@ TEST_CASE("restoreCurrent: unknown nodes are kept in a backup; settings and know
     CHECK(badFiles(t).size() == 1);
 }
 
+TEST_CASE("restoreCurrent: tells what was not loaded, but not a first launch or a replaced value")
+{
+    Fix f; TempDir t; PresetStore s(t.dir);
+    auto launch = [&](const juce::String& content) { s.currentFile().replaceWithText(content); return restoreCurrent(f.c, s, s.loadCurrent()); };
+    CHECK(restoreCurrent(f.c, s, s.loadCurrent()).isEmpty()); // first launch
+    CHECK(launch(savedWith({}).toXmlString()).isEmpty());     // an empty chain is no problem
+    CHECK(launch(savedWith({ "gate" }).toXmlString()).isEmpty()); // no saved state: defaults
+    const auto damagedText = launch("<MicChain version=\"1\"><Chain> x");
+    CHECK(damagedText.contains("could not be opened"));
+    CHECK(damagedText.contains("default chain"));
+    CHECK(damagedText.contains(t.dir.getFullPathName()));
+    const auto partial = launch(savedWith({ "gate", "future", "future" }).toXmlString());
+    CHECK(partial.contains("left out: \"future\"."));
+    CHECK_FALSE(partial.contains("default chain"));
+    CHECK(launch(savedWith({ "future" }).toXmlString()).contains("default chain"));
+    Mode locked(s.currentFile(), 0000);
+    CHECK(restoreCurrent(f.c, s, s.loadCurrent()).isEmpty()); // the lasting warning in the window tells it
+}
+
 TEST_CASE("restoreCurrent: edits made before audio starts are saved and survive the start")
 {
     Fix f; TempDir t; PresetStore s(t.dir);

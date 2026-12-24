@@ -281,6 +281,67 @@ TEST_CASE("Content: a preset that cannot be saved is reported once and does not 
     CHECK(w.current == "Voice");
 }
 
+TEST_CASE("Content: loading a preset reports left-out nodes and failures, and nothing else", "[ui][window]")
+{
+    ContentRig f;
+    auto& w = f.build();
+    auto file = [&](const juce::String& name) { return f.store.presetsDir().getChildFile(name + ".xml"); };
+    f.c.insert(0, "gate");
+    f.c.insert(1, "gain");
+    w.savePreset("Good");
+    const auto good = file("Good").loadFileAsString();
+
+    CHECK(w.loadPreset("Good").isEmpty());
+    REQUIRE(file("Invalid value").replaceWithText(good.replace("id=\"threshold\" value=\"", "id=\"threshold\" value=\"x")));
+    REQUIRE(file("Invalid value").loadFileAsString() != good);
+    CHECK(w.loadPreset("Invalid value").isEmpty()); // harmless correction
+
+    REQUIRE(file("Newer").replaceWithText(good.replace("typeId=\"gain\"", "typeId=\"future\"")));
+    const auto newer = file("Newer").loadFileAsString();
+    const auto partial = w.loadPreset("Newer");
+    CHECK(partial.contains("\"Newer\""));
+    CHECK(partial.contains("\"future\""));
+    CHECK_FALSE(partial.contains("now empty"));
+    CHECK(f.c.size() == 1);
+    CHECK(w.current == "Newer");
+    CHECK(file("Newer").loadFileAsString() == newer);
+
+    REQUIRE(file("Damaged").replaceWithText("<MicChain version=\"1\"><Chain> x"));
+    for (auto* name : { "Damaged", "Deleted" })
+    {
+        const auto failed = w.loadPreset(name);
+        CHECK(failed.contains(juce::String(name).quoted()));
+        CHECK(failed.contains(f.store.presetsDir().getFullPathName()));
+        CHECK(f.c.size() == 1);
+        CHECK(w.current == "Newer");
+    }
+
+    REQUIRE(file("All unknown").replaceWithText(newer.replace("typeId=\"gate\"", "typeId=\"future\"")));
+    CHECK(w.loadPreset("All unknown").contains("now empty"));
+}
+
+// The status item menu can load another preset while the "Delete preset?" question is open.
+TEST_CASE("Content: Delete current deletes the preset the question names", "[ui][window]")
+{
+    ContentRig f;
+    auto& w = f.build();
+    juce::String question;
+    std::function<void()> yes;
+    w.confirm = [&](const juce::String& text, std::function<void()> y) { question = text; yes = std::move(y); };
+    w.savePreset("One");
+    w.savePreset("Two");
+    w.deleteCurrent();
+    CHECK(question.contains("\"Two\""));
+    w.loadPreset("One");
+    yes();
+    CHECK(f.store.presetNames() == juce::StringArray { "One" });
+    CHECK(w.current == "One");
+    w.deleteCurrent();
+    yes();
+    CHECK(f.store.presetNames().isEmpty());
+    CHECK(w.current.isEmpty());
+}
+
 namespace
 {
 juce::MouseEvent mouse(juce::Component& c, juce::Point<float> pos, juce::Point<float> down)
