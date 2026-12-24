@@ -144,6 +144,24 @@ TEST_CASE("real helper scans a built-in Apple AU", "[plugin][scanner][integratio
     REQUIRE(failed.isEmpty());
 }
 
+TEST_CASE("a plugin that prints a lot while it is scanned is still found", "[plugin][scanner]")
+{
+    juce::TemporaryFile sh(".sh"), result(".xml");
+    juce::XmlElement root("PLUGINS");
+    root.addChildElement(desc("x", "Chatty").createXml().release());
+    REQUIRE(root.writeTo(result.getFile()));
+    // more than a pipe holds, to both streams; $6 is the --out path
+    sh.getFile().replaceWithText("#!/bin/sh\nhead -c 200000 /dev/zero\nhead -c 200000 /dev/zero >&2\n[ $# -eq 0 ] && exit 2\ncp '"
+                                 + result.getFile().getFullPathName() + "' \"$6\"\n", false, false, "\n");
+    sh.getFile().setExecutePermission(true);
+    PluginScanner s(sh.getFile(), 5000);
+    s.setCandidateProvider([] { return std::vector<ScanCandidate>{ { "AudioUnit", "x" } }; });
+    juce::KnownPluginList l; juce::StringArray failed;
+    CHECK(s.scan(l, failed, [] { return false; }));
+    CHECK(failed.isEmpty());
+    CHECK(l.getNumTypes() == 1);
+}
+
 TEST_CASE("full real scan timing", "[.scan]") // manual: micchain_tests "[.scan]"
 {
     PluginScanner scanner(juce::File(MICCHAIN_SCANNER_PATH), 30000);
