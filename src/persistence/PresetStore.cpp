@@ -8,28 +8,6 @@ std::filesystem::path toPath(const juce::File& f) // char8_t: a plain char path 
 {
     return reinterpret_cast<const char8_t*>(f.getFullPathName().toRawUTF8());
 }
-// f ends up holding all of `data` or is left as it was. JUCE's replaceWithText ignores write errors (full disk), hence the size check.
-bool writeWhole(const juce::File& f, const void* data, size_t size)
-{
-    if (!f.getParentDirectory().createDirectory()) return false;
-    // Not juce::TemporaryFile: its destructor sleeps between retries when the temp file cannot be deleted.
-    const auto tmp = f.getSiblingFile(f.getFileName() + ".tmp"); // not *.xml, so never listed
-    std::error_code ec;
-    std::filesystem::remove(toPath(tmp), ec); // a crash may have left one, and the stream appends
-    if (ec) return false;
-    {
-        juce::FileOutputStream out(tmp);
-        if (!out.openedOk()) return false;
-        out.write(data, size);
-    }
-    if (tmp.getSize() == (juce::int64) size)
-    {
-        std::filesystem::rename(toPath(tmp), toPath(f), ec); // one attempt: the caller runs on the message thread
-        if (!ec) return true;
-    }
-    std::filesystem::remove(toPath(tmp), ec);
-    return false;
-}
 bool write(const juce::File& f, const juce::ValueTree& t)
 {
     auto xml = t.createXml();
@@ -49,6 +27,30 @@ juce::ValueTree read(const juce::File& f)
     if (auto xml = juce::parseXML(f)) return juce::ValueTree::fromXml(*xml);
     return {};
 }
+}
+
+// JUCE's replaceWithText ignores write errors (full disk), hence the size check.
+bool writeWhole(const juce::File& f, const void* data, size_t size)
+{
+    if (!f.getParentDirectory().createDirectory()) return false;
+    // Not juce::TemporaryFile: its destructor sleeps between retries when the temp file cannot be deleted.
+    const auto tmp = f.getSiblingFile(f.getFileName() + ".tmp"); // not *.xml, so never listed
+    std::error_code ec;
+    std::filesystem::remove(toPath(tmp), ec); // a crash may have left one, and the stream appends
+    if (ec) return false;
+    {
+        juce::FileOutputStream out(tmp);
+        if (!out.openedOk()) return false;
+        out.write(data, size);
+        out.flush(); // to disk before the rename
+    }
+    if (tmp.getSize() == (juce::int64) size)
+    {
+        std::filesystem::rename(toPath(tmp), toPath(f), ec); // one attempt: the caller runs on the message thread
+        if (!ec) return true;
+    }
+    std::filesystem::remove(toPath(tmp), ec);
+    return false;
 }
 
 PresetStore::PresetStore(juce::File b) : base(std::move(b)) {}

@@ -1,0 +1,265 @@
+#include <catch2/catch_test_macros.hpp>
+#include <csignal>
+#include <cstdlib>
+#include "ContentFixture.h"
+#include "engine/PlaceholderNode.h"
+#include "engine/PluginLoadGuard.h"
+#include "persistence/AutoSaver.h"
+using namespace micchain;
+using namespace micchain::test;
+
+namespace
+{
+using Hook = std::function<void(const juce::String&)>; // "create", "state" or "prepare": where plugin code would run
+
+struct HookedPlugin : Fake
+{
+    Hook hook;
+    explicit HookedPlugin(Hook h) : Fake("Bad"), hook(std::move(h)) {}
+    void prepareToPlay(double, int) override { hook("prepare"); }
+    void setStateInformation(const void*, int) override { hook("state"); }
+};
+
+struct HookedFormat : juce::AudioPluginFormat
+{
+    Hook hook;
+    bool fails = false;
+    explicit HookedFormat(Hook h) : hook(std::move(h)) {}
+    juce::String getName() const override { return "Fake"; }
+    void findAllTypesForFile(juce::OwnedArray<juce::PluginDescription>&, const juce::String&) override {}
+    bool fileMightContainThisPluginType(const juce::String&) override { return true; }
+    juce::String getNameOfPluginFromIdentifier(const juce::String& s) override { return s; }
+    bool pluginNeedsRescanning(const juce::PluginDescription&) override { return false; }
+    bool doesPluginStillExist(const juce::PluginDescription&) override { return true; }
+    bool canScanForPlugins() const override { return false; }
+    bool isTrivialToScan() const override { return true; }
+    juce::StringArray searchPathsForPlugins(const juce::FileSearchPath&, bool, bool) override { return {}; }
+    juce::FileSearchPath getDefaultLocationsToSearch() override { return {}; }
+    bool requiresUnblockedMessageThreadDuringCreation(const juce::PluginDescription&) const override { return false; }
+    void createPluginInstance(const juce::PluginDescription&, double, int, PluginCreationCallback done) override
+    {
+        hook("create");
+        if (fails) done(nullptr, "nope");
+        else done(std::make_unique<HookedPlugin>(hook), {});
+    }
+};
+
+const juce::String badId = typeOf(desc("Bad", "Acme"));
+
+juce::ValueTree savedState()
+{
+    juce::ValueTree s("Plugin");
+    s.setProperty("description", desc("Bad", "Acme").createXml()->toString(), nullptr);
+    s.setProperty("state", juce::MemoryBlock("abc", 3).toBase64Encoding(), nullptr);
+    return s;
+}
+
+// The app's wiring of guard, format and registry fallback, on the fixture's temp dir.
+struct Host
+{
+    ContentRig& f;
+    juce::String calls;
+    Hook extra = [](const juce::String&) {};
+    juce::AudioPluginFormatManager formats;
+    HookedFormat* format;
+    std::unique_ptr<PluginLoadGuard> guard;
+    Host(ContentRig& rig, juce::File dir = {}) : f(rig)
+    {
+        format = new HookedFormat([this](const juce::String& stage) { calls << (calls.isEmpty() ? "" : ",") << stage; extra(stage); });
+        formats.addFormat(format);
+        f.known.addType(desc("Bad", "Acme"));
+        guard = std::make_unique<PluginLoadGuard>(dir == juce::File() ? f.dir : dir);
+        f.r.setFallback(makePluginFallback(f.known, formats, guard.get()));
+    }
+    void load() { f.c.loadEntries({ { "gain", false, {} }, { badId, true, savedState() } }); }
+    NodeBase* bad() { return f.c.liveNode(f.c.entryId(1)); }
+};
+
+juce::File marker(const juce::File& dir) { return dir.getChildFile("plugin-loading.txt"); }
+void leaveUnfinishedLoad(const juce::File& dir) { PluginLoadGuard(dir).begin(badId); }
+}
+
+TEST_CASE("PluginLoadGuard: a load that never ended is skipped by every later run until allowed", "[plugin][guard]")
+{
+    ContentRig f;
+    {
+        PluginLoadGuard g(f.dir);
+        g.begin("plugin:ok"); g.end(); g.begin("plugin:X");
+    }
+    {
+        PluginLoadGuard g(f.dir);
+        CHECK(g.unfinished() == "plugin:X");
+        CHECK(g.isSkipped("plugin:X"));
+        CHECK_FALSE(g.isSkipped("plugin:ok"));
+    }
+    {
+        PluginLoadGuard g(f.dir);
+        CHECK(g.unfinished().isEmpty());
+        CHECK(g.isSkipped("plugin:X"));
+        g.allow("plugin:X");
+    }
+    CHECK_FALSE(PluginLoadGuard(f.dir).isSkipped("plugin:X"));
+}
+
+TEST_CASE("PluginLoadGuard: a nested load keeps the outer plugin's marker", "[plugin][guard]")
+{
+    ContentRig f;
+    PluginLoadGuard g(f.dir);
+    g.begin("plugin:outer");
+    g.begin("plugin:inner");
+    CHECK(marker(f.dir).loadFileAsString() == "plugin:inner");
+    g.end();
+    CHECK(marker(f.dir).loadFileAsString() == "plugin:outer");
+    g.end();
+    CHECK_FALSE(marker(f.dir).exists());
+}
+
+TEST_CASE("PluginLoadGuard: the marker stays while the skip list cannot be saved", "[plugin][guard]")
+{
+    ContentRig f;
+    leaveUnfinishedLoad(f.dir);
+    REQUIRE(f.dir.getChildFile("plugins-skipped.txt/in-the-way").create().wasOk());
+    {
+        PluginLoadGuard g(f.dir);
+        CHECK(g.isSkipped(badId));
+        CHECK(marker(f.dir).loadFileAsString() == badId);
+        g.begin("plugin:ok"); g.end();
+        CHECK(marker(f.dir).loadFileAsString() == badId);
+        g.allow(badId);
+        g.begin("plugin:ok"); g.end();
+        CHECK(marker(f.dir).loadFileAsString() != "plugin:ok");
+    }
+}
+
+TEST_CASE("PluginLoadGuard: a data folder that cannot be written does not stop a load", "[plugin][guard]")
+{
+    ContentRig f;
+    const auto notADir = f.dir.getChildFile("file");
+    REQUIRE(notADir.create().wasOk());
+    Host h(f, notADir);
+    h.load();
+    CHECK(h.calls == "create,state,prepare");
+    CHECK(dynamic_cast<PluginNode*>(h.bad()) != nullptr);
+}
+
+TEST_CASE("Plugin fallback: create, state and prepare each run with the plugin named in the marker", "[plugin][guard]")
+{
+    ContentRig f;
+    Host h(f);
+    h.extra = [&](const juce::String&) { CHECK(marker(f.dir).loadFileAsString() == badId); };
+    h.load();
+    CHECK(h.calls == "create,state,prepare");
+    CHECK_FALSE(marker(f.dir).exists());
+    f.rig.e.prepare(48000.0, 64); // the second prepare, when audio starts
+    CHECK(h.calls == "create,state,prepare,prepare");
+    CHECK_FALSE(marker(f.dir).exists());
+}
+
+TEST_CASE("Skipped plugin: placeholder keeps the saved node", "[plugin][guard]")
+{
+    ContentRig f;
+    leaveUnfinishedLoad(f.dir);
+    Host h(f);
+    h.load();
+    CHECK(h.calls.isEmpty());
+    auto* ph = dynamic_cast<PlaceholderNode*>(h.bad());
+    REQUIRE(ph != nullptr);
+    CHECK(ph->isBypassed());
+    CHECK(ph->reason() == "MicChain closed while this plugin was loading.");
+    f.store.saveCurrent(toValueTree(f.c));
+    const auto node = f.store.loadCurrent().getChildWithName("Chain").getChild(1);
+    CHECK(node["typeId"].toString() == badId);
+    CHECK((bool) node["bypassed"]);
+    CHECK(node.getChild(0).isEquivalentTo(savedState()));
+}
+
+TEST_CASE("Plugin fallback: a plugin that fails without a crash is not skipped", "[plugin][guard]")
+{
+    ContentRig f;
+    Host h(f);
+    h.format->fails = true;
+    h.load();
+    CHECK(dynamic_cast<PlaceholderNode*>(h.bad()) != nullptr);
+    CHECK_FALSE(marker(f.dir).exists());
+    CHECK_FALSE(h.guard->isSkipped(badId));
+}
+
+TEST_CASE("Try again loads a skipped plugin in place with its state", "[plugin][guard][ui]")
+{
+    ContentRig f;
+    leaveUnfinishedLoad(f.dir);
+    Host h(f);
+    h.load();
+    auto& w = f.build();
+    w.onRetryPlugin = [&](const juce::String& type) { h.guard->allow(type); };
+    const auto id = f.c.entryId(1);
+    w.select(id);
+    CHECK(w.inspector.messageText().contains("MicChain closed while this plugin was loading."));
+    REQUIRE(w.inspector.retryButton().getParentComponent() == &w.inspector);
+    CHECK(w.inspector.getLocalBounds().contains(w.inspector.retryButton().getBounds()));
+    CHECK_FALSE(w.inspector.retryButton().getBounds().isEmpty());
+    w.inspector.retryButton().onClick();
+    CHECK(h.calls == "create,state,prepare");
+    CHECK(f.c.entryId(1) == id);
+    REQUIRE(dynamic_cast<PluginNode*>(h.bad()) != nullptr);
+    CHECK(h.bad()->isBypassed());
+    CHECK(w.inspector.retryButton().getParentComponent() == nullptr);
+}
+
+TEST_CASE("A load that never ended is reported once, naming the plugin", "[plugin][guard][ui]")
+{
+    ContentRig f;
+    auto& w = f.build();
+    juce::String shown;
+    w.showError = [&](const juce::String& m) { shown = m; };
+    w.reportUnfinishedLoad("Bad Plugin");
+    CHECK(shown.contains("closed while loading the plugin \"Bad Plugin\""));
+    CHECK(shown.contains("Try again"));
+}
+
+// Hidden: run by the test below in a process of its own, which dies inside the plugin. SIGKILL leaves no macOS crash report.
+TEST_CASE("PluginLoadGuard crash child", "[.crashchild]")
+{
+    const char* dir = std::getenv("MICCHAIN_CRASH_DIR");
+    const char* stage = std::getenv("MICCHAIN_CRASH_STAGE");
+    if (dir == nullptr || stage == nullptr) return;
+    ContentRig f;
+    Host h(f, juce::File(juce::String::fromUTF8(dir)));
+    int prepares = 0;
+    h.extra = [&](const juce::String& s)
+    {
+        if (s == "prepare") ++prepares;
+        if ((s == stage && prepares < 2) || (juce::String(stage) == "prepare2" && prepares == 2))
+        {
+            f.dir.deleteRecursively(); // this process' own fixture dir
+            std::raise(SIGKILL);
+        }
+    };
+    h.load();
+    f.rig.e.prepare(48000.0, 64);
+}
+
+TEST_CASE("A process that dies inside a plugin skips it at the next launch", "[plugin][guard]")
+{
+    for (const char* stage : { "create", "state", "prepare", "prepare2" })
+    {
+        INFO(stage);
+        ContentRig f;
+        setenv("MICCHAIN_CRASH_DIR", f.dir.getFullPathName().toRawUTF8(), 1);
+        setenv("MICCHAIN_CRASH_STAGE", stage, 1);
+        juce::ChildProcess child;
+        const auto self = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFullPathName();
+        REQUIRE(child.start(juce::StringArray { self, "PluginLoadGuard crash child" }));
+        child.readAllProcessOutput();
+        CHECK(child.waitForProcessToFinish(30000));
+        unsetenv("MICCHAIN_CRASH_DIR");
+        unsetenv("MICCHAIN_CRASH_STAGE");
+        CHECK(marker(f.dir).loadFileAsString() == badId);
+
+        Host h(f);
+        h.load();
+        CHECK(h.guard->unfinished() == badId);
+        CHECK(h.calls.isEmpty());
+        CHECK(dynamic_cast<PlaceholderNode*>(h.bad()) != nullptr);
+    }
+}

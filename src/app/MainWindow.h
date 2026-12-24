@@ -26,6 +26,8 @@ public:
     void setSaveWarning(const juce::String& s) { content.setSaveWarning(s); }
     void setUpdate(const juce::String& label, bool clickable) { content.setUpdate(label, clickable); }
     void onUpdateClicked(std::function<void()> f) { content.onUpdateClicked = std::move(f); }
+    void onRetryPlugin(std::function<void(const juce::String&)> f) { content.onRetryPlugin = std::move(f); }
+    void reportUnfinishedLoad(const juce::String& plugin) { content.reportUnfinishedLoad(plugin); }
     void lookAndFeelChanged() override { setBackgroundColour(juce::Colour(micchain::theme::current().surface)); }
     bool keyPressed(const juce::KeyPress& k) override { return content.canvas.handleShortcut(k) || DocumentWindow::keyPressed(k); }
     void closeButtonPressed() override { setVisible(false); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
@@ -80,6 +82,15 @@ public:
             addChildComponent(inspector);
             inspector.setController(&c);
             inspector.setRegistry(&r);
+            inspector.onRetry = [this]
+            {
+                const auto id = canvas.selectedEntry();
+                const auto index = controller.indexOf(id);
+                if (index < 0) return;
+                if (onRetryPlugin) onRetryPlugin(controller.typeId(index));
+                controller.reload();
+                select(id);
+            };
             addChildComponent(addPanel);
             saveWarning.setFont(micchain::theme::font(micchain::theme::fontBody));
             saveWarning.setColour(juce::Label::textColourId, juce::Colour(micchain::theme::danger));
@@ -109,6 +120,13 @@ public:
             if (text.isNotEmpty()) juce::AccessibilityHandler::postAnnouncement(text, juce::AccessibilityHandler::AnnouncementPriority::medium);
         }
         juce::Label saveWarning;
+        std::function<void(const juce::String&)> onRetryPlugin; // lets a skipped plugin load again, before the chain is rebuilt
+        // Shown once, at the launch after MicChain died while loading `plugin`.
+        void reportUnfinishedLoad(const juce::String& plugin)
+        {
+            showError("MicChain closed while loading the plugin \"" + plugin + "\", so the plugin is now skipped. Its saved state is kept.\n\n"
+                      "To load it again, select its \"Missing\" tile and click Try again.");
+        }
         std::function<void(const juce::String&)> showError = [](const juce::String& message)
         {
             juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "MicChain", message);
