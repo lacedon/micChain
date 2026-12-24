@@ -472,6 +472,34 @@ TEST_CASE("Content: Save as notices a preset loaded while a plugin state is read
     CHECK(w.current == "Other");
 }
 
+// Which names are the same preset depends on the volume: "Other" and "other" are one file on a normal Mac volume, two on Linux.
+TEST_CASE("Content: Save as asks before it replaces a preset, and the saved preset is ticked", "[ui][window]")
+{
+    const auto [first, typed] = GENERATE(table<const char*, const char*>({
+        { "Other", "Other" },
+        { "Other", "other" },
+        { "\xc3\x89t\xc3\xa9", "\xc3\xa9t\xc3\xa9" },   // capital and small e with an accent
+        { "Caf\xc3\xa9", "Cafe\xcc\x81" },               // one accented character, or a letter and an accent
+        { "Other", "New" } }));
+    ContentRig f;
+    auto& w = f.build();
+    juce::StringArray questions;
+    w.confirm = [&](const juce::String& q, std::function<void()> yes) { questions.add(q); yes(); };
+    const auto one = juce::String::fromUTF8(first), two = juce::String::fromUTF8(typed);
+    CAPTURE(one, two);
+    w.prepareSave()(one);
+    CHECK(questions.isEmpty());
+    CHECK(f.store.presetNames().contains(w.current));
+    const auto listed = w.current;
+    const bool sameFile = f.store.loadPreset(two).isValid();
+    f.c.insert(0, "gate");
+    w.prepareSave()(two);
+    CHECK(questions == (sameFile ? juce::StringArray { "Overwrite preset \"" + listed + "\"?" } : juce::StringArray {}));
+    CHECK(f.store.presetNames().size() == (sameFile ? 1 : 2));
+    CHECK(f.store.presetNames().contains(w.current)); // the menus tick the exact name
+    CHECK(typesIn(f.store.loadPreset(w.current)) == juce::StringArray { "gate" });
+}
+
 namespace
 {
 juce::MouseEvent mouse(juce::Component& c, juce::Point<float> pos, juce::Point<float> down)

@@ -151,7 +151,7 @@ public:
         std::function<void(const juce::String&)> showError = showAlert;
         void savePreset(const juce::String& name, const juce::ValueTree& chain, int load)
         {
-            if (store.savePreset(name, chain)) { if (load == loads) current = name; } // else the window shows another preset by now
+            if (store.savePreset(name, chain)) { if (load == loads) current = store.listedName(name); } // else the window shows another preset by now
             else showError("Could not save the preset \"" + name + "\". Check the free disk space, and that the files are not locked or read-only in "
                            + store.presetsDir().getFullPathName() + ".");
         }
@@ -341,7 +341,7 @@ public:
                     return;
                 }
                 auto save = [safe, name, chain, load] { if (safe != nullptr) safe->savePreset(name, chain, load); };
-                if (safe->store.presetNames().contains(name, true)) safe->confirm("Overwrite preset \"" + name + "\"?", save);
+                if (const auto old = safe->store.listedName(name); old.isNotEmpty()) safe->confirm("Overwrite preset \"" + old + "\"?", save);
                 else save();
             };
         }

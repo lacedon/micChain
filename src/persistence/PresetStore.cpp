@@ -144,4 +144,14 @@ juce::StringArray PresetStore::presetNames() const
     names.sort(true);
     return names;
 }
+juce::String PresetStore::listedName(const juce::String& n) const
+{
+    const auto names = presetNames();
+    if (names.contains(n)) return n;
+    // the volume decides which names are one file (case, accents), so compare files, not names
+    if (const auto id = presetFile(*this, n).getFileIdentifier(); id != 0)
+        for (auto& name : names)
+            if (presetFile(*this, name).getFileIdentifier() == id) return name;
+    return {};
+}
 }

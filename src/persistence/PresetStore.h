@@ -28,6 +28,7 @@ public:
     juce::ValueTree loadPreset(const juce::String& name);
     bool deletePreset(const juce::String& name);
     juce::StringArray presetNames() const; // sorted, without ".xml"
+    juce::String listedName(const juce::String& name) const; // as presetNames() has the preset saved under `name`; empty if there is none
 private:
     juce::File base;
     bool backupPending = false, unreadAtLaunch = false; // either keeps saveCurrent from touching current.xml
