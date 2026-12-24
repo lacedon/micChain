@@ -441,3 +441,16 @@ TEST_CASE("PlaceholderNode: empty state tree is valid; fallback records the reas
     REQUIRE(ph != nullptr);
     CHECK(ph->reason().isNotEmpty());
 }
+
+TEST_CASE("PluginNode: enabling after a bypass does not call the plugin's reset()", "[plugin][node]")
+{
+    struct Counting : Fake { Counting() : Fake(false) {} void reset() override { ++resets; } int resets = 0; };
+    auto owned = std::make_unique<Counting>();
+    auto* fake = owned.get();
+    PluginNode node(std::move(owned), {});
+    node.prepareToPlay(48000.0, 64);
+    juce::AudioBuffer<float> b(1, 64); b.clear(); juce::MidiBuffer m;
+    node.setBypassed(true); node.processBlock(b, m);
+    node.setBypassed(false); node.processBlock(b, m);
+    CHECK(fake->resets == 0);
+}

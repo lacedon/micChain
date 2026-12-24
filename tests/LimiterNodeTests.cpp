@@ -301,3 +301,15 @@ TEST_CASE("limiter: bypassed with lookahead passes audio with zero delay")
     auto o = r.run(in);
     CHECK(o[500] == 0.1f);
 }
+
+TEST_CASE("limiter: after a bypass the old gain reduction is forgotten")
+{
+    Rig r;
+    r.run(sine(1000.f, 2.f, 100));
+    REQUIRE(r.gr() > 6.f);
+    r.n.setBypassed(true);
+    r.run(sine(1000.f, 0.1f, 1));
+    r.n.setBypassed(false);
+    const auto quiet = sine(1000.f, 0.1f, 10);
+    CHECK(r.run(quiet) == quiet);
+}
