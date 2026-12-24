@@ -366,3 +366,21 @@ TEST_CASE("Content: the save warning says what to do before a long path cuts it 
         CHECK(layout.getHeight() <= (float) w.saveWarning.getHeight() - w.saveWarning.getFont().getHeight()); // room for the path to start
     }
 }
+
+TEST_CASE("Content: a plugin list that cannot be saved is reported once, and the scan result says so", "[ui][window]")
+{
+    ContentRig f;
+    f.scanner.setCandidateProvider([] { return std::vector<ScanCandidate> {}; });
+    f.scanner.setRunner([](const juce::String&, const juce::String&) { return ScanResult {}; });
+    auto& w = f.build();
+    juce::StringArray errors;
+    w.showError = [&](const juce::String& e) { errors.add(e); };
+    REQUIRE(f.dir.getChildFile("plugins.xml.tmp/x").create().wasOk()); // blocks the save
+    w.addPanel.onScan();
+    const auto end = juce::Time::getMillisecondCounter() + 5000;
+    while (errors.isEmpty() && juce::Time::getMillisecondCounter() < end)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    REQUIRE(errors.size() == 1);
+    CHECK(errors[0].contains(f.dir.getFullPathName()));
+    CHECK(w.addPanel.scanResult().getText() == "Found 0 plugins, 0 failed. The list could not be saved.");
+}

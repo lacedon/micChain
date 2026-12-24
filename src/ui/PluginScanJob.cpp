@@ -35,8 +35,13 @@ bool PluginScanJob::start()
             if (!*a) return;
             scanning = false;
             if (!ran) { setStatus("The plugin scanner could not start. Reinstall MicChain, then scan again."); return; }
-            saveKnownPlugins(list, file);
-            setStatus("Found " + juce::String(list.getNumTypes()) + " plugins, " + juce::String(failed->size()) + " failed");
+            auto result = "Found " + juce::String(list.getNumTypes()) + " plugins, " + juce::String(failed->size()) + " failed";
+            const bool saved = saveKnownPlugins(list, file);
+            if (!saved) result << ". The list could not be saved.";
+            setStatus(result);
+            if (!saved && onError)
+                onError("Could not save the list of scanned plugins. Check the free disk space, and that the files are not locked or read-only in "
+                        + file.getParentDirectory().getFullPathName() + ".\n\nThe found plugins work until you quit MicChain. Once this is fixed, scan again.");
         });
     });
     return true;

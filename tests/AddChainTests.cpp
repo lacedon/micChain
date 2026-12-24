@@ -160,6 +160,10 @@ TEST_CASE("AddChainPanel: the scan result and the names of failed plugins are vi
     p.setScanStatus(false, noHelper);
     CHECK(juce::GlyphArrangement::getStringWidth(result.getFont(), noHelper) <= (float) result.getWidth());
     CHECK(result.getRight() <= 506 - 8);
+
+    const juce::String notSaved = "Found 1234 plugins, 123 failed. The list could not be saved.";
+    p.setScanStatus(false, notSaved);
+    CHECK(juce::GlyphArrangement::getStringWidth(result.getFont(), notSaved) <= (float) result.getWidth());
 }
 
 TEST_CASE("AddChainPanel: each failed plugin keeps one line, long names are cut before the format", "[ui][addchain]")

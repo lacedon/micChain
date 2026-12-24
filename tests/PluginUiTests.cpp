@@ -204,6 +204,39 @@ TEST_CASE("PluginScanJob: a helper that cannot run is reported and the saved lis
     CHECK_FALSE(xml.getFile().exists());
 }
 
+TEST_CASE("PluginScanJob: a list that cannot be saved is reported, and the plugins stay usable", "[plugin][ui][scan]")
+{
+    juce::TemporaryFile xml(".xml");
+    juce::KnownPluginList list;
+    PluginScanner scanner({}, 1000);
+    scanner.setCandidateProvider([] { return std::vector<ScanCandidate>{ { "Fake", "a" } }; });
+    scanner.setRunner([](const juce::String&, const juce::String& id) { return ScanResult { ScanResult::Status::Ok, { desc(id, "Acme") } }; });
+    PluginScanJob job(list, scanner, xml.getFile());
+    juce::StringArray errors;
+    job.onError = [&](const juce::String& e) { errors.add(e); CHECK_FALSE(job.isScanning()); };
+    auto scan = [&]
+    {
+        REQUIRE(job.start());
+        const auto end = juce::Time::getMillisecondCounter() + 5000;
+        while (job.isScanning() && juce::Time::getMillisecondCounter() < end)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+        REQUIRE_FALSE(job.isScanning());
+    };
+    const auto tmp = xml.getFile().getSiblingFile(xml.getFile().getFileName() + ".tmp"); // blocks the save
+    REQUIRE(tmp.getChildFile("x").create().wasOk());
+    scan();
+    CHECK(list.getNumTypes() == 1);
+    CHECK(job.status() == "Found 1 plugins, 0 failed. The list could not be saved.");
+    REQUIRE(errors.size() == 1);
+    CHECK(errors[0].contains(xml.getFile().getParentDirectory().getFullPathName()));
+    CHECK(errors[0].contains("until you quit MicChain"));
+    REQUIRE(tmp.deleteRecursively());
+    scan();
+    CHECK(job.status() == "Found 1 plugins, 0 failed");
+    CHECK(errors.size() == 1);
+    CHECK(xml.getFile().existsAsFile());
+}
+
 TEST_CASE("clampEditorBounds: fits -> unchanged; larger -> clamped to the area and needs a viewport", "[plugin][ui]")
 {
     const juce::Rectangle<int> area(0, 0, 1000, 700);
