@@ -600,6 +600,8 @@ TEST_CASE("Content: an alert does not block the code that shows it", "[ui][windo
     w.showError("one");
     w.showError("two");
     CHECK(lnf.shown.isEmpty()); // a blocking alert is created inside the call
-    juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+    const auto end = juce::Time::getMillisecondCounter() + 5000; // work left by earlier tests can come first
+    while (lnf.shown.size() < 2 && juce::Time::getMillisecondCounter() < end)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
     CHECK(lnf.shown == juce::StringArray { "one", "two" });
 }
