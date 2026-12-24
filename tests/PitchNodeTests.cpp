@@ -317,9 +317,9 @@ TEST_CASE("pitch: mixed speech and moving sliders stay bounded and click-free")
 }
 
 // The longest periods at the deepest settings read closest to the newest input; low rates have the least room.
-TEST_CASE("pitch: the lowest voice at the deepest settings never reads past its input")
+TEST_CASE("pitch: the lowest voice at the deepest settings is click-free at low rates")
 {
-    for (double sr : { 8000.0, 16000.0, 22050.0, 44100.0, 48000.0, 192000.0 })
+    for (double sr : { 8000.0, 11025.0, 16000.0, 22050.0, 44100.0, 48000.0, 192000.0 })
         for (double f : { 70.0, 71.0 })
         {
             const auto x = voice(f, 2, sr);
@@ -331,6 +331,111 @@ TEST_CASE("pitch: the lowest voice at the deepest settings never reads past its 
             INFO(sr << " Hz rate, " << f << " Hz");
             CHECK(stepOf(after) <= 1.2f * stepOf(x));
         }
+}
+
+// A read past the newest sample wraps round the history buffer and fetches audio from 85 ms ago (at 48 kHz). So two runs
+// that differ only in older hiss must come out the same. What reaches furthest is the look ahead at the fade out of a low
+// voice into a formant-shifted hiss; 80 Hz and these lengths were found by taking the clamp in read() out.
+TEST_CASE("pitch: never reads past its input")
+{
+    const std::vector<float> loud = noise(0.25f, 4800), quiet(4800, 0.f);
+    for (int length : { 1800, 2040, 2280 })
+    {
+        std::vector<float> rest(1000, 0.f);
+        const auto v = voice(80, length / 48000.0), hiss = noise(0.25f, 2000);
+        rest.insert(rest.end(), v.begin(), v.end());
+        rest.insert(rest.end(), hiss.begin(), hiss.end());
+        auto run = [&](std::vector<float> x)
+        {
+            x.insert(x.end(), rest.begin(), rest.end());
+            Rig r;
+            r.both(-3, -3);
+            const auto y = r.run(x);
+            return std::vector<float>(y.begin() + 5800, y.end());
+        };
+        INFO(length << " samples of voice");
+        CHECK(run(loud) == run(quiet));
+    }
+}
+
+TEST_CASE("pitch: reset forgets the detector and the crossfade")
+{
+    const auto x = voice(110, 0.5);
+    Rig fresh;
+    fresh.both(-2, -1);
+    const auto want = fresh.run(x);
+    // 48440 samples: the same vowel ends in step with the start of x, so a leftover pitch history would carry straight on.
+    // The loud constant would leave a spike in a half-filled ~12 kHz sample.
+    for (const auto& before : { noise(0.25f, 48003), voice(110, 48440 / 48000.0), std::vector<float>(48003, 100.f) })
+    {
+        Rig r;
+        r.both(-2, -1);
+        r.run(before);
+        r.n.reset();
+        CHECK(r.run(x) == want);
+    }
+}
+
+TEST_CASE("pitch: a voice below -70 dBFS is left alone")
+{
+    for (auto [level, shifted] : { std::pair { -73.0, false }, { -67.0, true } })
+    {
+        auto x = voice(110, 1);
+        const float gain = (float) std::pow(10.0, (level - rmsDb(x, 0)) / 20.0);
+        for (auto& v : x) v *= gain;
+        Rig r;
+        r.both(-2, 0);
+        INFO(level << " dBFS");
+        CHECK(isDelayed(x, r.run(x), 480, 1e-6f) != shifted);
+    }
+}
+
+// Taking one mean off the whole detector window would leave what is newest sitting on a constant, which looks periodic.
+TEST_CASE("pitch: a loud sound or a jump in offset just before does not turn quiet noise into a voice")
+{
+    for (float offset : { 0.f, 0.05f })
+    {
+        auto x = noise(0.0011f, 9600);
+        for (size_t i = 0; i < 4800; ++i) x[i] = offset != 0.f ? x[i] + offset : x[i] * 200.f;
+        Rig r;
+        r.both(-2, 0);
+        const auto y = r.run(x);
+        INFO("offset " << offset);
+        CHECK(isDelayed({ x.begin() + 5520, x.end() }, { y.begin() + 5520, y.end() }, 480, 1e-6f)); // 15 ms after it ended
+    }
+}
+
+// A constant offset from a mic or interface repeats at every lag, so it must not count as a voice.
+TEST_CASE("pitch: a DC offset does not turn quiet noise into a voice")
+{
+    auto x = noise(0.0011f, 96000); // -64 dBFS
+    for (auto& v : x) v += 0.0005f;
+    Rig r;
+    r.both(-2, 0);
+    CHECK(isDelayed(x, r.run(x), 480, 1e-6f));
+}
+
+TEST_CASE("pitch: a DC offset does not change what a formant shift does to quiet noise")
+{
+    for (float offset : { 0.0005f, 0.002f, 0.02f })
+    {
+        const auto hiss = noise(0.0011f, 96000);
+        auto x = hiss;
+        for (auto& v : x) v += offset;
+        Rig r;
+        r.both(-2, -1);
+        auto y = r.run(x);
+        double mean[24] = {}; // over the 5 ms grain cycle, in 24 steps
+        for (size_t i = 0; i < y.size(); ++i)
+        {
+            y[i] -= offset;
+            if (i >= 4800) mean[(i % 240) / 10] += y[i] / 3800.0;
+        }
+        const auto [lo, hi] = std::minmax_element(std::begin(mean), std::end(mean));
+        INFO("offset " << offset << ": mean over the cycle " << *lo << " .. " << *hi << ", level " << rmsDb(y, 4800) - rmsDb(hiss, 4800) << " dB");
+        CHECK(std::max(-*lo, *hi) < 1e-4); // the offset itself must not start to pulse
+        CHECK(std::abs(rmsDb(y, 4800) - rmsDb(hiss, 4800)) < 1.2);
+    }
 }
 
 TEST_CASE("pitch: block size does not matter, prepare and reset start over, silence is silent")

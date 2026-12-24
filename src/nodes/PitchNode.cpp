@@ -1,6 +1,7 @@
 #include "PitchNode.h"
 #include "ParamUnits.h"
 #include "engine/Sanitise.h"
+#include <numeric>
 namespace micchain
 {
 static constexpr double kMinHz = 70.0, kMaxHz = 400.0, kUnvoicedGrain = 0.005;
@@ -76,6 +77,10 @@ void PitchNode::detectPeriod() noexcept
     const int size = (int) low.size(), n = size - maxLag - 1;
     for (int i = 0; i < size; ++i) window[(size_t) i] = low[(size_t) ((lowPos + i) % size)];
     const float* x = window.data() + size - n;
+    // A constant offset repeats at every lag, so it would pass for a voice. Take off the mean of the newest stretch only:
+    // with the whole window's mean, older sound would leave a quiet newest stretch sitting on a constant.
+    const float mean = std::accumulate(x, x + n, 0.f) / (float) n;
+    for (auto& v : window) v -= mean;
     double energy = 0;
     for (int i = 0; i < n; ++i) energy += x[i] * x[i];
     period = 0;
@@ -156,15 +161,20 @@ void PitchNode::nextGrain(double pitchRatio, double formantRatio) noexcept
     to.offset = std::remainder(offset, period);
 }
 
-// Correlation of the two heads over the coming fade; the latency means all of it has already been heard.
-double PitchNode::likeness() const noexcept
+// Correlation of the two heads over the coming fade, each around its own mean: a DC offset is alike in both whatever the
+// rest does. The fade out of a voiced grain can reach up to about 1.3 ms past the newest sample; read() clamps that.
+double PitchNode::likeness() noexcept
 {
-    double pq = 0, pp = 0, qq = 0;
-    for (double t = std::ceil(fadeStart); t < fadeStart + fadeLen; ++t)
+    double p1 = 0, q1 = 0, pq = 0, pp = 0, qq = 0;
+    int n = 0;
+    for (double t = std::ceil(fadeStart); t < fadeStart + fadeLen; ++t, ++n)
     {
         const double p = read(from, t), q = read(to, t);
-        pq += p * q; pp += p * p; qq += q * q;
+        p1 += p; q1 += q; pq += p * q; pp += p * p; qq += q * q;
     }
+    fromMean = (float) (p1 / n);
+    toMean = (float) (q1 / n);
+    pq -= p1 * q1 / n; pp -= p1 * p1 / n; qq -= q1 * q1 / n;
     return pp > 0 && qq > 0 ? juce::jlimit(0.0, 1.0, pq / std::sqrt(pp * qq)) : 1.0;
 }
 
@@ -197,7 +207,12 @@ void PitchNode::processNode(juce::AudioBuffer<float>& b)
         const float p = read(from, t), q = read(to, t);
         float y = p + w * (q - p);
         // Unrelated heads (a formant shift on hiss) lose power in the middle of the fade, once per grain: audible as a buzz.
-        if (similarity < 1.f) y /= std::sqrt(1.f - 2.f * w * (1.f - w) * (1.f - similarity));
+        // Only what moves is made up: the mean (DC) crossfades without loss.
+        if (similarity < 1.f)
+        {
+            const float mean = fromMean + w * (toMean - fromMean);
+            y = mean + (y - mean) / std::sqrt(1.f - 2.f * w * (1.f - w) * (1.f - similarity));
+        }
         x[i] = y;
     }
 }

@@ -32,7 +32,7 @@ private:
     double refine(double coarse) const noexcept;
     void nextGrain(double pitchRatio, double formantRatio) noexcept;
     float read(const Grain&, double t) const noexcept;
-    double likeness() const noexcept;
+    double likeness() noexcept;
 
     double sampleRate = 48000.0;
     std::atomic<float>* pitchParam;
@@ -50,5 +50,6 @@ private:
     Grain from, to;                          // crossfading from -> to over [fadeStart, fadeStart + fadeLen]
     double fadeStart = 0, fadeLen = 1;
     float similarity = 1.f;                  // of from and to over the fade; below 1 the crossfade is made up to equal power
+    float fromMean = 0.f, toMean = 0.f;      // their means over the fade, set with similarity
 };
 }
