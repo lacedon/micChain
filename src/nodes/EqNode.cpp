@@ -36,10 +36,11 @@ EqNode::EqNode() : NodeBase(layout())
 void EqNode::prepareToPlay(double sr, int)
 {
     sampleRate = sr;
-    state = {};
+    reset();
     for (auto& a : applied) a.freq = -1.0; // force recompute on next block
     for (auto& c : coeffs) c = {};
 }
+void EqNode::reset() { state = {}; }
 std::array<EqNode::BandSpec, EqNode::kNumBands> EqNode::defaultSpecs()
 {
     return { { { BandType::LowCut, 80, 0, 0.707, false }, { BandType::LowShelf, 120, 0, 0.707, true },

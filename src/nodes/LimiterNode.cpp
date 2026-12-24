@@ -16,12 +16,18 @@ LimiterNode::LimiterNode() : NodeBase(layout()) {}
 void LimiterNode::prepareToPlay(double sr, int)
 {
     sampleRate = sr;
-    delay.assign((size_t) std::ceil(0.003 * sr) + 1, 0.f); // allocated here, never in processNode
+    delay.resize((size_t) std::ceil(0.003 * sr) + 1); // allocated here, never in processNode
     const int latency = juce::roundToInt(apvts.getRawParameterValue("lookahead")->load() * sr / 1000.0);
     window = std::min(latency, (int) delay.size() - 1) + 1;
+    reset();
+    setLatencySamples(window - 1);
+}
+
+void LimiterNode::reset()
+{
+    std::fill(delay.begin(), delay.end(), 0.f);
     pos = 0;
     gain = 1.f;
-    setLatencySamples(window - 1);
 }
 
 void LimiterNode::processNode(juce::AudioBuffer<float>& b)

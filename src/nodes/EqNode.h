@@ -36,6 +36,7 @@ public:
     EqNode();
     juce::String getTypeId() const override { return "eq"; }
     void prepareToPlay(double sampleRate, int maxBlock) override;
+    void reset() override;
 
     // Pure API shared with the UI curve. Fixed types per band as above; default-parameter specs (== apvts defaults).
     static std::array<BandSpec, kNumBands> defaultSpecs();

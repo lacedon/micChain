@@ -1,5 +1,6 @@
 #include "NodeBase.h"
 #include "Sanitise.h"
+#include <utility>
 namespace micchain
 {
 NodeBase::NodeBase(juce::AudioProcessorValueTreeState::ParameterLayout layout)
@@ -12,8 +13,14 @@ void NodeBase::processBlock(juce::AudioBuffer<float>& buf, juce::MidiBuffer&)
 {
     if (buf.getNumChannels() < 1) return;
     inputMeter.update(buf.getReadPointer(0), buf.getNumSamples());
-    if (! isBypassed())
+    if (isBypassed())
     {
+        stale = true;
+        gainReductionMeter.gainReduction.store(0.f);
+    }
+    else
+    {
+        if (std::exchange(stale, false)) reset();
         processNode(buf);
         sanitise(buf.getWritePointer(0), buf.getNumSamples()); // the next node may keep a bad sample in its state forever
     }
