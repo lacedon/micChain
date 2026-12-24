@@ -214,6 +214,7 @@ private:
         using micchain::ListenMode;
         if (wanted == mode || (wanted == ListenMode::Auto && !autoOk)) return;
         mode = wanted;
+        micWatch.askAgain();
         if (autoSaver != nullptr) autoSaver->setListenMode(mode);
         autoListen.reset();
         consumer = false;
@@ -225,29 +226,19 @@ private:
 
     static inline const juce::String autoWaiting { "Auto: waiting for an app to use BlackHole" };
 
-    // The permission is read (13-17 ms) on each bring-up, each return to waiting, and by pollMicAccess().
-    bool readMicAccess()
-    {
-        const auto access = micchain::mac::micAccess();
-        if (access == micAccess) return false;
-        micAccess = access;
-        micAsked = false;
-        return true;
-    }
     // What Auto shows while the mic is released: a denied permission is reported before any app needs the mic.
     juce::String waitingStatus()
     {
-        readMicAccess();
-        const bool blocked = micAccess == micchain::mac::MicAccess::denied || micAccess == micchain::mac::MicAccess::restricted;
-        return blocked ? micchain::micGate(micAccess).status : autoWaiting;
+        using micchain::mac::MicAccess;
+        micWatch.set(micchain::mac::micAccess());
+        const bool blocked = micWatch.access == MicAccess::denied || micWatch.access == MicAccess::restricted;
+        return blocked ? micchain::micGate(micWatch.access).status : autoWaiting;
     }
     // Starts once access is allowed and stops when it is removed. Off needs no poll: turning it on reads the permission.
     void pollMicAccess(juce::uint32 now)
     {
-        const juce::uint32 interval = micAccess == micchain::mac::MicAccess::authorized ? 5000 : 1000;
-        if (mode == micchain::ListenMode::Off || now - lastMicTick < interval) return;
-        lastMicTick = now;
-        if (!readMicAccess()) return;
+        if (mode == micchain::ListenMode::Off || !micWatch.due(now, running, engine.inputMeter().peak.load())) return;
+        if (!micWatch.poll(micchain::mac::micAccess())) return;
         stop();
         if (autoOn() && autoListen.state() == micchain::AutoListen::State::Idle) applyStatus(waitingStatus());
         else rebuild();
@@ -307,7 +298,7 @@ private:
             for (auto& extra : { autoNote, warn }) if (extra.isNotEmpty()) m.status << " | " << extra;
             window->setOutputNote((autoNote.isNotEmpty() && warn.isNotEmpty() ? autoNote + "\n" : autoNote) + warn);
             m.listenMode = mode;
-            m.micAccess = micAccess;
+            m.micAccess = micWatch.access;
             m.rawCompare = engine.isRawCompare(); // shown by the sidebar's Processing checkbox
             window->setModel(m);
             window->setSaveWarning(autoSaver != nullptr ? autoSaver->problem() : juce::String()); // null on the first refresh
@@ -375,9 +366,9 @@ private:
     juce::String bringUp(const micchain::Action& action)
     {
         using namespace micchain;
-        readMicAccess();
-        const auto gate = micGate(micAccess);
-        if (gate.ask && !micAsked) { micAsked = true; mac::requestMicAccess(); }
+        micWatch.set(mac::micAccess());
+        if (micWatch.ask()) mac::requestMicAccess();
+        const auto gate = micGate(micWatch.access);
         if (gate.status.isNotEmpty()) return gate.status; // the device stays closed until access is allowed
         juce::String err;
         aggregate = mac::AggregateDevice::create({ action.inputUid, action.sinkUid, action.monitorUid }, err);
@@ -473,9 +464,8 @@ private:
     micchain::AutoListen autoListen;
     bool consumer = false; // last flag from consumerWatcher
     juce::String consumerBundle, consumerUid;
-    juce::uint32 lastAutoTick = 0, lastUpdateTick = 0, lastMicTick = 0;
-    micchain::mac::MicAccess micAccess = micchain::mac::MicAccess::authorized; // last reading
-    bool micAsked = false; // the prompt was requested for the current reading
+    juce::uint32 lastAutoTick = 0, lastUpdateTick = 0;
+    micchain::MicWatch micWatch;
     std::unique_ptr<AppUpdates> updates;
     std::unique_ptr<micchain::mac::ConsumerWatcher> consumerWatcher;
     juce::String trayStatus, currentPreset, preferredUid, monitorUid;

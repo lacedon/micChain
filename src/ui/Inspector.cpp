@@ -177,11 +177,11 @@ void Inspector::setInputModel(const HeaderBar::Model& m)
     listenPicker.setTooltip(listenTooltip(m.autoAvailable));
     const auto status = statusHead(m.status);
     const bool error = status.startsWith("Error:");
-    const bool offerSettings = error && m.micAccess == mac::MicAccess::denied;
+    const bool offerSettings = m.micAccess == mac::MicAccess::denied && status == micGate(m.micAccess).status;
     auto noteText = error ? status : juce::String();
     if (offerSettings) noteText << "\nAllow MicChain in System Settings > Privacy & Security > Microphone."
                                    "\nIf it is already allowed, quit and reopen MicChain.";
-    if (noteText == inNote.getText() && offerSettings == micSettings.isVisible()) return;
+    if (noteText == inNote.getText()) return; // the button only changes with the text
     inNote.setText(noteText, juce::dontSendNotification);
     micSettings.setVisible(offerSettings);
     resized(); // the note's height follows its text
@@ -335,6 +335,7 @@ void Inspector::resized()
         {
             row(micLabel, micPicker); row(listenLabel, listenPicker); noteAt(inNote);
             if (micSettings.isVisible()) micSettings.setBounds(pad, inNote.getBottom() + rowGap, 172, 23); // Scan Plugins size
+            repaint(); // the button's shadow lies outside its bounds
         }
         else
         {

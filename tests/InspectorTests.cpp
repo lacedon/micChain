@@ -439,9 +439,31 @@ TEST_CASE("Inspector: denied microphone access explains itself and opens System 
     CHECK(ins.inputNote().isEmpty());
     CHECK_FALSE(b.isVisible());
 
-    // same note text, only the button changes: still applied
-    m.status = "Error: x"; ins.setInputModel(m);
+    // the advice belongs to the access error only
+    m.listenMode = ListenMode::On; m.status = "Error: No output device"; ins.setInputModel(m);
+    CHECK(ins.inputNote() == m.status);
+    CHECK_FALSE(b.isVisible());
+
+    // the button's shadow lies outside its bounds: showing or hiding it repaints the screen
+    struct Spy : juce::CachedComponentImage
+    {
+        int& full;
+        explicit Spy(int& n) : full(n) {}
+        void paint(juce::Graphics&) override {}
+        bool invalidateAll() override { ++full; return true; }
+        bool invalidate(const juce::Rectangle<int>&) override { return true; }
+        void releaseResources() override {}
+    };
+    int full = 0;
+    ins.setVisible(true); // an invisible component drops repaints
+    ins.setCachedComponentImage(new Spy(full));
+    m.status = "Error: microphone access is off"; ins.setInputModel(m);
     CHECK(b.isVisible());
+    CHECK(full > 0);
+    full = 0;
+    m.status = "Running"; ins.setInputModel(m);
+    CHECK(full > 0);
+    ins.setCachedComponentImage(nullptr);
     ins.showOutput(m);
     CHECK(b.getParentComponent() == nullptr);
 }

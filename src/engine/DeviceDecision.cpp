@@ -94,6 +94,37 @@ MicGate micGate(mac::MicAccess access)
     return {};
 }
 
+void MicWatch::set(mac::MicAccess reading)
+{
+    if (reading != access) asked = false;
+    access = reading;
+    doubt = false;
+}
+
+bool MicWatch::ask()
+{
+    if (!micGate(access).ask || asked) return false;
+    return asked = true;
+}
+
+bool MicWatch::due(juce::uint32 now, bool running, float inputPeak)
+{
+    // A denied app gets exact zeros, so a signal proves access without the 13-17 ms read on the message thread.
+    const bool calm = access == mac::MicAccess::authorized && !doubt;
+    if (calm && (!running || inputPeak > 0.f)) return false;
+    if (now - lastTick < (calm ? 4000u : 1000u)) return false; // 4 s + 1 s to confirm = removal seen within 5 s
+    lastTick = now;
+    return true;
+}
+
+bool MicWatch::poll(mac::MicAccess reading)
+{
+    if (reading == access) { doubt = false; return false; }
+    if (access == mac::MicAccess::authorized && !doubt) { doubt = true; return false; }
+    set(reading);
+    return true;
+}
+
 juce::StringArray channelPairLabels(int n)
 {
     juce::StringArray r;

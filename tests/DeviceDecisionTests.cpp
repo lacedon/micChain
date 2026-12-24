@@ -204,3 +204,63 @@ TEST_CASE("mic access: gate decides whether to open, ask or explain")
     is(MicAccess::denied, false, "Error: microphone access is off");
     is(MicAccess::restricted, false, "Error: microphone access is restricted on this Mac");
 }
+
+TEST_CASE("mic watch: allowed access is only read while audio runs on digital silence")
+{
+    MicWatch w;
+    CHECK_FALSE(w.due(10000, true, 0.001f)); // signal: access works
+    CHECK_FALSE(w.due(10000, false, 0.f));   // no audio: the next start reads it
+    CHECK(w.due(10000, true, 0.f));
+    CHECK_FALSE(w.due(13999, true, 0.f));
+    CHECK(w.due(14000, true, 0.f));
+}
+
+TEST_CASE("mic watch: missing access is read every second")
+{
+    using mac::MicAccess;
+    for (auto a : { MicAccess::notDetermined, MicAccess::denied, MicAccess::restricted })
+    {
+        MicWatch w;
+        w.set(a);
+        CHECK(w.due(1000, false, 0.f));
+        CHECK_FALSE(w.due(1999, false, 0.f));
+        CHECK(w.due(2000, false, 0.f));
+        CHECK(w.poll(MicAccess::authorized)); // gaining access applies at once
+    }
+}
+
+TEST_CASE("mic watch: losing access needs a second reading")
+{
+    using mac::MicAccess;
+    MicWatch w;
+    REQUIRE(w.due(10000, true, 0.f));
+    CHECK_FALSE(w.poll(MicAccess::denied));
+    CHECK(w.access == MicAccess::authorized);
+    CHECK(w.due(11000, true, 0.5f)); // confirms after 1 s, whatever the input does
+    CHECK(w.poll(MicAccess::denied));
+    CHECK(w.access == MicAccess::denied);
+
+    MicWatch one;
+    CHECK_FALSE(one.poll(MicAccess::denied));
+    CHECK_FALSE(one.poll(MicAccess::authorized)); // a single odd reading is dropped
+    CHECK_FALSE(one.poll(MicAccess::denied));     // and does not count towards the next
+    CHECK(one.access == MicAccess::authorized);
+}
+
+TEST_CASE("mic watch: asks once, and again only after a mode change")
+{
+    using mac::MicAccess;
+    MicWatch w;
+    CHECK_FALSE(w.ask());
+    w.set(MicAccess::notDetermined);
+    CHECK(w.ask());
+    CHECK_FALSE(w.ask());
+    w.set(MicAccess::notDetermined);
+    CHECK_FALSE(w.ask());
+    w.askAgain();
+    CHECK(w.ask());
+    CHECK_FALSE(w.ask());
+    w.set(MicAccess::denied);
+    w.askAgain();
+    CHECK_FALSE(w.ask());
+}
