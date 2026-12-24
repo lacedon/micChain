@@ -26,7 +26,7 @@ Latency target: under 10 ms from mic in to virtual device out at a 64-sample buf
 
 - macOS 13 or newer
 - **macOS only.** Windows and Linux are not supported: the app relies on CoreAudio aggregate devices, `NSStatusItem` and `SMAppService`, which exist only on macOS.
-- Release binaries: `arm64` for Apple Silicon (M1+), `x86_64` for Intel Macs (it also runs natively on Apple Silicon). Built and tested on Apple Silicon (M1 Pro); The Intel code is built and its signature checked, but it is not run before a release.
+- Release binaries: `arm64` for Apple Silicon (M1+), `x86_64` for Intel Macs (it also runs natively on Apple Silicon). Built and tested on Apple Silicon (M1 Pro). The Intel code is built and its signature checked, but it is not run before a release.
 - Intel build: `cmake -S . -B build-x86_64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" && cmake --build build-x86_64`.
 - [BlackHole 2ch](https://existential.audio/blackhole/), or `brew install blackhole-2ch`
 
