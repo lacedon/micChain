@@ -1,8 +1,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <cfloat>
 #include <cmath>
 #include <cstring>
 #include "ChainHarness.h"
+#include "nodes/BuiltInNodes.h"
 using namespace micchain;
 using namespace micchain::test;
 using Catch::Matchers::WithinAbs;
@@ -231,4 +233,70 @@ TEST_CASE("chain: totalLatencySamples skips bypassed nodes")
     v[1]->setBypassed(true);
     Chain c(std::move(v));
     CHECK(c.totalLatencySamples() == 10);
+}
+namespace
+{
+// Passes audio through and overwrites one sample of the whole run with `value`.
+struct FaultNode : NodeBase
+{
+    FaultNode(float v, int at) : NodeBase(oneParamLayout()), value(v), left(at) {}
+    juce::String getTypeId() const override { return "test.fault"; }
+    void processNode(juce::AudioBuffer<float>& b) override
+    {
+        const int n = b.getNumSamples();
+        if (left >= 0 && left < n) b.setSample(0, left, value);
+        left -= n;
+    }
+    float value; int left;
+};
+constexpr int kBadAt = 24000 + 17;
+const std::vector<float> kBadValues { std::nanf(""), INFINITY, -INFINITY, 1e30f, -FLT_MAX };
+
+// 2 s of a 200 Hz tone, on for 250 ms and off for 250 ms so detectors have to move. micValue goes into a silent part of the input.
+std::vector<float> runFault(const std::vector<juce::String>& ids, float nodeValue, float micValue, bool faultNode = true)
+{
+    std::vector<std::unique_ptr<NodeBase>> v;
+    if (faultNode) v.push_back(std::make_unique<FaultNode>(nodeValue, kBadAt));
+    for (auto& id : ids) v.push_back(NodeRegistry::builtIn().create(id));
+    Chain c(std::move(v));
+    c.prepare(kSr, kBlock);
+    std::vector<float> x(96000);
+    for (size_t i = 0; i < x.size(); ++i) x[i] = (i / 12000) % 2 == 0 ? 0.5f * std::sin(0.02618f * (float) i) : 0.f;
+    x[(size_t) kBadAt - 6000] = micValue;
+    for (size_t i = 0; i < x.size(); i += kBlock) c.process(x.data() + i, kBlock);
+    return x;
+}
+bool sameBits(const std::vector<float>& a, const std::vector<float>& b) { return std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0; }
+}
+TEST_CASE("chain: an invalid sample from a node acts as one silent sample for every built-in node")
+{
+    for (auto& id : NodeRegistry::builtIn().ids())
+        for (float bad : kBadValues)
+        {
+            INFO(id << " " << bad);
+            CHECK(sameBits(runFault({ id }, bad, 0.f), runFault({ id }, 0.f, 0.f)));
+        }
+}
+TEST_CASE("chain: an invalid microphone sample acts as one silent sample")
+{
+    // No FaultNode: its cleaned output would hide a missing check on the chain's input. Each stateful node goes first once.
+    for (const char* first : { "gate", "eq", "compressor" })
+        for (float bad : kBadValues)
+        {
+            INFO(first << " " << bad);
+            CHECK(sameBits(runFault({ first }, 0.f, bad, false), runFault({ first }, 0.f, 0.f, false)));
+        }
+}
+TEST_CASE("chain: the default chain recovers from one bad plugin sample")
+{
+    const std::vector<juce::String> ids { "gain", "gate", "eq", "compressor", "limiter" };
+    const auto clean = runFault(ids, 0.5f * std::sin(0.02618f * (float) kBadAt), 0.f);
+    for (float bad : { std::nanf(""), INFINITY, 1e30f, 999.f })
+    {
+        const auto y = runFault(ids, bad, 0.f);
+        float worst = 0.f; // from 1 s after the bad sample
+        for (size_t i = (size_t) kBadAt + 48000; i < y.size(); ++i) worst = std::max(worst, std::isfinite(y[i]) ? std::abs(y[i] - clean[i]) : 99.f);
+        INFO(bad);
+        CHECK(worst < 1e-3f);
+    }
 }

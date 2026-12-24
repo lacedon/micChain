@@ -18,7 +18,7 @@ public:
     void prepare(double sampleRate, int maxBlock);
     bool isPrepared() const noexcept;
 
-    // RT-safe, in place, nodes in order. Requires prepare(); n <= maxBlock. Empty chain = untouched.
+    // RT-safe, in place, nodes in order. Requires prepare(); n <= maxBlock. Invalid samples become silence (Sanitise.h), even in an empty chain.
     void process(float* mono, int n) noexcept;
 
     int totalLatencySamples() const noexcept; // sum of non-bypassed nodes' getLatencySamples()

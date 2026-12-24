@@ -20,7 +20,7 @@ public:
     void setBypassed(bool b) noexcept;
     bool isBypassed() const noexcept;
 
-    // Final: meter input -> processNode (unless bypassed) -> meter output. Meters channel 0.
+    // Final: meter input -> processNode (unless bypassed) -> drop invalid samples -> meter output. Meters channel 0.
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) final;
 
     juce::AudioProcessorValueTreeState apvts;
