@@ -188,6 +188,22 @@ TEST_CASE("PluginScanJob: background scan updates the list, saves plugins.xml an
     CHECK(reloaded.getNumTypes() == 2);
 }
 
+TEST_CASE("PluginScanJob: a helper that cannot run is reported and the saved list is left alone", "[plugin][ui][scan]")
+{
+    juce::TemporaryFile xml(".xml");
+    juce::KnownPluginList list;
+    PluginScanner scanner(juce::File("/nonexistent"), 1000);
+    scanner.setCandidateProvider([] { return std::vector<ScanCandidate>{ { "Fake", "a" } }; });
+    PluginScanJob job(list, scanner, xml.getFile());
+    REQUIRE(job.start());
+    const auto end = juce::Time::getMillisecondCounter() + 5000;
+    while (job.isScanning() && juce::Time::getMillisecondCounter() < end)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    REQUIRE_FALSE(job.isScanning());
+    CHECK(job.status() == "The plugin scanner could not start. Reinstall MicChain, then scan again.");
+    CHECK_FALSE(xml.getFile().exists());
+}
+
 TEST_CASE("clampEditorBounds: fits -> unchanged; larger -> clamped to the area and needs a viewport", "[plugin][ui]")
 {
     const juce::Rectangle<int> area(0, 0, 1000, 700);

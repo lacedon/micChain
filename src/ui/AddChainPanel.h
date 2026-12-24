@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <set>
 #include "engine/NodeRegistry.h"
 #include "ui/NodeCanvas.h"
@@ -28,13 +29,14 @@ public:
 // then the usable plugins (buildPluginMenuModel) in manufacturer groups that start collapsed (state kept while this panel lives).
 // No plugins -> "No plugins found." + a Scan Plugins button; plugins known -> a small Rescan button next to the heading.
 // A "?" help icon right after the heading explains where the plugins come from (pluginsHelpText).
+// After a scan, and while failures are recorded, the result and the failed plugins' names are listed above the groups.
 // The list below the title scrolls when it overflows.
 class AddChainPanel : public juce::Component
 {
 public:
     AddChainPanel(const NodeRegistry&, const juce::KnownPluginList&);
     void refresh();                                  // rebuild from the registry + plugin list (call when shown and after a scan)
-    void setScanStatus(bool scanning, const juce::String& text); // scanning: button disabled with `text`; done: tooltip = text
+    void setScanStatus(bool scanning, const juce::String& text); // scanning: button disabled with `text`; done: tooltip = text, also shown
     std::function<void(const juce::String& typeId)> onAdd;
     std::function<void()> onScan;
 
@@ -44,6 +46,7 @@ public:
     AccentButton& scanButton() { return scan; }
     theme::HelpIcon& pluginsHelp() { return help; }
     static juce::String pluginsHelpText();
+    juce::Label& scanResult() { return result; }
     bool showsNoPlugins() const { return noPlugins.isVisible(); }
 
     void paint(juce::Graphics&) override;
@@ -63,13 +66,25 @@ private:
     std::vector<std::pair<std::unique_ptr<GroupButton>, std::vector<OutlinedButton*>>> groups;
     size_t numBuiltIns = 0;
     bool scanning = false;
+    juce::String status; // the last finished scan's result line
     struct Content : juce::Component
     {
         AddChainPanel& owner;
         explicit Content(AddChainPanel& o) : owner(o) {}
         void paint(juce::Graphics&) override; // the Scan button's CTA shadow
     };
+    // One ellipsised line of 16 px per text line: Label would wrap a long one over the next.
+    // Hovering a line shows it whole in the tooltip.
+    struct LinesLabel : juce::Label
+    {
+        void paint(juce::Graphics&) override;
+        void mouseMove(const juce::MouseEvent&) override;
+        void resized() override { cache.clear(); juce::Label::resized(); }
+        void textWasChanged() override { cache.clear(); }
+        std::vector<std::optional<juce::GlyphArrangement>> cache; // per line, shortened when first painted
+    };
     juce::Label heading, noPlugins;
+    LinesLabel result;
     theme::HelpIcon help;
     AccentButton scan { "Scan Plugins" };
     juce::Viewport vp;

@@ -128,6 +128,83 @@ TEST_CASE("AddChainPanel: Scan button is an accent CTA (fill, no border); disabl
     CHECK(std::abs(head.getCentreY() - (boundsIn(p, scan).getCentreY())) <= 1);
 }
 
+TEST_CASE("AddChainPanel: the scan result and the names of failed plugins are visible, hidden while scanning", "[ui][addchain]")
+{
+    ContentRig f;
+    f.addPlugin("AUFilter", "Apple");
+    AddChainPanel p(f.r, f.known);
+    p.setSize(506, 440); // the minimum window's body with the warning band shown
+    auto& result = p.scanResult();
+    CHECK_FALSE(result.isVisible());
+    const int groupY = p.groupButton("Apple")->getY();
+
+    f.known.addToBlacklist("/x/Acme Verb.vst3");
+    p.refresh();
+    CHECK(result.isVisible());
+    CHECK(result.getText() == "Failed to scan (scan again to retry):\nAcme Verb (VST3)");
+    CHECK(p.groupButton("Apple")->getY() >= result.getBottom());
+
+    p.setScanStatus(true, "Scanning 1/2");
+    CHECK_FALSE(result.isVisible());
+    CHECK(p.groupButton("Apple")->getY() == groupY);
+
+    p.setScanStatus(false, "Found 1 plugins, 1 failed");
+    CHECK(result.getText() == "Found 1 plugins, 1 failed\nFailed to scan (scan again to retry):\nAcme Verb (VST3)");
+
+    f.known.clearBlacklistedFiles();
+    p.setScanStatus(false, "Found 1 plugins, 0 failed");
+    CHECK(result.getText() == "Found 1 plugins, 0 failed");
+
+    // the longest fixed line is shown whole at the minimum width, clear of the scrollbar
+    const juce::String noHelper = "The plugin scanner could not start. Reinstall MicChain, then scan again.";
+    p.setScanStatus(false, noHelper);
+    CHECK(juce::GlyphArrangement::getStringWidth(result.getFont(), noHelper) <= (float) result.getWidth());
+    CHECK(result.getRight() <= 506 - 8);
+}
+
+TEST_CASE("AddChainPanel: each failed plugin keeps one line, long names are cut before the format", "[ui][addchain]")
+{
+    ContentRig f;
+    AddChainPanel p(f.r, f.known);
+    p.setSize(506, 440);
+    const auto longName = juce::String::repeatedString("Wide Plugin ", 12);
+    f.known.addToBlacklist("/x/" + longName + ".vst3");
+    for (int i = 0; i < 49; ++i) f.known.addToBlacklist("/x/B" + juce::String(i) + ".vst3");
+    p.refresh();
+    auto& result = p.scanResult();
+    REQUIRE(result.getHeight() == 16 * 51);
+
+    const auto render = [&] { return result.createComponentSnapshot(result.getLocalBounds()); };
+    const auto inkRight = [](const juce::Image& img, int line) // rightmost painted x of a 16 px line, -1 if blank
+    {
+        for (int x = img.getWidth() - 1; x >= 0; --x)
+            for (int y = 16 * line; y < 16 * (line + 1); ++y)
+                if (img.getPixelAt(x, y).getAlpha() > 64) return x;
+        return -1;
+    };
+    auto img = render();
+    CHECK(inkRight(img, 1) > 300);                                  // the long name, cut at the edge
+    for (int line : { 2, 50 }) { CHECK(inkRight(img, line) > 0); CHECK(inkRight(img, line) < 150); } // "Bn (VST3)" on its own line
+
+    const auto row = [&](const juce::String& text)
+    {
+        result.setText(text, juce::dontSendNotification);
+        auto i = render();
+        juce::String s;
+        for (int y = 0; y < 16; ++y) for (int x = 0; x < i.getWidth(); ++x) s << (i.getPixelAt(x, y).getAlpha() > 64 ? '1' : '0');
+        return s;
+    };
+    CHECK(row(longName + " (AU)") != row(longName + " (VST3)"));
+
+    // hovering a cut line shows it whole
+    result.setText("head\n" + longName + " (AU)", juce::dontSendNotification);
+    const juce::Point<float> at(10.f, 24.f);
+    const auto now = juce::Time::getCurrentTime();
+    result.mouseMove({ juce::Desktop::getInstance().getMainMouseSource(), at, {}, 0.f, 0.f, 0.f, 0.f, 0.f,
+                       &result, &result, now, at, now, 0, false });
+    CHECK(dynamic_cast<juce::TooltipClient&>(result).getTooltip() == longName + " (AU)");
+}
+
 TEST_CASE("Add Chain screen: an item appends to the end of the chain, selects the new tile and shows its screen", "[ui][addchain]")
 {
     ContentRig f;

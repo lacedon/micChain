@@ -1,5 +1,6 @@
 #include "ui/AddChainPanel.h"
 #include "ui/Inspector.h"
+#include "engine/PluginScanner.h"
 
 namespace micchain
 {
@@ -7,6 +8,7 @@ namespace
 {
 constexpr int viewTop = 52;          // the list scrolls below the fixed title
 constexpr int itemW = 172, itemH = 23, itemPitch = 31, listY = 65 - viewTop;
+constexpr int resultLineH = 16;
 }
 
 void OutlinedButton::paintButton(juce::Graphics& g, bool over, bool down)
@@ -16,6 +18,37 @@ void OutlinedButton::paintButton(juce::Graphics& g, bool over, bool down)
     g.setColour(juce::Colour(theme::current().ink).withMultipliedAlpha(isEnabled() ? 1.f : theme::disabledAlpha));
     g.setFont(theme::font(theme::fontLabel, true));
     g.drawText(getButtonText(), getLocalBounds().withTrimmedLeft(8).withTrimmedRight(4), juce::Justification::centredLeft, true);
+}
+
+void AddChainPanel::LinesLabel::paint(juce::Graphics& g)
+{
+    const auto lines = juce::StringArray::fromLines(getText());
+    cache.resize((size_t) lines.size());
+    g.setColour(findColour(juce::Label::textColourId));
+    for (int i = 0, y = 0; i < lines.size(); ++i, y += resultLineH)
+    {
+        if (!g.clipRegionIntersects({ 0, y, getWidth(), resultLineH })) continue;
+        auto& glyphs = cache[(size_t) i];
+        if (!glyphs)
+        {
+            // a trailing " (AU)" / " (VST3)" stays visible: only the name is cut
+            const auto f = getFont();
+            const auto& line = lines[i];
+            const int split = line.endsWithChar(')') ? line.lastIndexOf(" (") : -1;
+            const auto format = split < 0 ? juce::String() : line.substring(split);
+            glyphs.emplace();
+            glyphs->addCurtailedLineOfText(f, split < 0 ? line : line.substring(0, split), 0.f, 0.f,
+                                           (float) getWidth() - std::ceil(juce::GlyphArrangement::getStringWidth(f, format)), true);
+            glyphs->addLineOfText(f, format, glyphs->getBoundingBox(0, -1, true).getRight(), 0.f);
+            glyphs->justifyGlyphs(0, glyphs->getNumGlyphs(), 0.f, (float) y, (float) getWidth(), (float) resultLineH, juce::Justification::centredLeft);
+        }
+        glyphs->draw(g);
+    }
+}
+
+void AddChainPanel::LinesLabel::mouseMove(const juce::MouseEvent& e)
+{
+    setTooltip(juce::StringArray::fromLines(getText())[e.y / resultLineH]);
 }
 
 void AccentButton::paintButton(juce::Graphics& g, bool over, bool down)
@@ -64,7 +97,7 @@ void AddChainPanel::GroupButton::paintButton(juce::Graphics& g, bool over, bool)
 
 AddChainPanel::AddChainPanel(const NodeRegistry& r, const juce::KnownPluginList& k) : registry(r), plugins(k)
 {
-    for (auto* l : { &heading, &noPlugins })
+    for (auto* l : std::initializer_list<juce::Label*> { &heading, &noPlugins, &result })
     {
         l->setBorderSize({});
         l->setJustificationType(juce::Justification::centredLeft);
@@ -73,6 +106,7 @@ AddChainPanel::AddChainPanel(const NodeRegistry& r, const juce::KnownPluginList&
     heading.setFont(theme::font(theme::fontLabel, true));
     heading.setText("Plugins", juce::dontSendNotification);
     heading.setVisible(true);
+    result.setFont(theme::font(theme::fontLabel));
     help.setTip(pluginsHelpText());
     content.addAndMakeVisible(help);
     noPlugins.setFont(theme::font(theme::fontBody));
@@ -116,6 +150,17 @@ void AddChainPanel::refresh()
         for (auto& e : grp.entries) entries.push_back(add(e.label, e.typeId));
     }
     noPlugins.setVisible(groups.empty());
+    if (!scanning) // the scan thread writes the blacklist, and JUCE does not lock it
+    {
+        juce::StringArray lines;
+        if (status.isNotEmpty()) lines.add(status);
+        if (const auto& failed = plugins.getBlacklistedFiles(); !failed.isEmpty())
+        {
+            lines.add("Failed to scan (scan again to retry):");
+            for (auto& id : failed) lines.add(failedPluginName(id));
+        }
+        result.setText(lines.joinIntoString("\n"), juce::dontSendNotification);
+    }
     if (!scanning) scan.setButtonText(groups.empty() ? "Scan Plugins" : "Rescan");
     resized();
 }
@@ -125,7 +170,7 @@ void AddChainPanel::setScanStatus(bool isScanning, const juce::String& text)
     scanning = isScanning;
     scan.setEnabled(!scanning);
     if (scanning) scan.setButtonText(text);
-    else { scan.setTooltip(text); refresh(); }
+    else { status = text; scan.setTooltip(text); refresh(); }
     resized();
 }
 
@@ -164,6 +209,13 @@ void AddChainPanel::resized()
     {
         const int w = scanning ? juce::jmax(64, (int) juce::GlyphArrangement::getStringWidth(bold, scan.getButtonText()) + 16) : 64;
         scan.setBounds(help.getRight() + 6, heading.getY() - 1, w, 18);
+    }
+    result.setVisible(!scanning && result.getText().isNotEmpty());
+    if (result.isVisible())
+    {
+        const int h = resultLineH * juce::StringArray::fromLines(result.getText()).size();
+        result.setBounds(body::pad, y, getWidth() - 2 * body::pad, h);
+        y += h + 8;
     }
     const auto regular = theme::font(theme::fontBody);
     for (auto& [btn, entries] : groups)

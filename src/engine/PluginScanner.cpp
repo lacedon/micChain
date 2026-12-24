@@ -1,5 +1,6 @@
 #include "PluginScanner.h"
 #include "PluginNode.h"
+#include "persistence/PresetStore.h"
 namespace micchain
 {
 PluginScanner::PluginScanner(juce::File e, int t) : exe(std::move(e)), timeout(t) {}
@@ -41,31 +42,49 @@ ScanResult PluginScanner::runHelper(const juce::String& format, const juce::Stri
     return r;
 }
 
-void PluginScanner::scan(juce::KnownPluginList& list, juce::StringArray& failed, std::function<bool()> shouldCancel, std::function<void(int, int)> progress)
+bool PluginScanner::helperRuns() const
+{
+    juce::ChildProcess p;
+    if (!exe.existsAsFile() || !p.start(juce::StringArray{exe.getFullPathName()})) return false;
+    const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) timeout;
+    // No isRunning() here: once the child is reaped, another call resets JUCE's exit code to 0.
+    while (!p.waitForProcessToFinish(50))
+        if ((cancelFn && cancelFn()) || juce::Time::getMillisecondCounter() >= deadline) { p.kill(); p.waitForProcessToFinish(1000); return false; } // JUCE's kill() does not reap
+    return p.getExitCode() == 2; // tools/scanner/main.cpp: missing arguments
+}
+
+bool PluginScanner::scan(juce::KnownPluginList& list, juce::StringArray& failed, std::function<bool()> shouldCancel, std::function<void(int, int)> progress)
 {
     auto cands = provider ? provider() : defaultCandidates();
     cancelFn = shouldCancel;
+    if (!runner && !helperRuns()) return false;
     int done = 0;
     for (auto& c : cands)
     {
-        if (shouldCancel && shouldCancel()) return;
-        if (!list.getBlacklistedFiles().contains(c.id))
-        {
-            auto r = runner ? runner(c.format, c.id) : runHelper(c.format, c.id);
-            if (shouldCancel && shouldCancel()) return; // a cancelled run is not a crash: don't blacklist
-            if (r.status == ScanResult::Status::Ok) { for (auto& t : r.types) if (isUsableEffect(t)) list.addType(t); }
-            else { failed.add(c.id); list.addToBlacklist(c.id); }
-        }
+        if (shouldCancel && shouldCancel()) return true;
+        auto r = runner ? runner(c.format, c.id) : runHelper(c.format, c.id);
+        if (shouldCancel && shouldCancel()) return true; // a cancelled run is not a crash: not a failure
+        if (r.status == ScanResult::Status::Ok) { for (auto& t : r.types) if (isUsableEffect(t)) list.addType(t); }
+        else failed.add(c.id);
         if (progress) progress(++done, (int) cands.size());
     }
+    list.clearBlacklistedFiles();
+    for (auto& id : failed) list.addToBlacklist(id);
+    return true;
+}
+
+juce::String failedPluginName(const juce::String& id)
+{
+    if (juce::File::isAbsolutePath(id)) return juce::File(id).getFileNameWithoutExtension() + " (VST3)";
+    return juce::AudioUnitPluginFormat().getNameOfPluginFromIdentifier(id) + " (AU)";
 }
 
 bool saveKnownPlugins(const juce::KnownPluginList& l, const juce::File& f)
 {
     auto xml = l.createXml();
     if (!xml) return false;
-    juce::TemporaryFile tmp(f);
-    return xml->writeTo(tmp.getFile()) && tmp.overwriteTargetFileWithTemporary();
+    const auto text = xml->toString();
+    return writeWhole(f, text.toRawUTF8(), text.getNumBytesAsUTF8());
 }
 
 bool loadKnownPlugins(juce::KnownPluginList& l, const juce::File& f)
