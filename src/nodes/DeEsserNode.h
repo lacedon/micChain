@@ -8,7 +8,7 @@ namespace micchain
 // and the cut: out = x + (gain - 1) * band, a bell cut of exactly `gain` at the centre and exactly x when gain is 1.
 // Params (apvts ids / units / range / default):
 //   "frequency" Hz 4000..10000 6300  band centre; changes glide over 20 ms (no clicks)
-//   "threshold" dB   -60..0     -30  peak level of the band above which it is turned down (4:1)
+//   "threshold" dB   -60..0     -35  peak level of the band above which it is turned down (4:1)
 //   "range"     dB     0..24      6  most the band is turned down; 0 = off
 // Fixed: attack 1 ms, release 50 ms (GR smoothing in dB), detector peak decay 5 ms.
 // gainReductionMeter.gainReduction follows Meter.h: dB, >= 0 means reduction, 0 when idle.

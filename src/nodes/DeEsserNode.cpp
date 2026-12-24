@@ -9,7 +9,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout layout()
     using R = juce::NormalisableRange<float>;
     juce::AudioProcessorValueTreeState::ParameterLayout l;
     l.add(std::make_unique<P>(juce::ParameterID { "frequency", 1 }, "Frequency", R(4000.f, 10000.f), 6300.f, units("Hz")));
-    l.add(std::make_unique<P>(juce::ParameterID { "threshold", 1 }, "Threshold", R(-60.f, 0.f), -30.f, units("dB")));
+    l.add(std::make_unique<P>(juce::ParameterID { "threshold", 1 }, "Threshold", R(-60.f, 0.f), -35.f, units("dB")));
     l.add(std::make_unique<P>(juce::ParameterID { "range", 1 }, "Range", R(0.f, 24.f), 6.f, units("dB")));
     return l;
 }

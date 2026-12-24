@@ -77,7 +77,7 @@ TEST_CASE("de-esser: identity, params with ranges and defaults, latency 0")
     CHECK(r.n.getLatencySamples() == 0);
     CHECK(r.n.getParameters().size() == 3);
     struct P { const char* id; const char* unit; double lo, hi, def; };
-    const P ps[] = { { "frequency", "Hz", 4000, 10000, 6300 }, { "threshold", "dB", -60, 0, -30 }, { "range", "dB", 0, 24, 6 } };
+    const P ps[] = { { "frequency", "Hz", 4000, 10000, 6300 }, { "threshold", "dB", -60, 0, -35 }, { "range", "dB", 0, 24, 6 } };
     for (auto& p : ps)
     {
         INFO(p.id);
@@ -110,8 +110,8 @@ TEST_CASE("de-esser: a loud band is reduced 4:1")
         Rig r(sr);
         r.set("range", 24.f);
         const auto o = r.run(tones({ { 6300, -18 } }, sr));
-        CHECK_THAT(r.gr(), WithinAbs(9.0, 0.3));
-        CHECK_THAT(-18.0 - levelDb(o, 6300, sr), WithinAbs(9.0, 0.3));
+        CHECK_THAT(r.gr(), WithinAbs(12.75, 0.3));
+        CHECK_THAT(-18.0 - levelDb(o, 6300, sr), WithinAbs(12.75, 0.3));
     }
 }
 TEST_CASE("de-esser: reduction never exceeds range")
@@ -132,7 +132,7 @@ TEST_CASE("de-esser: speech range is untouched while the band is cut")
 TEST_CASE("de-esser: a 1 kHz tone does not trigger it")
 {
     Rig r;
-    const auto x = tones({ { 1000, -12 } }, r.sr);
+    const auto x = tones({ { 1000, -16 } }, r.sr); // -12 reaches the threshold through the band-pass skirt
     CHECK(r.run(x) == x);
     CHECK(r.gr() == 0.f);
 }
@@ -162,6 +162,20 @@ TEST_CASE("de-esser: attack and release")
     CHECK(r.gr() == 0.f);
     for (float x : o) { REQUIRE(std::isfinite(x)); REQUIRE(std::fpclassify(x) != FP_SUBNORMAL); }
 }
+TEST_CASE("de-esser: attack, detector hold and release times")
+{
+    Rig r;
+    r.set("range", 12.f);
+    r.run(tones({ { 6300, -6 } }, r.sr, 1.0));
+    CHECK(r.gr() > 6.f); // attack about 1 ms: well on the way, not there yet
+    CHECK(r.gr() < 9.f);
+    r.run(tones({ { 6300, -6 } }, r.sr, 100.0));
+    r.run(tones({}, r.sr, 10.0));
+    CHECK(r.gr() > 11.5f); // the detector holds for a few ms
+    r.run(tones({}, r.sr, 90.0));
+    CHECK(r.gr() > 1.8f); // 100 ms after the end: 5 ms detector decay, then 50 ms release
+    CHECK(r.gr() < 2.4f);
+}
 TEST_CASE("de-esser: result does not depend on block size; prepare resets")
 {
     const auto x = tones({ { 300, -12 }, { 6300, -12 } }, 48000.0);
@@ -187,6 +201,15 @@ TEST_CASE("de-esser: a frequency change glides instead of jumping")
     CHECK(diff < 0.05f); // 1 ms after a jump across the range
     b.run(x);
     CHECK(b.gr() < a.gr() - 1.f); // and it does arrive
+
+    Rig c;
+    c.set("range", 24.f);
+    c.set("frequency", 10000.f);
+    c.prepare();
+    c.run(head);
+    c.set("frequency", 6300.f);
+    c.run(std::vector<float>(x.begin() + 4800, x.begin() + 4800 + 1440));
+    CHECK_THAT(c.gr(), WithinAbs(a.gr(), 0.3)); // there within 30 ms
 }
 TEST_CASE("de-esser: filter and envelope recover from bad input")
 {
@@ -199,8 +222,8 @@ TEST_CASE("de-esser: filter and envelope recover from bad input")
     bad[1300] = 3e38f;
     for (float x : r.run(bad)) REQUIRE(std::isfinite(x));
     const auto o = r.run(tones({ { 6300, -18 } }, r.sr));
-    CHECK_THAT(r.gr(), WithinAbs(9.0, 0.3));
-    CHECK_THAT(levelDb(o, 6300, r.sr), WithinAbs(-27.0, 0.3));
+    CHECK_THAT(r.gr(), WithinAbs(12.75, 0.3));
+    CHECK_THAT(levelDb(o, 6300, r.sr), WithinAbs(-30.75, 0.3));
 }
 TEST_CASE("de-esser: no allocations, incl. frequency change")
 {
