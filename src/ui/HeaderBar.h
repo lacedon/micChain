@@ -60,6 +60,7 @@ public:
         ListenMode listenMode = ListenMode::On;
         bool autoAvailable = true;                  // false greys the "Auto" item
         bool blackHoleInstalled = true;             // false shows the Output screen's "Install BlackHole" button
+        mac::MicAccess micAccess = mac::MicAccess::authorized; // denied: the Input screen offers the settings page
     };
     HeaderBar();
     ~HeaderBar() override;

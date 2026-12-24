@@ -2,6 +2,7 @@
 #include <juce_data_structures/juce_data_structures.h>
 #include <vector>
 #include "platform/mac/AggregateDevice.h"
+#include "platform/mac/MicAccess.h"
 
 namespace micchain
 {
@@ -17,6 +18,10 @@ inline ListenMode listenModeFromSaved(const juce::ValueTree& t)
     if (m == "off") return ListenMode::Off;
     return t.isValid() && !(bool) t.getProperty("processingEnabled", true) ? ListenMode::Off : ListenMode::On;
 }
+
+// What to do about the permission before opening the device: status empty = open it.
+struct MicGate { bool ask = false; juce::String status; };
+MicGate micGate(mac::MicAccess);
 
 struct DeviceSnapshot { std::vector<mac::DeviceInfo> devices; juce::String defaultInputUid; };
 struct Wanted { juce::String preferredInputUid, monitorUid, sinkUid; };                 // saved preference; empty = none (sink empty = BlackHole)

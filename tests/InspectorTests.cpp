@@ -398,6 +398,54 @@ TEST_CASE("Inspector: input Error note shows only for an Error: status")
     CHECK(noteLabel->getHeight() == 0);
 }
 
+TEST_CASE("Inspector: denied microphone access explains itself and opens System Settings", "[ui]")
+{
+    HeaderBar::Model m;
+    m.micAccess = mac::MicAccess::denied; m.status = "Error: microphone access is off";
+    Inspector ins; ins.setSize(500, 300);
+    juce::Array<juce::URL> opened;
+    ins.openUrl = [&](const juce::URL& u) { opened.add(u); return true; };
+    ins.showInput(m);
+    auto& b = ins.micSettingsButton();
+    CHECK(ins.inputNote().startsWith(m.status));
+    CHECK(ins.inputNote().contains("Privacy & Security"));
+    CHECK(ins.inputNote().contains("quit and reopen"));
+    REQUIRE(b.isVisible());
+    CHECK(b.getParentComponent() == &ins);
+    juce::Component* note = nullptr;
+    for (auto* c : ins.getChildren())
+        if (auto* l = dynamic_cast<juce::Label*>(c); l != nullptr && l->getText() == ins.inputNote()) note = l;
+    REQUIRE(note != nullptr);
+    CHECK(note->getHeight() == 3 * 16 + 2);
+    CHECK(b.getY() == note->getBottom() + 8);
+    CHECK(b.getX() == body::pad);
+    CHECK(b.getWidth() == 172); CHECK(b.getHeight() == 23);
+
+    REQUIRE(b.onClick != nullptr);
+    b.onClick();
+    REQUIRE(opened.size() == 1);
+    CHECK(opened[0] == Inspector::micSettingsUrl);
+    CHECK(opened[0].toString(true) == "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone");
+
+    m.micAccess = mac::MicAccess::authorized; m.status = "Running"; ins.setInputModel(m);
+    CHECK_FALSE(b.isVisible());
+    CHECK(ins.inputNote().isEmpty());
+
+    m.micAccess = mac::MicAccess::restricted; m.status = "Error: microphone access is restricted on this Mac"; ins.setInputModel(m);
+    CHECK(ins.inputNote() == m.status);
+    CHECK_FALSE(b.isVisible());
+
+    m.micAccess = mac::MicAccess::denied; m.listenMode = ListenMode::Off; m.status = "Stopped (mic released)"; ins.setInputModel(m);
+    CHECK(ins.inputNote().isEmpty());
+    CHECK_FALSE(b.isVisible());
+
+    // same note text, only the button changes: still applied
+    m.status = "Error: x"; ins.setInputModel(m);
+    CHECK(b.isVisible());
+    ins.showOutput(m);
+    CHECK(b.getParentComponent() == nullptr);
+}
+
 TEST_CASE("Inspector: output panel mirrors the header model, fires uid / first channel, refresh is silent, note shows")
 {
     HeaderBar::Model m;

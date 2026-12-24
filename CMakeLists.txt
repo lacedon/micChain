@@ -51,7 +51,7 @@ juce_add_binary_data(micchain_assets HEADER_NAME MicChainAssets.h NAMESPACE MicC
 
 # The app's identity: Info.plist, code signature, updater and status item. scripts/package.sh checks it independently.
 set(MICCHAIN_BUNDLE_ID com.lacedon.micchain.app)
-add_library(micchain_core STATIC src/core/Placeholder.cpp src/platform/mac/AggregateDevice.mm src/platform/mac/LoginItem.mm src/platform/mac/StatusItem.mm src/platform/mac/DeviceWatcher.mm src/platform/mac/BlackHoleConsumers.mm src/engine/AutoListen.cpp src/engine/DeviceDecision.cpp src/app/MenuBar.cpp
+add_library(micchain_core STATIC src/core/Placeholder.cpp src/platform/mac/AggregateDevice.mm src/platform/mac/LoginItem.mm src/platform/mac/MicAccess.mm src/platform/mac/StatusItem.mm src/platform/mac/DeviceWatcher.mm src/platform/mac/BlackHoleConsumers.mm src/engine/AutoListen.cpp src/engine/DeviceDecision.cpp src/app/MenuBar.cpp
     src/engine/Engine.cpp src/engine/Latency.cpp src/engine/Routing.cpp src/engine/DeviceSetup.cpp src/engine/Onset.cpp
     src/engine/Meter.cpp src/engine/NodeBase.cpp src/engine/NodeRegistry.cpp src/engine/Chain.cpp src/engine/ChainController.cpp
     src/nodes/GainNode.cpp src/nodes/GateNode.cpp src/nodes/CompressorNode.cpp src/nodes/LimiterNode.cpp src/nodes/EqNode.cpp src/nodes/BuiltInNodes.cpp
@@ -63,7 +63,7 @@ target_compile_definitions(micchain_core PUBLIC ${MICCHAIN_JUCE_DEFS} PRIVATE MI
 target_link_libraries(micchain_core PUBLIC
     juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_gui_extra juce::juce_cryptography
     PRIVATE micchain_assets juce::juce_recommended_config_flags)
-target_link_libraries(micchain_core PUBLIC "-framework CoreAudio" "-framework CoreFoundation" "-framework ServiceManagement" "-framework AppKit" "-framework CoreAudioKit")
+target_link_libraries(micchain_core PUBLIC "-framework CoreAudio" "-framework CoreFoundation" "-framework ServiceManagement" "-framework AppKit" "-framework CoreAudioKit" "-framework AVFoundation")
 
 juce_add_gui_app(MicChain
     PRODUCT_NAME "MicChain"

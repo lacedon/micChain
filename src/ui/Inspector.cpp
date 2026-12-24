@@ -92,6 +92,7 @@ Inspector::Inspector()
                   "MicChain sends the processed mic to it.\n"
                   "In Zoom, Teams or OBS, pick \"BlackHole 2ch\" as the microphone.");
     bhButton.onClick = [this] { if (openUrl) openUrl(blackHoleUrl); };
+    micSettings.onClick = [this] { if (openUrl) openUrl(micSettingsUrl); };
     retry.onClick = [this] { if (onRetry) onRetry(); };
 }
 Inspector::~Inspector() { if (controller) controller->removeChangeListener(this); }
@@ -163,6 +164,7 @@ void Inspector::showInput(const HeaderBar::Model& m)
     clear(Mode::input);
     titleName = "Input";
     for (auto* c : std::initializer_list<juce::Component*> { &micLabel, &micPicker, &listenLabel, &listenPicker, &inNote }) addAndMakeVisible(*c);
+    addChildComponent(micSettings);
     setInputModel(m);
     resized();
 }
@@ -174,9 +176,14 @@ void Inspector::setInputModel(const HeaderBar::Model& m)
     fillItems(listenPicker, listenItemLabels(m.listenMode, statusHead(m.status), m.autoAvailable), (int) m.listenMode + 1);
     listenPicker.setTooltip(listenTooltip(m.autoAvailable));
     const auto status = statusHead(m.status);
-    const auto noteText = status.startsWith("Error:") ? status : juce::String();
-    if (noteText == inNote.getText()) return;
+    const bool error = status.startsWith("Error:");
+    const bool offerSettings = error && m.micAccess == mac::MicAccess::denied;
+    auto noteText = error ? status : juce::String();
+    if (offerSettings) noteText << "\nAllow MicChain in System Settings > Privacy & Security > Microphone."
+                                   "\nIf it is already allowed, quit and reopen MicChain.";
+    if (noteText == inNote.getText() && offerSettings == micSettings.isVisible()) return;
     inNote.setText(noteText, juce::dontSendNotification);
+    micSettings.setVisible(offerSettings);
     resized(); // the note's height follows its text
 }
 
@@ -282,6 +289,7 @@ void Inspector::paint(juce::Graphics& g)
         y += body::rowH;
     }
     if (mode == Mode::output && bhButton.isVisible() && bhButton.hasShadow()) theme::drawShadow(g, bhButton.getBounds().toFloat(), theme::ctaShadow());
+    if (mode == Mode::input && micSettings.isVisible() && micSettings.hasShadow()) theme::drawShadow(g, micSettings.getBounds().toFloat(), theme::ctaShadow());
     if (retry.getParentComponent() == this && retry.hasShadow()) theme::drawShadow(g, retry.getBounds().toFloat(), theme::ctaShadow());
     if (mode == Mode::output && separatorY >= 0)
     {
@@ -323,7 +331,11 @@ void Inspector::resized()
             const int numLines = juce::StringArray::fromLines(n.getText()).size();
             n.setBounds(pad, prev ? nextY(y, prev, nullptr) : y, getWidth() - 2 * pad, n.getText().isEmpty() ? 0 : numLines * 16 + 2);
         };
-        if (mode == Mode::input) { row(micLabel, micPicker); row(listenLabel, listenPicker); noteAt(inNote); }
+        if (mode == Mode::input)
+        {
+            row(micLabel, micPicker); row(listenLabel, listenPicker); noteAt(inNote);
+            if (micSettings.isVisible()) micSettings.setBounds(pad, inNote.getBottom() + rowGap, 172, 23); // Scan Plugins size
+        }
         else
         {
             // "?" right after the label text, centred on the row

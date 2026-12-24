@@ -82,6 +82,18 @@ bool hasBlackHole(const std::vector<mac::DeviceInfo>& all)
     return std::any_of(all.begin(), all.end(), isBlackHole);
 }
 
+MicGate micGate(mac::MicAccess access)
+{
+    switch (access)
+    {
+        case mac::MicAccess::notDetermined: return { true, "Waiting for microphone access" };
+        case mac::MicAccess::denied:        return { false, "Error: microphone access is off" };
+        case mac::MicAccess::restricted:    return { false, "Error: microphone access is restricted on this Mac" };
+        case mac::MicAccess::authorized:    break;
+    }
+    return {};
+}
+
 juce::StringArray channelPairLabels(int n)
 {
     juce::StringArray r;

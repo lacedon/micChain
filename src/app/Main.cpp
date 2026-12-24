@@ -173,6 +173,7 @@ private:
         const auto now = juce::Time::getMillisecondCounter();
         if (updates != nullptr && (lastUpdateTick == 0 || now - lastUpdateTick >= 60000)) { lastUpdateTick = now; updates->tick(); }
         if (autoOn() && now - lastAutoTick >= 500) { lastAutoTick = now; feedAuto(); }
+        pollMicAccess(now);
     }
 
     void applyStatus(const juce::String& status)
@@ -202,7 +203,7 @@ private:
         if (mode != micchain::ListenMode::Auto) return;
         autoListen.reset();
         consumer = false;
-        if (ok) { stop(); applyStatus(autoWaiting); startConsumerWatcher(); }
+        if (ok) { stop(); applyStatus(waitingStatus()); startConsumerWatcher(); }
         else { consumerWatcher.reset(); rebuild(); }
     }
 
@@ -219,10 +220,38 @@ private:
         if (mode == ListenMode::On) { consumerWatcher.reset(); rebuild(); return; }
         stop();
         if (mode == ListenMode::Off) { consumerWatcher.reset(); applyStatus("Stopped (mic released)"); }
-        else { applyStatus(autoWaiting); startConsumerWatcher(); }
+        else { applyStatus(waitingStatus()); startConsumerWatcher(); }
     }
 
     static inline const juce::String autoWaiting { "Auto: waiting for an app to use BlackHole" };
+
+    // The permission is read (13-17 ms) on each bring-up, each return to waiting, and by pollMicAccess().
+    bool readMicAccess()
+    {
+        const auto access = micchain::mac::micAccess();
+        if (access == micAccess) return false;
+        micAccess = access;
+        micAsked = false;
+        return true;
+    }
+    // What Auto shows while the mic is released: a denied permission is reported before any app needs the mic.
+    juce::String waitingStatus()
+    {
+        readMicAccess();
+        const bool blocked = micAccess == micchain::mac::MicAccess::denied || micAccess == micchain::mac::MicAccess::restricted;
+        return blocked ? micchain::micGate(micAccess).status : autoWaiting;
+    }
+    // Starts once access is allowed and stops when it is removed. Off needs no poll: turning it on reads the permission.
+    void pollMicAccess(juce::uint32 now)
+    {
+        const juce::uint32 interval = micAccess == micchain::mac::MicAccess::authorized ? 5000 : 1000;
+        if (mode == micchain::ListenMode::Off || now - lastMicTick < interval) return;
+        lastMicTick = now;
+        if (!readMicAccess()) return;
+        stop();
+        if (autoOn() && autoListen.state() == micchain::AutoListen::State::Idle) applyStatus(waitingStatus());
+        else rebuild();
+    }
 
     void startConsumerWatcher()
     {
@@ -249,7 +278,7 @@ private:
         if (!autoOn()) return;
         const auto out = autoListen.update(consumer, (juce::int64) juce::Time::getMillisecondCounter());
         if (out.action == AutoListen::Action::Start) rebuild();
-        else if (out.action == AutoListen::Action::Stop) { stop(); applyStatus(autoWaiting); }
+        else if (out.action == AutoListen::Action::Stop) { stop(); applyStatus(waitingStatus()); }
         if (running) statusText = "Auto: running (used by " + (consumerBundle.isNotEmpty() ? consumerBundle : juce::String("another app")) + ")";
     }
 
@@ -278,6 +307,7 @@ private:
             for (auto& extra : { autoNote, warn }) if (extra.isNotEmpty()) m.status << " | " << extra;
             window->setOutputNote((autoNote.isNotEmpty() && warn.isNotEmpty() ? autoNote + "\n" : autoNote) + warn);
             m.listenMode = mode;
+            m.micAccess = micAccess;
             m.rawCompare = engine.isRawCompare(); // shown by the sidebar's Processing checkbox
             window->setModel(m);
             window->setSaveWarning(autoSaver != nullptr ? autoSaver->problem() : juce::String()); // null on the first refresh
@@ -334,7 +364,7 @@ private:
         mode = listenModeFromSaved(saved);
         { const auto devs = mac::listDevices(); autoOk = autoAvailable(devs, resolveSink(devs, sinkPref, preferredUid)); }
         initChain(); // before any early return: the chain must be shown, editable and saved without audio
-        if (!shouldBringUp(eff())) return mode == ListenMode::Auto ? autoWaiting : juce::String("Stopped (mic released)"); // never opens the mic
+        if (!shouldBringUp(eff())) return mode == ListenMode::Auto ? waitingStatus() : juce::String("Stopped (mic released)"); // never opens the mic
         const auto action = decideDevices(snapshot(), { preferredUid, monitorUid, sinkPref }, {});
         if (action.kind == Action::Kind::Stop) return "Error: " + action.errorText;
         auto status = bringUp(action);
@@ -345,6 +375,10 @@ private:
     juce::String bringUp(const micchain::Action& action)
     {
         using namespace micchain;
+        readMicAccess();
+        const auto gate = micGate(micAccess);
+        if (gate.ask && !micAsked) { micAsked = true; mac::requestMicAccess(); }
+        if (gate.status.isNotEmpty()) return gate.status; // the device stays closed until access is allowed
         juce::String err;
         aggregate = mac::AggregateDevice::create({ action.inputUid, action.sinkUid, action.monitorUid }, err);
         if (aggregate == nullptr) return "Error: " + err;
@@ -409,7 +443,6 @@ private:
         if (action.kind == Action::Kind::Stop) { applyStatus("Error: " + action.errorText); return; }
         const auto status = bringUp(action);
         applyStatus(status);
-        if (autoOn() && !running && !status.startsWith("Error")) applyStatus(autoWaiting);
     }
     void initChain()
     {
@@ -440,7 +473,9 @@ private:
     micchain::AutoListen autoListen;
     bool consumer = false; // last flag from consumerWatcher
     juce::String consumerBundle, consumerUid;
-    juce::uint32 lastAutoTick = 0, lastUpdateTick = 0;
+    juce::uint32 lastAutoTick = 0, lastUpdateTick = 0, lastMicTick = 0;
+    micchain::mac::MicAccess micAccess = micchain::mac::MicAccess::authorized; // last reading
+    bool micAsked = false; // the prompt was requested for the current reading
     std::unique_ptr<AppUpdates> updates;
     std::unique_ptr<micchain::mac::ConsumerWatcher> consumerWatcher;
     juce::String trayStatus, currentPreset, preferredUid, monitorUid;
