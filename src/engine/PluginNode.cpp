@@ -127,18 +127,19 @@ NodeRegistry::Fallback makePluginFallback(juce::KnownPluginList& list, juce::Aud
     {
         if (!typeId.startsWith("plugin:")) return nullptr;
         const auto ident = typeId.fromFirstOccurrenceOf("plugin:", false, false);
-        if (guard != nullptr && guard->isSkipped(typeId))
-            return std::make_unique<PlaceholderNode>(typeId, "MicChain closed while this plugin was loading.");
-        juce::String err = "Plugin not found";
+        juce::String err = "Plugin not found", name;
         for (auto& d : list.getTypes())
             if (d.createIdentifierString() == ident)
             {
+                name = d.name;
+                if (guard != nullptr && guard->isSkipped(typeId)) break;
                 std::unique_ptr<PluginNode> n;
                 guarded(guard, typeId, [&] { n = PluginNode::create(d, formats, err); });
                 if (n != nullptr) { n->setLoadGuard(guard); return n; }
                 break;
             }
-        return std::make_unique<PlaceholderNode>(typeId, err);
+        if (guard != nullptr && guard->isSkipped(typeId)) err = skippedReason;
+        return std::make_unique<PlaceholderNode>(typeId, err, name);
     };
 }
 }

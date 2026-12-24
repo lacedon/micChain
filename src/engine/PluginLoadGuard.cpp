@@ -4,15 +4,27 @@ namespace micchain
 {
 PluginLoadGuard::PluginLoadGuard(const juce::File& dir)
     : loadingFile(dir.getChildFile("plugin-loading.txt")), skippedFile(dir.getChildFile("plugins-skipped.txt")),
-      skipped(juce::StringArray::fromLines(skippedFile.loadFileAsString())), last(loadingFile.loadFileAsString().trim())
+      unreportedFile(dir.getChildFile("plugins-unreported.txt")),
+      skipped(juce::StringArray::fromLines(skippedFile.loadFileAsString())),
+      pending(juce::StringArray::fromLines(unreportedFile.loadFileAsString())), last(loadingFile.loadFileAsString().trim())
 {
     skipped.removeEmptyStrings();
+    pending.removeEmptyStrings();
+    bool noted = true;
     if (last.isNotEmpty())
     {
         skipped.addIfNotAlreadyThere(last);
+        pending.addIfNotAlreadyThere(last);
         unsaved = !saveSkipped();
+        noted = save(unreportedFile, pending);
     }
-    if (!unsaved) loadingFile.deleteFile(); // only once the skip list holds it
+    if (!unsaved && noted) loadingFile.deleteFile(); // only once both lists hold it
+}
+
+void PluginLoadGuard::reported()
+{
+    pending.clear();
+    unreportedFile.deleteFile();
 }
 
 void PluginLoadGuard::allow(const juce::String& typeId)
@@ -39,10 +51,12 @@ void PluginLoadGuard::end()
 // A failed write is ignored: without protection plugins load as they would anyway.
 void PluginLoadGuard::mark(const juce::String& typeId) const { writeWhole(loadingFile, typeId.toRawUTF8(), typeId.getNumBytesAsUTF8()); }
 
-bool PluginLoadGuard::saveSkipped() const
+bool PluginLoadGuard::saveSkipped() const { return save(skippedFile, skipped); }
+
+bool PluginLoadGuard::save(const juce::File& file, const juce::StringArray& ids)
 {
-    if (skipped.isEmpty()) return skippedFile.deleteFile();
-    const auto text = skipped.joinIntoString("\n");
-    return writeWhole(skippedFile, text.toRawUTF8(), text.getNumBytesAsUTF8());
+    if (ids.isEmpty()) return file.deleteFile();
+    const auto text = ids.joinIntoString("\n");
+    return writeWhole(file, text.toRawUTF8(), text.getNumBytesAsUTF8());
 }
 }

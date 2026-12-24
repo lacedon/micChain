@@ -119,11 +119,13 @@ private:
 
     void reportUnfinishedLoad()
     {
-        auto name = loadGuard.unfinished();
-        if (name.isEmpty()) return;
-        for (auto& d : knownPlugins.getTypes())
-            if ("plugin:" + d.createIdentifierString() == loadGuard.unfinished()) name = d.name;
-        window->reportUnfinishedLoad(name);
+        auto names = loadGuard.unreported();
+        if (names.isEmpty()) return;
+        for (auto& name : names)
+            for (auto& d : knownPlugins.getTypes())
+                if ("plugin:" + d.createIdentifierString() == name) { name = d.name; break; }
+        window->reportUnfinishedLoad(names);
+        loadGuard.reported();
     }
 
     juce::File pluginsFile() const { return store.currentFile().getParentDirectory().getChildFile("plugins.xml"); }

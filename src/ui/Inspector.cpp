@@ -1,4 +1,5 @@
 #include "ui/Inspector.h"
+#include "engine/PluginLoadGuard.h"
 namespace micchain
 {
 void body::drawTitle(juce::Graphics& g, const juce::String& name)
@@ -228,7 +229,8 @@ void Inspector::showMissing(const juce::String& tileName, const juce::String& re
     titleName = tileName;
     lines.push_back({ "This plugin could not be loaded.", true, std::nullopt });
     if (reason.isNotEmpty()) lines.push_back({ reason, false, juce::Colour(theme::danger) });
-    lines.push_back({ "Reinstall the plugin, or remove this node. Its saved state is kept.", false, std::nullopt });
+    const juce::String advice = reason == skippedReason ? "Click Try again to load it" : "Reinstall the plugin";
+    lines.push_back({ advice + ", or remove this node. Its saved state is kept.", false, std::nullopt });
     addAndMakeVisible(retry);
     resized();
 }

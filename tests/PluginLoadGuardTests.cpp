@@ -7,8 +7,8 @@
 #include "ContentFixture.h"
 #include "engine/PlaceholderNode.h"
 #include "engine/PluginLoadGuard.h"
-#include "persistence/AutoSaver.h"
 #include "persistence/PresetStore.h"
+#include "persistence/AutoSaver.h"
 using namespace micchain;
 using namespace micchain::test;
 
@@ -102,17 +102,35 @@ TEST_CASE("PluginLoadGuard: a load that never ended is skipped by every later ru
     }
     {
         PluginLoadGuard g(f.dir);
-        CHECK(g.unfinished() == "plugin:X");
+        CHECK(g.unreported() == juce::StringArray { "plugin:X" });
+        g.reported();
         CHECK(g.isSkipped("plugin:X"));
         CHECK_FALSE(g.isSkipped("plugin:ok"));
     }
     {
         PluginLoadGuard g(f.dir);
-        CHECK(g.unfinished().isEmpty());
+        CHECK(g.unreported().isEmpty());
         CHECK(g.isSkipped("plugin:X"));
         g.allow("plugin:X");
     }
     CHECK_FALSE(PluginLoadGuard(f.dir).isSkipped("plugin:X"));
+}
+
+TEST_CASE("PluginLoadGuard: every plugin skipped since the last alert stays unreported until one is shown", "[plugin][guard]")
+{
+    ContentRig f;
+    { PluginLoadGuard g(f.dir); g.begin("plugin:A"); }
+    { PluginLoadGuard g(f.dir); g.begin("plugin:B"); } // died again before the alert
+    {
+        PluginLoadGuard g(f.dir);
+        CHECK(g.unreported() == juce::StringArray { "plugin:A", "plugin:B" });
+        g.reported();
+        CHECK(g.unreported().isEmpty());
+    }
+    PluginLoadGuard g(f.dir);
+    CHECK(g.unreported().isEmpty());
+    CHECK(g.isSkipped("plugin:A"));
+    CHECK(g.isSkipped("plugin:B"));
 }
 
 TEST_CASE("writeWhole: a failed flush keeps the old file and leaves no temp file", "[plugin][guard][persistence]")
@@ -233,14 +251,30 @@ TEST_CASE("Try again loads a skipped plugin in place with its state", "[plugin][
     CHECK(w.inspector.retryButton().getParentComponent() == nullptr);
 }
 
-TEST_CASE("A load that never ended is reported once, naming the plugin", "[plugin][guard][ui]")
+TEST_CASE("A skipped plugin added again shows its name and how to load it", "[plugin][guard][ui]")
+{
+    ContentRig f;
+    leaveUnfinishedLoad(f.dir); // it died while being added, so no chain holds it
+    Host h(f);
+    auto& w = f.build();
+    w.appendNode(badId);
+    CHECK(w.canvas.nodeTile(0)->getDisplayName() == "Missing: Bad");
+    CHECK(w.inspector.titleText() == "MicChain: Missing: Bad");
+    CHECK(w.inspector.messageText() == "This plugin could not be loaded.\nMicChain closed while this plugin was loading.\n"
+                                       "Click Try again to load it, or remove this node. Its saved state is kept.");
+}
+
+TEST_CASE("The alert names every unreported plugin and fits a plugin with no tile", "[plugin][guard][ui]")
 {
     ContentRig f;
     auto& w = f.build();
     juce::String shown;
     w.showError = [&](const juce::String& m) { shown = m; };
-    w.reportUnfinishedLoad("Bad Plugin");
-    CHECK(shown.contains("closed while loading the plugin \"Bad Plugin\""));
+    w.reportUnfinishedLoad({ "One" });
+    CHECK(shown.startsWith("MicChain closed while loading the plugin \"One\", so it is now skipped."));
+    CHECK(shown.contains("If it has no tile, add it again from + Add Chain first."));
+    w.reportUnfinishedLoad({ "One", "Two" });
+    CHECK(shown.startsWith("MicChain closed while loading the plugins \"One\", \"Two\", so they are now skipped."));
     CHECK(shown.contains("Try again"));
 }
 
@@ -285,7 +319,7 @@ TEST_CASE("A process that dies inside a plugin skips it at the next launch", "[p
 
         Host h(f);
         h.load();
-        CHECK(h.guard->unfinished() == badId);
+        CHECK(h.guard->unreported().contains(badId));
         CHECK(h.calls.isEmpty());
         CHECK(dynamic_cast<PlaceholderNode*>(h.bad()) != nullptr);
     }
