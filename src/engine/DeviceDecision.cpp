@@ -111,7 +111,7 @@ bool MicWatch::due(juce::uint32 now, bool running, float inputPeak)
 {
     // A denied app gets exact zeros, so a signal proves access without the 13-17 ms read on the message thread.
     const bool calm = access == mac::MicAccess::authorized && !doubt;
-    if (calm && (!running || inputPeak > 0.f)) return false;
+    if (calm && running && inputPeak > 0.f) return false; // with no audio (Auto waiting) nothing proves it: read
     if (now - lastTick < (calm ? 4000u : 1000u)) return false; // 4 s + 1 s to confirm = removal seen within 5 s
     lastTick = now;
     return true;

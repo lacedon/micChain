@@ -205,14 +205,24 @@ TEST_CASE("mic access: gate decides whether to open, ask or explain")
     is(MicAccess::restricted, false, "Error: microphone access is restricted on this Mac");
 }
 
-TEST_CASE("mic watch: allowed access is only read while audio runs on digital silence")
+TEST_CASE("mic watch: allowed access is not read while audio runs with a signal")
 {
     MicWatch w;
     CHECK_FALSE(w.due(10000, true, 0.001f)); // signal: access works
-    CHECK_FALSE(w.due(10000, false, 0.f));   // no audio: the next start reads it
     CHECK(w.due(10000, true, 0.f));
     CHECK_FALSE(w.due(13999, true, 0.f));
     CHECK(w.due(14000, true, 0.f));
+}
+
+TEST_CASE("mic watch: allowed access is read every few seconds while no audio runs")
+{
+    MicWatch w; // Auto waiting for an app: the meter may still hold the last block's peak
+    CHECK(w.due(10000, false, 0.5f));
+    CHECK_FALSE(w.due(13999, false, 0.5f));
+    CHECK(w.due(14000, false, 0.f));
+    CHECK_FALSE(w.poll(mac::MicAccess::denied));
+    CHECK(w.due(15000, false, 0.f));
+    CHECK(w.poll(mac::MicAccess::denied));
 }
 
 TEST_CASE("mic watch: missing access is read every second")

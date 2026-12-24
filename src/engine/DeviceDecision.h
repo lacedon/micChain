@@ -34,7 +34,7 @@ struct MicWatch
     void set(mac::MicAccess reading); // a reading taken before opening the device or waiting
     bool ask();                       // true = request the prompt now (once per reading, until askAgain)
     void askAgain() { asked = false; } // the user changed the mode: an unanswered prompt may be requested once more
-    // True = read the permission now. Allowed access is only checked while audio runs and the input is digital silence.
+    // True = read the permission now. Allowed access is not checked while audio runs with a signal.
     bool due(juce::uint32 now, bool running, float inputPeak);
     bool poll(mac::MicAccess reading); // true = access changed; losing it needs two polls, because it stops audio
 };
