@@ -131,10 +131,14 @@ public:
                       "To load a skipped plugin again, select its \"Missing\" tile and click Try again. "
                       "If it has no tile, add it again from + Add Chain first.");
         }
-        std::function<void(const juce::String&)> showError = [](const juce::String& message)
+        // Returns at once. Does not bring MicChain to the front: a scan can end while the user works or talks in another app.
+        static void showAlert(const juce::String& message)
         {
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "MicChain", message);
-        };
+            // without a callback JUCE runs a nested message loop here until the alert is closed (JUCE_MODAL_LOOPS_PERMITTED)
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "MicChain", message, {}, nullptr,
+                                                   juce::ModalCallbackFunction::create([](int) {}));
+        }
+        std::function<void(const juce::String&)> showError = showAlert;
         void savePreset(const juce::String& name)
         {
             if (store.savePreset(name, toValueTree(controller))) current = name;
@@ -289,8 +293,7 @@ public:
                 const auto name = micchain::PresetStore::sanitizeName(w->getTextEditorContents("name"));
                 if (name.isEmpty())
                 {
-                    juce::AlertWindow::showAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::WarningIcon).withTitle("MicChain")
-                                                     .withMessage("Illegal preset name (empty, starts with '.', or too long).").withButton("OK"), nullptr);
+                    safe->showError("Illegal preset name (empty, starts with '.', or too long).");
                     return;
                 }
                 auto save = [safe, name] { if (safe != nullptr) safe->savePreset(name); };

@@ -66,7 +66,7 @@ public:
         stop();
         tray.reset();
         window.reset();
-        juce::LookAndFeel::setDefaultLookAndFeel(nullptr); // every component is gone; detach before freeing it
+        juce::LookAndFeel::setDefaultLookAndFeel(nullptr); // only an open alert may be left, and it falls back to JUCE's own; detach before freeing it
         lookAndFeel.reset();
     }
 
@@ -89,7 +89,7 @@ private:
         h.updateEnabled = [this] { return updates != nullptr && updates->canStart(); };
         h.startUpdate = [this] { if (updates != nullptr) updates->start(); };
         h.checkForUpdates = [this] { if (updates != nullptr) updates->check(); };
-        h.showError = [](const juce::String& e) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "MicChain", e); };
+        h.showError = MainWindow::Content::showAlert;
         appMenu = std::make_unique<micchain::AppMenu>(settings, std::move(h));
         // The Settings menu is a menu bar item of its own (next to the app menu); JUCE rebuilds it from the model when the items change.
         appMenu->onChanged = [this] { refreshAppMenu(); };

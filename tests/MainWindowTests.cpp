@@ -384,3 +384,31 @@ TEST_CASE("Content: a plugin list that cannot be saved is reported once, and the
     CHECK(errors[0].contains(f.dir.getFullPathName()));
     CHECK(w.addPanel.scanResult().getText() == "Found 0 plugins, 0 failed. The list could not be saved.");
 }
+
+TEST_CASE("Content: an alert does not block the code that shows it", "[ui][window]")
+{
+    struct NoWindow : juce::LookAndFeel_V4 // JUCE asks it for the alert's window; without one nothing opens on the screen
+    {
+        juce::AlertWindow* createAlertWindow(const juce::String& title, const juce::String& message, const juce::String& button,
+                                             const juce::String&, const juce::String&, juce::MessageBoxIconType icon, int buttons,
+                                             juce::Component*) override
+        {
+            shown.add(message);
+            CHECK(title == "MicChain");
+            CHECK(button == "OK");
+            CHECK(buttons == 1);
+            CHECK(icon == juce::MessageBoxIconType::WarningIcon);
+            return nullptr;
+        }
+        juce::StringArray shown;
+    } lnf;
+    ContentRig f;
+    auto& w = f.build();
+    juce::LookAndFeel::setDefaultLookAndFeel(&lnf);
+    const juce::ScopeGuard restore { [] { juce::LookAndFeel::setDefaultLookAndFeel(nullptr); } };
+    w.showError("one");
+    w.showError("two");
+    CHECK(lnf.shown.isEmpty()); // a blocking alert is created inside the call
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+    CHECK(lnf.shown == juce::StringArray { "one", "two" });
+}
