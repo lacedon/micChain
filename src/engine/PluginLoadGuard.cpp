@@ -2,35 +2,46 @@
 #include "persistence/PresetStore.h"
 namespace micchain
 {
+namespace
+{
+// A type id carries the plugin's name, which may hold line breaks; the files are read by line.
+juce::String toLine(const juce::String& id) { return id.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"); }
+juce::String fromLine(const juce::String& line) { return line.replace("%0D", "\r").replace("%0A", "\n").replace("%25", "%"); }
+}
+
 PluginLoadGuard::PluginLoadGuard(const juce::File& dir)
     : loadingFile(dir.getChildFile("plugin-loading.txt")), skippedFile(dir.getChildFile("plugins-skipped.txt")),
-      unreportedFile(dir.getChildFile("plugins-unreported.txt")),
-      skipped(juce::StringArray::fromLines(skippedFile.loadFileAsString())),
-      pending(juce::StringArray::fromLines(unreportedFile.loadFileAsString())), last(loadingFile.loadFileAsString().trim())
+      last(fromLine(loadingFile.loadFileAsString().trim()))
 {
-    skipped.removeEmptyStrings();
-    pending.removeEmptyStrings();
-    bool noted = true;
+    for (const auto& line : juce::StringArray::fromLines(skippedFile.loadFileAsString()))
+    {
+        const bool isNew = line.startsWithChar('!');
+        const auto id = fromLine(line.substring(isNew ? 1 : 0));
+        if (id.isEmpty()) continue;
+        skipped.add(id);
+        if (isNew) pending.add(id);
+    }
     if (last.isNotEmpty())
     {
         skipped.addIfNotAlreadyThere(last);
         pending.addIfNotAlreadyThere(last);
         unsaved = !saveSkipped();
-        noted = save(unreportedFile, pending);
     }
-    if (!unsaved && noted) loadingFile.deleteFile(); // only once both lists hold it
+    settle();
 }
 
 void PluginLoadGuard::reported()
 {
     pending.clear();
-    unreportedFile.deleteFile();
+    saveSkipped(); // if it fails, the next launch just announces them again
 }
 
 void PluginLoadGuard::allow(const juce::String& typeId)
 {
     skipped.removeString(typeId);
+    pending.removeString(typeId);
     unsaved = !saveSkipped();
+    if (running.isEmpty()) settle(); // a leftover marker must not skip it again
 }
 
 void PluginLoadGuard::begin(const juce::String& typeId)
@@ -43,20 +54,30 @@ void PluginLoadGuard::end()
 {
     running.remove(running.size() - 1);
     if (unsaved) unsaved = !saveSkipped();
-    if (!running.isEmpty()) mark(running[running.size() - 1]);
-    else if (unsaved && skipped.contains(last)) mark(last);
+    if (running.isEmpty()) settle();
+    else mark(running[running.size() - 1]);
+}
+
+// No load is running: the marker is needed only while the list on disk lacks the plugin the previous run died in.
+void PluginLoadGuard::settle() const
+{
+    if (unsaved && skipped.contains(last)) mark(last);
     else loadingFile.deleteFile();
 }
 
 // A failed write is ignored: without protection plugins load as they would anyway.
-void PluginLoadGuard::mark(const juce::String& typeId) const { writeWhole(loadingFile, typeId.toRawUTF8(), typeId.getNumBytesAsUTF8()); }
-
-bool PluginLoadGuard::saveSkipped() const { return save(skippedFile, skipped); }
-
-bool PluginLoadGuard::save(const juce::File& file, const juce::StringArray& ids)
+void PluginLoadGuard::mark(const juce::String& typeId) const
 {
-    if (ids.isEmpty()) return file.deleteFile();
-    const auto text = ids.joinIntoString("\n");
-    return writeWhole(file, text.toRawUTF8(), text.getNumBytesAsUTF8());
+    const auto line = toLine(typeId);
+    writeWhole(loadingFile, line.toRawUTF8(), line.getNumBytesAsUTF8());
+}
+
+bool PluginLoadGuard::saveSkipped() const
+{
+    if (skipped.isEmpty()) return skippedFile.deleteFile();
+    juce::StringArray lines;
+    for (const auto& id : skipped) lines.add((pending.contains(id) ? "!" : "") + toLine(id));
+    const auto text = lines.joinIntoString("\n");
+    return writeWhole(skippedFile, text.toRawUTF8(), text.getNumBytesAsUTF8());
 }
 }

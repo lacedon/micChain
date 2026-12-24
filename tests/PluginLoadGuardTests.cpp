@@ -146,6 +146,43 @@ TEST_CASE("writeWhole: a failed flush keeps the old file and leaves no temp file
     CHECK(f.dir.getNumberOfChildFiles(juce::File::findFiles) == 1);
 }
 
+TEST_CASE("PluginLoadGuard: a type id with line breaks survives the files", "[plugin][guard]")
+{
+    ContentRig f;
+    const juce::String id = "plugin:Fake-Two\r\nLines %0A-1-2";
+    { PluginLoadGuard g(f.dir); g.begin(id); }
+    for (int launch = 0; launch < 3; ++launch)
+    {
+        PluginLoadGuard g(f.dir);
+        CHECK(g.isSkipped(id));
+        CHECK(g.unreported() == juce::StringArray { id });
+    }
+    PluginLoadGuard(f.dir).allow(id);
+    CHECK_FALSE(PluginLoadGuard(f.dir).isSkipped(id));
+}
+
+TEST_CASE("PluginLoadGuard: allow wins over a marker left because the list could not be saved", "[plugin][guard]")
+{
+    ContentRig f;
+    leaveUnfinishedLoad(f.dir);
+    const auto blocker = f.dir.getChildFile("plugins-skipped.txt");
+    REQUIRE(blocker.getChildFile("in-the-way").create().wasOk());
+    {
+        PluginLoadGuard g(f.dir);
+        g.allow(badId);
+        CHECK_FALSE(marker(f.dir).exists());
+    }
+    REQUIRE(blocker.deleteRecursively());
+    CHECK_FALSE(PluginLoadGuard(f.dir).isSkipped(badId));
+}
+
+TEST_CASE("PluginLoadGuard: only skipped plugins are announced", "[plugin][guard]")
+{
+    ContentRig f;
+    REQUIRE(f.dir.getChildFile("plugins-unreported.txt").replaceWithText("plugin:stale\njunk"));
+    CHECK(PluginLoadGuard(f.dir).unreported().isEmpty());
+}
+
 TEST_CASE("PluginLoadGuard: a nested load keeps the outer plugin's marker", "[plugin][guard]")
 {
     ContentRig f;
@@ -170,6 +207,7 @@ TEST_CASE("PluginLoadGuard: the marker stays while the skip list cannot be saved
         CHECK(marker(f.dir).loadFileAsString() == badId);
         g.begin("plugin:ok"); g.end();
         CHECK(marker(f.dir).loadFileAsString() == badId);
+        CHECK(PluginLoadGuard(f.dir).unreported() == juce::StringArray { badId });
         g.allow(badId);
         g.begin("plugin:ok"); g.end();
         CHECK(marker(f.dir).loadFileAsString() != "plugin:ok");

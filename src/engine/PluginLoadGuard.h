@@ -8,8 +8,8 @@ inline constexpr const char* skippedReason = "MicChain closed while this plugin 
 
 // Remembers across launches which plugin was inside its own load code when the process died. Message thread only.
 // "plugin-loading.txt" names the plugin being loaded right now; still there at the next launch = that load never finished.
-// "plugins-skipped.txt" lists the plugins not to load until allow() is called, one type id per line.
-// "plugins-unreported.txt" lists those of them no alert has named yet.
+// "plugins-skipped.txt" lists the plugins not to load until allow() is called, one per line; "!" = no alert has named it yet.
+// In both files line breaks in a type id are escaped.
 class PluginLoadGuard
 {
 public:
@@ -26,8 +26,8 @@ public:
 private:
     void mark(const juce::String& typeId) const;
     bool saveSkipped() const;
-    static bool save(const juce::File&, const juce::StringArray& typeIds);
-    juce::File loadingFile, skippedFile, unreportedFile;
+    void settle() const;
+    juce::File loadingFile, skippedFile;
     juce::StringArray skipped, pending, running; // running: the loads in progress, innermost last
     juce::String last;
     bool unsaved = false; // the skip list on disk is stale, so the marker must keep naming `last`
