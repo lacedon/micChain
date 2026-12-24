@@ -253,10 +253,10 @@ constexpr int kBadAt = 24000 + 17;
 const std::vector<float> kBadValues { std::nanf(""), INFINITY, -INFINITY, 1e30f, -FLT_MAX };
 
 // 2 s of a 200 Hz tone, on for 250 ms and off for 250 ms so detectors have to move. micValue goes into a silent part of the input.
-std::vector<float> runFault(const std::vector<juce::String>& ids, float nodeValue, float micValue)
+std::vector<float> runFault(const std::vector<juce::String>& ids, float nodeValue, float micValue, bool faultNode = true)
 {
     std::vector<std::unique_ptr<NodeBase>> v;
-    v.push_back(std::make_unique<FaultNode>(nodeValue, kBadAt));
+    if (faultNode) v.push_back(std::make_unique<FaultNode>(nodeValue, kBadAt));
     for (auto& id : ids) v.push_back(NodeRegistry::builtIn().create(id));
     Chain c(std::move(v));
     c.prepare(kSr, kBlock);
@@ -279,12 +279,13 @@ TEST_CASE("chain: an invalid sample from a node acts as one silent sample for ev
 }
 TEST_CASE("chain: an invalid microphone sample acts as one silent sample")
 {
-    const std::vector<juce::String> ids { "gain", "gate", "eq", "compressor", "limiter" };
-    for (float bad : kBadValues)
-    {
-        INFO(bad);
-        CHECK(sameBits(runFault(ids, 0.f, bad), runFault(ids, 0.f, 0.f)));
-    }
+    // No FaultNode: its cleaned output would hide a missing check on the chain's input. Each stateful node goes first once.
+    for (const char* first : { "gate", "eq", "compressor" })
+        for (float bad : kBadValues)
+        {
+            INFO(first << " " << bad);
+            CHECK(sameBits(runFault({ first }, 0.f, bad, false), runFault({ first }, 0.f, 0.f, false)));
+        }
 }
 TEST_CASE("chain: the default chain recovers from one bad plugin sample")
 {
