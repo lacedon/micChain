@@ -149,9 +149,9 @@ public:
                                                    juce::ModalCallbackFunction::create([](int) {}));
         }
         std::function<void(const juce::String&)> showError = showAlert;
-        void savePreset(const juce::String& name)
+        void savePreset(const juce::String& name, const juce::ValueTree& chain, int load)
         {
-            if (store.savePreset(name, toValueTree(controller))) current = name;
+            if (store.savePreset(name, chain)) { if (load == loads) current = name; } // else the window shows another preset by now
             else showError("Could not save the preset \"" + name + "\". Check the free disk space, and that the files are not locked or read-only in "
                            + store.presetsDir().getFullPathName() + ".");
         }
@@ -165,6 +165,7 @@ public:
                 return "Could not open the preset \"" + name + "\". Its file may be missing, damaged, not readable, or saved by a newer version of "
                        "MicChain. The chain was not changed.\n\nThe presets are in " + store.presetsDir().getFullPathName() + ".";
             current = name;
+            ++loads;
             const auto unknown = unknownNodes(controller, tree);
             if (unknown.isEmpty()) return {};
             return "The preset \"" + name + "\" has nodes that this version of MicChain does not know, so they were left out: " + unknown + "."
@@ -321,24 +322,33 @@ public:
             w->addTextEditor("name", current);
             w->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
             w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-            w->enterModalState(true, juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<Content>(this), w](int r)
+            w->enterModalState(true, juce::ModalCallbackFunction::create([w, save = prepareSave()](int r)
             {
-                if (r != 1 || safe == nullptr) return;
-                const auto name = micchain::PresetStore::sanitizeName(w->getTextEditorContents("name"));
+                if (r == 1) save(w->getTextEditorContents("name"));
+            }), true);
+        }
+        // Call the result with the typed name. The chain is fixed here: the status item menu can load another preset while the user answers.
+        std::function<void(const juce::String&)> prepareSave()
+        {
+            return [safe = juce::Component::SafePointer<Content>(this), chain = toValueTree(controller), load = loads](const juce::String& typed)
+            {
+                if (safe == nullptr) return;
+                const auto name = micchain::PresetStore::sanitizeName(typed);
                 if (name.isEmpty())
                 {
                     safe->showError("Illegal preset name (empty, starts with '.', or too long).");
                     return;
                 }
-                auto save = [safe, name] { if (safe != nullptr) safe->savePreset(name); };
+                auto save = [safe, name, chain, load] { if (safe != nullptr) safe->savePreset(name, chain, load); };
                 if (safe->store.presetNames().contains(name, true)) safe->confirm("Overwrite preset \"" + name + "\"?", save);
                 else save();
-            }), true);
+            };
         }
         micchain::HeaderBar header;
         micchain::ChainController& controller;
         micchain::PresetStore& store;
         juce::String current;
+        int loads = 0; // presets loaded so far
         micchain::NodeCanvas canvas;
         micchain::Inspector inspector;
         micchain::AddChainPanel addPanel;

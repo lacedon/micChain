@@ -263,6 +263,16 @@ TEST_CASE("Content: the save warning is red text on the surface in both themes",
     theme::setCurrent(theme::light());
 }
 
+namespace
+{
+juce::StringArray typesIn(const juce::ValueTree& t)
+{
+    juce::StringArray ids;
+    for (auto node : t.getChildWithName("Chain")) ids.add(node["typeId"].toString());
+    return ids;
+}
+}
+
 TEST_CASE("Content: a preset that cannot be saved is reported once and does not become current", "[ui][window]")
 {
     ContentRig f;
@@ -270,13 +280,13 @@ TEST_CASE("Content: a preset that cannot be saved is reported once and does not 
     juce::StringArray errors;
     w.showError = [&](const juce::String& e) { errors.add(e); };
     REQUIRE(f.store.presetsDir().replaceWithText("not a folder"));
-    w.savePreset("Voice");
+    w.prepareSave()("Voice");
     REQUIRE(errors.size() == 1);
     CHECK(errors[0].contains("\"Voice\""));
     CHECK(errors[0].contains(f.store.presetsDir().getFullPathName()));
     CHECK(w.current.isEmpty());
     REQUIRE(f.store.presetsDir().deleteFile());
-    w.savePreset("Voice");
+    w.prepareSave()("Voice");
     CHECK(errors.size() == 1);
     CHECK(w.current == "Voice");
 }
@@ -288,7 +298,7 @@ TEST_CASE("Content: loading a preset reports left-out nodes and failures, and no
     auto file = [&](const juce::String& name) { return f.store.presetsDir().getChildFile(name + ".xml"); };
     f.c.insert(0, "gate");
     f.c.insert(1, "gain");
-    w.savePreset("Good");
+    w.prepareSave()("Good");
     const auto good = file("Good").loadFileAsString();
 
     CHECK(w.loadPreset("Good").isEmpty());
@@ -328,8 +338,8 @@ TEST_CASE("Content: Delete current deletes the preset the question names", "[ui]
     juce::String question;
     std::function<void()> yes;
     w.confirm = [&](const juce::String& text, std::function<void()> y) { question = text; yes = std::move(y); };
-    w.savePreset("One");
-    w.savePreset("Two");
+    w.prepareSave()("One");
+    w.prepareSave()("Two");
     w.deleteCurrent();
     CHECK(question.contains("\"Two\""));
     w.loadPreset("One");
@@ -340,6 +350,51 @@ TEST_CASE("Content: Delete current deletes the preset the question names", "[ui]
     yes();
     CHECK(f.store.presetNames().isEmpty());
     CHECK(w.current.isEmpty());
+}
+
+// The status item menu can load another preset while the "Save as" dialog or the overwrite question is open.
+TEST_CASE("Content: Save as saves the chain it was opened for", "[ui][window]")
+{
+    ContentRig f;
+    auto& w = f.build();
+    std::function<void()> yes;
+    w.confirm = [&](const juce::String&, std::function<void()> y) { yes = std::move(y); };
+    auto types = [&](const juce::String& preset) { return typesIn(f.store.loadPreset(preset)); };
+    f.c.insert(0, "gate");
+    w.prepareSave()("Other");
+    f.c.insert(1, "gain");
+    const juce::StringArray opened { "gate", "gain" };
+
+    const auto save = w.prepareSave();
+    SECTION("a preset is loaded")
+    {
+        w.loadPreset("Other");
+        save("Mine");
+        CHECK(types("Mine") == opened);
+        CHECK(w.current == "Other"); // the chain in the window
+        CHECK(f.c.size() == 1);
+    }
+    SECTION("a preset is loaded during the overwrite question")
+    {
+        save("Other");
+        REQUIRE(yes);
+        w.loadPreset("Other");
+        yes();
+        CHECK(types("Other") == opened);
+    }
+    SECTION("the chain is edited")
+    {
+        f.c.insert(2, "eq");
+        save("Mine");
+        CHECK(types("Mine") == opened);
+        CHECK(w.current == "Mine");
+    }
+    SECTION("a preset that cannot be opened changes nothing")
+    {
+        w.loadPreset("Missing");
+        save("Mine");
+        CHECK(w.current == "Mine");
+    }
 }
 
 namespace
