@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <cmath>
+#include <cstring>
 #include "engine/Meter.h"
 #include "engine/NodeBase.h"
 #include "engine/NodeRegistry.h"
@@ -108,6 +109,27 @@ TEST_CASE("node: bypass is bit-exact, skips processNode, still meters")
     n.setBypassed(false);
     run(n, b);
     CHECK(n.calls == 1);
+}
+TEST_CASE("node: output drops only invalid samples, before the output meter")
+{
+    struct Emit : DoubleNode
+    {
+        std::vector<float> out;
+        void processNode(juce::AudioBuffer<float>& b) override { std::copy(out.begin(), out.end(), b.getWritePointer(0)); }
+    };
+    auto emit = [](std::vector<float> v)
+    {
+        Emit n; n.out = v;
+        juce::AudioBuffer<float> b(1, (int) v.size()); b.clear();
+        run(n, b);
+        CHECK(std::isfinite(n.outputMeter.peak.load()));
+        CHECK(std::isfinite(n.outputMeter.rms.load()));
+        return std::vector<float>(b.getReadPointer(0), b.getReadPointer(0) + v.size());
+    };
+    const std::vector<float> good { 0.f, -0.f, 1e-40f, -1e-40f, 0.3f, -1.f, 16.f, 1000.f, -1000.f };
+    const auto kept = emit(good);
+    CHECK(std::memcmp(kept.data(), good.data(), good.size() * sizeof(float)) == 0);
+    CHECK(emit({ std::nanf(""), INFINITY, -INFINITY, 1000.1f, -1e30f, 0.5f }) == std::vector<float> { 0.f, 0.f, 0.f, 0.f, 0.f, 0.5f });
 }
 TEST_CASE("node: latency reporting")
 {

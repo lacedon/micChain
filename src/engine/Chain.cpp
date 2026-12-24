@@ -1,4 +1,5 @@
 #include "engine/Chain.h"
+#include "engine/Sanitise.h"
 namespace micchain
 {
 Chain::Chain(std::vector<std::unique_ptr<NodeBase>> n) : nodes(std::move(n)) {}
@@ -18,6 +19,7 @@ bool Chain::isPrepared() const noexcept { return prepared; }
 
 void Chain::process(float* mono, int n) noexcept
 {
+    sanitise(mono, n); // device input; each node then cleans its own output
     float* ch[1] = { mono };
     juce::AudioBuffer<float> buf(ch, 1, n); // non-owning view: no allocation
     for (auto& node : nodes) node->processBlock(buf, midi);
