@@ -26,6 +26,7 @@ public:
     // Forwards to the plugin and calls setLatencySamples(plugin->getLatencySamples()) so Chain::totalLatencySamples() sees it.
     void prepareToPlay(double sr, int maxBlock) override;
     void releaseResources() override;
+    // No reset() override on purpose: it runs on the audio thread, and JUCE's VST3 host takes a lock in reset().
     void setLoadGuard(PluginLoadGuard* g) { guard = g; } // told while the plugin's own load code runs
 protected:
     void processNode(juce::AudioBuffer<float>&) override;

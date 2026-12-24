@@ -2,6 +2,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <cmath>
 #include <cstring>
+#include <vector>
 #include "engine/Meter.h"
 #include "engine/NodeBase.h"
 #include "engine/NodeRegistry.h"
@@ -109,6 +110,20 @@ TEST_CASE("node: bypass is bit-exact, skips processNode, still meters")
     n.setBypassed(false);
     run(n, b);
     CHECK(n.calls == 1);
+}
+TEST_CASE("node: reset runs once, before the first block after a bypass")
+{
+    struct Resets : DoubleNode { void reset() override { callsAtReset.push_back(calls); } std::vector<int> callsAtReset; };
+    Resets n;
+    auto b = sine(0.1f);
+    run(n, b);
+    n.setBypassed(true); n.setBypassed(false); // no block in between: it missed nothing
+    run(n, b);
+    CHECK(n.callsAtReset.empty());
+    n.setBypassed(true); run(n, b); run(n, b);
+    CHECK(n.callsAtReset.empty());
+    n.setBypassed(false); run(n, b); run(n, b);
+    CHECK(n.callsAtReset == std::vector<int> { 2 });
 }
 TEST_CASE("node: output drops only invalid samples, before the output meter")
 {

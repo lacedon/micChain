@@ -21,6 +21,7 @@ public:
     LimiterNode();
     juce::String getTypeId() const override { return "limiter"; }
     void prepareToPlay(double sampleRate, int maxBlock) override;
+    void reset() override;
 
 protected:
     void processNode(juce::AudioBuffer<float>&) override;

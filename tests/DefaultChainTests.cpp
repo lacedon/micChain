@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <cmath>
+#include <random>
 #include <vector>
 #include "AllocHook.h"
 #include "nodes/BuiltInNodes.h"
@@ -48,4 +50,38 @@ TEST_CASE("default chain: no allocations in process after prepare")
     allochook::NoAlloc g;
     for (int i = 0; i < 100; ++i) c->process(x.data(), 64);
     CHECK(g.count() == 0);
+}
+
+// Runs over the registry on purpose: a new node with a delay or filter fails here until it overrides reset().
+TEST_CASE("built-in nodes: enabling a bypassed node plays nothing it heard before")
+{
+    const auto r = reg();
+    for (auto& id : r.ids())
+    {
+        DYNAMIC_SECTION(id)
+        {
+            constexpr double sr = 48000.0; constexpr int block = 64;
+            auto n = r.create(id);
+            for (auto [param, value] : { std::pair { "b1_on", 1.f }, { "b3_gain", 6.f }, { "lookahead", 3.f } }) // else EQ is flat and Limiter has no delay
+                if (auto* p = n->apvts.getParameter(param)) p->setValueNotifyingHost(p->convertTo0to1(value));
+            n->setPlayConfigDetails(1, 1, sr, block);
+            n->prepareToPlay(sr, block);
+
+            std::mt19937 rng(1); std::uniform_real_distribution<float> noise(-0.25f, 0.25f);
+            juce::AudioBuffer<float> b(1, block); juce::MidiBuffer m;
+            auto loud = [&] { for (int i = 0; i < block; ++i) b.setSample(0, i, noise(rng)); };
+            for (int k = 0; k < 200; ++k) { loud(); n->processBlock(b, m); }
+            n->setBypassed(true);
+            loud(); n->processBlock(b, m);
+            CHECK(n->gainReductionMeter.gainReduction.load() == 0.f);
+
+            n->setBypassed(false);
+            float peak = 0.f;
+            allochook::NoAlloc g;
+            for (int k = 0; k < 100; ++k) { b.clear(); n->processBlock(b, m); peak = std::max(peak, b.getMagnitude(0, block)); }
+            const auto allocs = g.count();
+            CHECK(allocs == 0);
+            CHECK(peak == 0.f);
+        }
+    }
 }

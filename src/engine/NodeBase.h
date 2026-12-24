@@ -21,6 +21,8 @@ public:
     bool isBypassed() const noexcept;
 
     // Final: meter input -> processNode (unless bypassed) -> drop invalid samples -> meter output. Meters channel 0.
+    // The first block after a bypass calls reset() on the audio thread: a node that keeps audio between blocks (filter,
+    // delay line) overrides it to forget it, without allocating or locking.
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) final;
 
     juce::AudioProcessorValueTreeState apvts;
@@ -49,5 +51,6 @@ protected:
 
 private:
     std::atomic<bool> bypassed { false };
+    bool stale = false; // audio thread only: the node missed audio while bypassed
 };
 }

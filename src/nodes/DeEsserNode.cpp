@@ -26,8 +26,13 @@ DeEsserNode::DeEsserNode()
 void DeEsserNode::prepareToPlay(double sr, int)
 {
     sampleRate = sr;
-    s1 = s2 = envelope = grDb = 0.0;
     frequency.reset(sr, 0.02);
+    reset();
+}
+
+void DeEsserNode::reset()
+{
+    s1 = s2 = envelope = grDb = 0.0;
     frequency.setCurrentAndTargetValue(frequencyParam->load());
     setFrequency(frequency.getCurrentValue());
 }
