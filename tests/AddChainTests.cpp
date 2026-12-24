@@ -195,6 +195,14 @@ TEST_CASE("AddChainPanel: each failed plugin keeps one line, long names are cut 
         return s;
     };
     CHECK(row(longName + " (AU)") != row(longName + " (VST3)"));
+
+    // hovering a cut line shows it whole
+    result.setText("head\n" + longName + " (AU)", juce::dontSendNotification);
+    const juce::Point<float> at(10.f, 24.f);
+    const auto now = juce::Time::getCurrentTime();
+    result.mouseMove({ juce::Desktop::getInstance().getMainMouseSource(), at, {}, 0.f, 0.f, 0.f, 0.f, 0.f,
+                       &result, &result, now, at, now, 0, false });
+    CHECK(dynamic_cast<juce::TooltipClient&>(result).getTooltip() == longName + " (AU)");
 }
 
 TEST_CASE("Add Chain screen: an item appends to the end of the chain, selects the new tile and shows its screen", "[ui][addchain]")

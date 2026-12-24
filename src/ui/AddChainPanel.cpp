@@ -22,22 +22,33 @@ void OutlinedButton::paintButton(juce::Graphics& g, bool over, bool down)
 
 void AddChainPanel::LinesLabel::paint(juce::Graphics& g)
 {
-    const auto f = getFont();
-    g.setFont(f);
+    const auto lines = juce::StringArray::fromLines(getText());
+    cache.resize((size_t) lines.size());
     g.setColour(findColour(juce::Label::textColourId));
-    int y = 0;
-    for (auto& line : juce::StringArray::fromLines(getText()))
+    for (int i = 0, y = 0; i < lines.size(); ++i, y += resultLineH)
     {
-        // a trailing " (AU)" / " (VST3)" stays visible: only the name is cut
-        const int split = line.endsWithChar(')') ? line.lastIndexOf(" (") : -1;
-        const auto name = split < 0 ? line : line.substring(0, split);
-        const auto format = split < 0 ? juce::String() : line.substring(split);
-        const int formatW = (int) std::ceil(juce::GlyphArrangement::getStringWidth(f, format));
-        const int nameW = juce::jmin(getWidth() - formatW, (int) std::ceil(juce::GlyphArrangement::getStringWidth(f, name)));
-        g.drawText(name, 0, y, nameW, resultLineH, juce::Justification::centredLeft, true);
-        g.drawText(format, nameW, y, formatW, resultLineH, juce::Justification::centredLeft, false);
-        y += resultLineH;
+        if (!g.clipRegionIntersects({ 0, y, getWidth(), resultLineH })) continue;
+        auto& glyphs = cache[(size_t) i];
+        if (!glyphs)
+        {
+            // a trailing " (AU)" / " (VST3)" stays visible: only the name is cut
+            const auto f = getFont();
+            const auto& line = lines[i];
+            const int split = line.endsWithChar(')') ? line.lastIndexOf(" (") : -1;
+            const auto format = split < 0 ? juce::String() : line.substring(split);
+            glyphs.emplace();
+            glyphs->addCurtailedLineOfText(f, split < 0 ? line : line.substring(0, split), 0.f, 0.f,
+                                           (float) getWidth() - std::ceil(juce::GlyphArrangement::getStringWidth(f, format)), true);
+            glyphs->addLineOfText(f, format, glyphs->getBoundingBox(0, -1, true).getRight(), 0.f);
+            glyphs->justifyGlyphs(0, glyphs->getNumGlyphs(), 0.f, (float) y, (float) getWidth(), (float) resultLineH, juce::Justification::centredLeft);
+        }
+        glyphs->draw(g);
     }
+}
+
+void AddChainPanel::LinesLabel::mouseMove(const juce::MouseEvent& e)
+{
+    setTooltip(juce::StringArray::fromLines(getText())[e.y / resultLineH]);
 }
 
 void AccentButton::paintButton(juce::Graphics& g, bool over, bool down)

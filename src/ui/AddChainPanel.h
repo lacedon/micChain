@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <set>
 #include "engine/NodeRegistry.h"
 #include "ui/NodeCanvas.h"
@@ -73,7 +74,15 @@ private:
         void paint(juce::Graphics&) override; // the Scan button's CTA shadow
     };
     // One ellipsised line of 16 px per text line: Label would wrap a long one over the next.
-    struct LinesLabel : juce::Label { void paint(juce::Graphics&) override; };
+    // Hovering a line shows it whole in the tooltip.
+    struct LinesLabel : juce::Label
+    {
+        void paint(juce::Graphics&) override;
+        void mouseMove(const juce::MouseEvent&) override;
+        void resized() override { cache.clear(); juce::Label::resized(); }
+        void textWasChanged() override { cache.clear(); }
+        std::vector<std::optional<juce::GlyphArrangement>> cache; // per line, shortened when first painted
+    };
     juce::Label heading, noPlugins;
     LinesLabel result;
     theme::HelpIcon help;
