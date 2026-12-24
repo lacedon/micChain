@@ -49,7 +49,7 @@ bool PluginScanner::helperRuns() const
     const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) timeout;
     // No isRunning() here: once the child is reaped, another call resets JUCE's exit code to 0.
     while (!p.waitForProcessToFinish(50))
-        if ((cancelFn && cancelFn()) || juce::Time::getMillisecondCounter() >= deadline) { p.kill(); return false; }
+        if ((cancelFn && cancelFn()) || juce::Time::getMillisecondCounter() >= deadline) { p.kill(); p.waitForProcessToFinish(1000); return false; } // JUCE's kill() does not reap
     return p.getExitCode() == 2; // tools/scanner/main.cpp: missing arguments
 }
 
@@ -75,8 +75,8 @@ bool PluginScanner::scan(juce::KnownPluginList& list, juce::StringArray& failed,
 
 juce::String failedPluginName(const juce::String& id)
 {
-    if (juce::File::isAbsolutePath(id)) return juce::File(id).getFileNameWithoutExtension(); // VST3
-    return juce::AudioUnitPluginFormat().getNameOfPluginFromIdentifier(id);
+    if (juce::File::isAbsolutePath(id)) return juce::File(id).getFileNameWithoutExtension() + " (VST3)";
+    return juce::AudioUnitPluginFormat().getNameOfPluginFromIdentifier(id) + " (AU)";
 }
 
 bool saveKnownPlugins(const juce::KnownPluginList& l, const juce::File& f)

@@ -45,7 +45,7 @@ public:
     AccentButton& scanButton() { return scan; }
     theme::HelpIcon& pluginsHelp() { return help; }
     static juce::String pluginsHelpText();
-    const juce::Label& scanResult() const { return result; }
+    juce::Label& scanResult() { return result; }
     bool showsNoPlugins() const { return noPlugins.isVisible(); }
 
     void paint(juce::Graphics&) override;
@@ -72,7 +72,10 @@ private:
         explicit Content(AddChainPanel& o) : owner(o) {}
         void paint(juce::Graphics&) override; // the Scan button's CTA shadow
     };
-    juce::Label heading, noPlugins, result;
+    // One ellipsised line of 16 px per text line: Label would wrap a long one over the next.
+    struct LinesLabel : juce::Label { void paint(juce::Graphics&) override; };
+    juce::Label heading, noPlugins;
+    LinesLabel result;
     theme::HelpIcon help;
     AccentButton scan { "Scan Plugins" };
     juce::Viewport vp;

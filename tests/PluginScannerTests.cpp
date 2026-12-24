@@ -1,3 +1,4 @@
+#include <csignal>
 #include <catch2/catch_test_macros.hpp>
 #include "engine/PluginScanner.h"
 using namespace micchain;
@@ -186,7 +187,30 @@ TEST_CASE("a helper that cannot run fails the scan as a whole: nothing is tried,
 
 TEST_CASE("failedPluginName: bundle name for a path, the id when macOS does not know the Audio Unit", "[plugin][scanner]")
 {
-    CHECK(failedPluginName("/Library/Audio/Plug-Ins/VST3/Acme Verb.vst3") == "Acme Verb");
-    CHECK(failedPluginName("AudioUnit:Effects/aufx,filt,appl") == "AUFilter");
-    CHECK(failedPluginName("AudioUnit:Effects/aufx,nope,Nope") == "AudioUnit:Effects/aufx,nope,Nope");
+    CHECK(failedPluginName("/Library/Audio/Plug-Ins/VST3/Acme Verb.vst3") == "Acme Verb (VST3)");
+    CHECK(failedPluginName("AudioUnit:Effects/aufx,filt,appl") == "AUFilter (AU)");
+    CHECK(failedPluginName("AudioUnit:Effects/aufx,nope,Nope") == "AudioUnit:Effects/aufx,nope,Nope (AU)");
+}
+
+TEST_CASE("a hanging start check is killed and reaped, on cancel and on timeout", "[plugin][scanner]")
+{
+    juce::TemporaryFile sh(".sh"), pidFile(".pid");
+    sh.getFile().replaceWithText("#!/bin/sh\necho $$ > '" + pidFile.getFile().getFullPathName() + "'\nexec sleep 30\n", false, false, "\n");
+    sh.getFile().setExecutePermission(true);
+    const auto childPid = [&] { return pidFile.getFile().loadFileAsString().getIntValue(); };
+    for (bool cancel : { true, false })
+    {
+        pidFile.getFile().deleteFile();
+        PluginScanner s(sh.getFile(), cancel ? 30000 : 1000);
+        s.setCandidateProvider([] { return std::vector<ScanCandidate>{ { "AudioUnit", "x" } }; });
+        juce::KnownPluginList l; juce::StringArray failed;
+        const auto t0 = juce::Time::getMillisecondCounter();
+        CHECK_FALSE(s.scan(l, failed, [&] { return cancel && childPid() > 0; })); // cancel as soon as the child is up
+        CHECK(juce::Time::getMillisecondCounter() - t0 < 5000);
+        const int pid = childPid();
+        REQUIRE(pid > 0);
+        const bool left = ::kill(pid, 0) == 0; // true for a zombie too
+        CHECK_FALSE(left);
+        if (left) ::kill(pid, SIGKILL);
+    }
 }

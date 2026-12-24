@@ -8,6 +8,7 @@ namespace
 {
 constexpr int viewTop = 52;          // the list scrolls below the fixed title
 constexpr int itemW = 172, itemH = 23, itemPitch = 31, listY = 65 - viewTop;
+constexpr int resultLineH = 16;
 }
 
 void OutlinedButton::paintButton(juce::Graphics& g, bool over, bool down)
@@ -17,6 +18,26 @@ void OutlinedButton::paintButton(juce::Graphics& g, bool over, bool down)
     g.setColour(juce::Colour(theme::current().ink).withMultipliedAlpha(isEnabled() ? 1.f : theme::disabledAlpha));
     g.setFont(theme::font(theme::fontLabel, true));
     g.drawText(getButtonText(), getLocalBounds().withTrimmedLeft(8).withTrimmedRight(4), juce::Justification::centredLeft, true);
+}
+
+void AddChainPanel::LinesLabel::paint(juce::Graphics& g)
+{
+    const auto f = getFont();
+    g.setFont(f);
+    g.setColour(findColour(juce::Label::textColourId));
+    int y = 0;
+    for (auto& line : juce::StringArray::fromLines(getText()))
+    {
+        // a trailing " (AU)" / " (VST3)" stays visible: only the name is cut
+        const int split = line.endsWithChar(')') ? line.lastIndexOf(" (") : -1;
+        const auto name = split < 0 ? line : line.substring(0, split);
+        const auto format = split < 0 ? juce::String() : line.substring(split);
+        const int formatW = (int) std::ceil(juce::GlyphArrangement::getStringWidth(f, format));
+        const int nameW = juce::jmin(getWidth() - formatW, (int) std::ceil(juce::GlyphArrangement::getStringWidth(f, name)));
+        g.drawText(name, 0, y, nameW, resultLineH, juce::Justification::centredLeft, true);
+        g.drawText(format, nameW, y, formatW, resultLineH, juce::Justification::centredLeft, false);
+        y += resultLineH;
+    }
 }
 
 void AccentButton::paintButton(juce::Graphics& g, bool over, bool down)
@@ -65,7 +86,7 @@ void AddChainPanel::GroupButton::paintButton(juce::Graphics& g, bool over, bool)
 
 AddChainPanel::AddChainPanel(const NodeRegistry& r, const juce::KnownPluginList& k) : registry(r), plugins(k)
 {
-    for (auto* l : { &heading, &noPlugins, &result })
+    for (auto* l : std::initializer_list<juce::Label*> { &heading, &noPlugins, &result })
     {
         l->setBorderSize({});
         l->setJustificationType(juce::Justification::centredLeft);
@@ -75,8 +96,6 @@ AddChainPanel::AddChainPanel(const NodeRegistry& r, const juce::KnownPluginList&
     heading.setText("Plugins", juce::dontSendNotification);
     heading.setVisible(true);
     result.setFont(theme::font(theme::fontLabel));
-    result.setJustificationType(juce::Justification::topLeft);
-    result.setMinimumHorizontalScale(1.f);
     help.setTip(pluginsHelpText());
     content.addAndMakeVisible(help);
     noPlugins.setFont(theme::font(theme::fontBody));
@@ -183,7 +202,7 @@ void AddChainPanel::resized()
     result.setVisible(!scanning && result.getText().isNotEmpty());
     if (result.isVisible())
     {
-        const int h = 16 * juce::StringArray::fromLines(result.getText()).size();
+        const int h = resultLineH * juce::StringArray::fromLines(result.getText()).size();
         result.setBounds(body::pad, y, getWidth() - 2 * body::pad, h);
         y += h + 8;
     }

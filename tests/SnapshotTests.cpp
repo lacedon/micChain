@@ -294,21 +294,28 @@ TEST_CASE("snapshot: save warning in both themes", "[.snapshot]")
 
 TEST_CASE("snapshot: failed plugins and a broken scanner at the minimum window size", "[.snapshot]")
 {
-    Scene s;
-    s.f.addPlugin("AUFilter", "Apple");
-    s.f.known.addToBlacklist("/x/Acme Verb.vst3");
-    s.f.known.addToBlacklist("AudioUnit:Effects/aufx,nope,Nope");
-    auto& w = s.f.build();
-    s.apply();
-    w.setSize(826, 560);
-    w.setSaveWarning("Changes are not being saved. Check the free disk space, and that the files are not locked or read-only.");
-    w.select(NodeCanvas::addChainEntryId);
-    w.addPanel.setScanStatus(false, "The plugin scanner could not start. Reinstall MicChain, then scan again.");
-    for (auto [name, p] : { std::pair<const char*, const theme::Palette*> { "light", &theme::light() }, { "dark", &theme::dark() } })
+    for (int count : { 5, 50 })
     {
-        s.lnf->applyPalette(*p);
-        w.sendLookAndFeelChange();
-        save(w, juce::String("scan-failed-") + name, 2.f);
+        Scene s;
+        s.f.addPlugin("AUFilter", "Apple");
+        for (int i = 0; i < count; ++i)
+            s.f.known.addToBlacklist("/x/Very Long Vintage Channel Strip Plugin Name With Every Module Included Edition " + juce::String(i) + ".vst3");
+        auto& w = s.f.build();
+        s.apply();
+        w.setSize(826, 560);
+        w.setSaveWarning("Changes are not being saved. Check the free disk space, and that the files are not locked or read-only.");
+        w.select(NodeCanvas::addChainEntryId);
+        w.addPanel.setScanStatus(false, "The plugin scanner could not start. Reinstall MicChain, then scan again.");
+        for (auto [name, p] : { std::pair<const char*, const theme::Palette*> { "light", &theme::light() }, { "dark", &theme::dark() } })
+        {
+            s.lnf->applyPalette(*p);
+            w.sendLookAndFeelChange();
+            save(w, "scan-failed-" + juce::String(count) + "-" + name, 2.f);
+            auto* vp = w.addPanel.scanResult().findParentComponentOfClass<juce::Viewport>();
+            vp->setViewPosition(0, vp->getViewedComponent()->getHeight());
+            save(w, "scan-failed-" + juce::String(count) + "-end-" + name, 2.f);
+            vp->setViewPosition(0, 0);
+        }
+        s.lnf->applyPalette(theme::light());
     }
-    s.lnf->applyPalette(theme::light());
 }
