@@ -8,9 +8,9 @@ Latency target: under 10 ms from mic in to virtual device out at a 64-sample buf
 
 ## Features
 
-- **Built-in nodes:** Gain (±24 dB, phase invert), Noise Gate, 6-band parametric EQ with a draggable curve editor, Compressor, Limiter (soft-clip ceiling, optional 0–3 ms lookahead).
+- **Built-in nodes:** Gain (±24 dB, phase invert), Noise Gate, 6-band parametric EQ with a draggable curve editor, Compressor, Limiter (soft-clip ceiling, optional 0–3 ms lookahead), De-esser. Add the De-esser only if "s" sounds are harsh: start around 5–8 kHz and drag it above the Limiter. Range is the cut at the centre frequency, so a whole "s" gets softer by less than that.
 - **Plugin hosting:** AU and VST3 effects. Plugin scanning runs in a separate helper process, so a crashing plugin can't take the app down.
-- **Visual chain** in a sidebar: drag tiles by their handle to reorder, **+ Add Chain** to append a node, the trash icon to remove. Every tile has in/out meters, and gate/compressor/limiter show gain reduction.
+- **Visual chain** in a sidebar: drag tiles by their handle to reorder, **+ Add Chain** to append a node, the trash icon to remove. Every tile has in/out meters, and gate/compressor/limiter/de-esser show gain reduction.
 - **Per-node bypass.** A bypassed node also stops adding its latency.
 - **A/B compare** with the raw mic: the **Processing is on** checkbox or the `R` key.
 - **Listening mode:** *Off* releases the mic, *On* holds it, *Auto* opens the mic only while another app is reading the output device and releases it otherwise (no permanent orange mic indicator).
