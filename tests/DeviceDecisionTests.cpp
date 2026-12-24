@@ -179,3 +179,98 @@ TEST_CASE("autoAvailable / sinkWarning / resolveSink")
     CHECK(hasBlackHole(all));
     CHECK_FALSE(hasBlackHole({ micA }));
 }
+
+TEST_CASE("mic access: system status values map to MicAccess")
+{
+    using mac::MicAccess;
+    CHECK(mac::micAccessFromStatus(0) == MicAccess::notDetermined);
+    CHECK(mac::micAccessFromStatus(1) == MicAccess::restricted);
+    CHECK(mac::micAccessFromStatus(2) == MicAccess::denied);
+    CHECK(mac::micAccessFromStatus(3) == MicAccess::authorized);
+    CHECK(mac::micAccessFromStatus(99) == MicAccess::authorized);
+}
+
+TEST_CASE("mic access: gate decides whether to open, ask or explain")
+{
+    using mac::MicAccess;
+    auto is = [](MicAccess a, bool ask, const char* status)
+    {
+        const auto g = micGate(a);
+        CHECK(g.ask == ask);
+        CHECK(g.status == status);
+    };
+    is(MicAccess::authorized, false, "");
+    is(MicAccess::notDetermined, true, "Waiting for microphone access");
+    is(MicAccess::denied, false, "Error: microphone access is off");
+    is(MicAccess::restricted, false, "Error: microphone access is restricted on this Mac");
+}
+
+TEST_CASE("mic watch: allowed access is not read while audio runs with a signal")
+{
+    MicWatch w;
+    CHECK_FALSE(w.due(10000, true, 0.001f)); // signal: access works
+    CHECK(w.due(10000, true, 0.f));
+    CHECK_FALSE(w.due(13999, true, 0.f));
+    CHECK(w.due(14000, true, 0.f));
+}
+
+TEST_CASE("mic watch: allowed access is read every few seconds while no audio runs")
+{
+    MicWatch w; // Auto waiting for an app: the meter may still hold the last block's peak
+    CHECK(w.due(10000, false, 0.5f));
+    CHECK_FALSE(w.due(13999, false, 0.5f));
+    CHECK(w.due(14000, false, 0.f));
+    CHECK_FALSE(w.poll(mac::MicAccess::denied));
+    CHECK(w.due(15000, false, 0.f));
+    CHECK(w.poll(mac::MicAccess::denied));
+}
+
+TEST_CASE("mic watch: missing access is read every second")
+{
+    using mac::MicAccess;
+    for (auto a : { MicAccess::notDetermined, MicAccess::denied, MicAccess::restricted })
+    {
+        MicWatch w;
+        w.set(a);
+        CHECK(w.due(1000, false, 0.f));
+        CHECK_FALSE(w.due(1999, false, 0.f));
+        CHECK(w.due(2000, false, 0.f));
+        CHECK(w.poll(MicAccess::authorized)); // gaining access applies at once
+    }
+}
+
+TEST_CASE("mic watch: losing access needs a second reading")
+{
+    using mac::MicAccess;
+    MicWatch w;
+    REQUIRE(w.due(10000, true, 0.f));
+    CHECK_FALSE(w.poll(MicAccess::denied));
+    CHECK(w.access == MicAccess::authorized);
+    CHECK(w.due(11000, true, 0.5f)); // confirms after 1 s, whatever the input does
+    CHECK(w.poll(MicAccess::denied));
+    CHECK(w.access == MicAccess::denied);
+
+    MicWatch one;
+    CHECK_FALSE(one.poll(MicAccess::denied));
+    CHECK_FALSE(one.poll(MicAccess::authorized)); // a single odd reading is dropped
+    CHECK_FALSE(one.poll(MicAccess::denied));     // and does not count towards the next
+    CHECK(one.access == MicAccess::authorized);
+}
+
+TEST_CASE("mic watch: asks once, and again only after a mode change")
+{
+    using mac::MicAccess;
+    MicWatch w;
+    CHECK_FALSE(w.ask());
+    w.set(MicAccess::notDetermined);
+    CHECK(w.ask());
+    CHECK_FALSE(w.ask());
+    w.set(MicAccess::notDetermined);
+    CHECK_FALSE(w.ask());
+    w.askAgain();
+    CHECK(w.ask());
+    CHECK_FALSE(w.ask());
+    w.set(MicAccess::denied);
+    w.askAgain();
+    CHECK_FALSE(w.ask());
+}

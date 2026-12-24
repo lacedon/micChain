@@ -2,6 +2,7 @@
 #include <juce_data_structures/juce_data_structures.h>
 #include <vector>
 #include "platform/mac/AggregateDevice.h"
+#include "platform/mac/MicAccess.h"
 
 namespace micchain
 {
@@ -17,6 +18,26 @@ inline ListenMode listenModeFromSaved(const juce::ValueTree& t)
     if (m == "off") return ListenMode::Off;
     return t.isValid() && !(bool) t.getProperty("processingEnabled", true) ? ListenMode::Off : ListenMode::On;
 }
+
+// What to do about the permission before opening the device: status empty = open it.
+struct MicGate { bool ask = false; juce::String status; };
+MicGate micGate(mac::MicAccess);
+
+// The permission as last read, and when to read it again or prompt. Holds the rules; the caller makes the system calls.
+struct MicWatch
+{
+    mac::MicAccess access = mac::MicAccess::authorized;
+    bool asked = false; // the prompt was requested for this reading
+    bool doubt = false; // one poll said access is gone; not acted on yet
+    juce::uint32 lastTick = 0;
+
+    void set(mac::MicAccess reading); // a reading taken before opening the device or waiting
+    bool ask();                       // true = request the prompt now (once per reading, until askAgain)
+    void askAgain() { asked = false; } // the user changed the mode: an unanswered prompt may be requested once more
+    // True = read the permission now. Allowed access is not checked while audio runs with a signal.
+    bool due(juce::uint32 now, bool running, float inputPeak);
+    bool poll(mac::MicAccess reading); // true = access changed; losing it needs two polls, because it stops audio
+};
 
 struct DeviceSnapshot { std::vector<mac::DeviceInfo> devices; juce::String defaultInputUid; };
 struct Wanted { juce::String preferredInputUid, monitorUid, sinkUid; };                 // saved preference; empty = none (sink empty = BlackHole)

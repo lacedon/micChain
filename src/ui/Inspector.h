@@ -41,7 +41,9 @@ public:
     void setInputModel(const HeaderBar::Model&); // keeps the pickers in sync; never fires callbacks
     juce::ComboBox& micBox() { return micPicker; }
     juce::ComboBox& listenBox() { return listenPicker; }
-    juce::String inputNote() const { return inNote.getText(); } // the Error: status, else empty
+    juce::String inputNote() const { return inNote.getText(); } // the Error: status (+ what to do if access is denied), else empty
+    AccentButton& micSettingsButton() { return micSettings; }    // only with an Error: status while access is denied
+    static inline const juce::URL micSettingsUrl { "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" };
     std::function<void(juce::String)> onMicChanged;
     std::function<void(ListenMode)> onListenModeChanged;
 
@@ -121,6 +123,7 @@ private:
     juce::StringArray sinkUids, monitorUids;
     theme::HelpIcon chHelp, bufHelp, monHelp, bhHelp;
     AccentButton bhButton { "Install BlackHole" };
+    AccentButton micSettings { "Open Microphone Settings" }; // input screen only
     AccentButton retry { "Try again" }; // missing plugin screen only
     int separatorY = -1;
     juce::Viewport vp;
