@@ -1018,6 +1018,22 @@ TEST_CASE("restoreCurrent: a file with an invalid value is kept in one backup be
     CHECK_FALSE(s.currentFile().loadFileAsString().contains("\"nan\""));
 }
 
+TEST_CASE("serializer: spaces around a saved number are accepted (#37)")
+{
+    Fix f; juce::StringArray w;
+    REQUIRE(restore(f.c, everyValue(" 3 "), w));
+    CHECK(w.isEmpty());
+    CHECK(f.c.liveNode(f.c.entryId(0))->apvts.getRawParameterValue("gain")->load() == 3.f);
+    auto t = sample(); t.setProperty("monitorGainDb", " -12.5 ", nullptr);
+    CHECK(savedMonitorGainDb(t) == -12.5f);
+    for (auto* bad : { "  ", "\t3", "3\n", "- 3", "1 2" })
+    {
+        CAPTURE(bad);
+        t.setProperty("monitorGainDb", bad, nullptr);
+        CHECK(savedMonitorGainDb(t) == -100.f);
+    }
+}
+
 TEST_CASE("savedMonitorGainDb: never above 0 dB, muted when missing or not a number")
 {
     const auto with = [](const char* v) { auto t = sample(); t.setProperty("monitorGainDb", v, nullptr); return savedMonitorGainDb(t); };
@@ -1033,7 +1049,9 @@ TEST_CASE("savedMonitorGainDb: never above 0 dB, muted when missing or not a num
 TEST_CASE("restoreCurrent: a skipped plugin's saved state is kept verbatim, without a warning or a backup (#37)")
 {
     TempDir t; PresetStore s(t.dir);
-    juce::ValueTree plugin("Plugin"); plugin.setProperty("state", "abc", nullptr); plugin.setProperty("value", "nan", nullptr);
+    juce::ValueTree plugin("Plugin"); plugin.setProperty("state", "abc", nullptr); 
+    juce::ValueTree inner("PARAM"); inner.setProperty("value", "nan", nullptr); // where the built-in check looks
+    plugin.addChild(inner, -1, nullptr);
     auto saved = savedWith({ "plugin:missing" });
     saved.getChildWithName("Chain").getChild(0).addChild(plugin, -1, nullptr);
     REQUIRE(s.saveCurrent(saved));

@@ -605,7 +605,7 @@ TEST_CASE("Inspector: plugin message and missing-plugin screens")
     CHECK(ins.titleText().isEmpty());
 }
 
-TEST_CASE("Inspector: typing nan into a slider cannot make the parameter NaN (#37)")
+TEST_CASE("Inspector: typed nan or inf is read like any other text that is not a number (#37)")
 {
     Fix f; f.c.loadDefault();
     Inspector ins; ins.setSize(400, 900);
@@ -620,9 +620,22 @@ TEST_CASE("Inspector: typing nan into a slider cannot make the parameter NaN (#3
             if (s == nullptr) continue;
             CAPTURE(n->getTypeId(), id);
             for (auto* c : s->getChildren())
-                if (auto* box = as<juce::Label>(c)) box->setText("nan", juce::sendNotificationSync);
-            CHECK(std::isfinite(p->getValue()));
-            CHECK(std::isfinite(s->getValue()));
+                if (auto* box = as<juce::Label>(c))
+                {
+                    const auto typed = [&](const char* text)
+                    {
+                        p->setValueNotifyingHost(p->getDefaultValue());
+                        box->setText(text, juce::sendNotificationSync);
+                        return p->getValue();
+                    };
+                    const float other = typed("abc");
+                    for (auto* bad : { "nan", "inf", "-inf", "1e999" })
+                    {
+                        CAPTURE(bad);
+                        CHECK(typed(bad) == other);
+                        CHECK(std::isfinite(s->getValue()));
+                    }
+                }
         }
     }
 }

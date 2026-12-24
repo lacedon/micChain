@@ -3,9 +3,10 @@
 
 namespace micchain
 {
-// The whole text is one finite number. JUCE alone reads "nan" and "inf" as numbers and other text as 0.
-inline bool isNumber(const juce::String& text)
+// The whole text, apart from surrounding spaces, is one finite number. JUCE alone reads "nan" and "inf" as numbers and other text as 0.
+inline bool isNumber(const juce::String& padded)
 {
+    const auto text = padded.trimCharactersAtStart(" ").trimCharactersAtEnd(" ");
     auto rest = text.getCharPointer();
     const double v = juce::CharacterFunctions::readDoubleValue(rest);
     return rest.isEmpty() && text.containsAnyOf("0123456789") && text.containsOnly("0123456789+-.eE") && std::isfinite((float) v);
@@ -22,8 +23,8 @@ inline juce::AudioParameterFloatAttributes units(const juce::String& unit)
         })
         .withValueFromStringFunction([](const juce::String& text)
         {
-            const float v = text.getFloatValue(); // no range limits NaN
-            return std::isnan(v) ? 0.f : v;       // 0, as for any other text that is not a number
+            const float v = text.getFloatValue(); // JUCE reads "nan" and "inf"; no range limits NaN
+            return std::isfinite(v) ? v : 0.f;    // 0, as for any other text that is not a number
         });
 }
 }
