@@ -50,10 +50,10 @@ jobs:
       - name: Test (arm64; hardware tests skip themselves)
         run: ctest --test-dir build --output-on-failure
 
-      - name: Build x86_64 (Release, cross-compiled)
+      - name: Build universal (Release), published as x86_64
         run: |
           cmake -S . -B build-x86_64 -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
             -DMICCHAIN_VERSION="$MICCHAIN_VERSION" \
             -DFETCHCONTENT_SOURCE_DIR_JUCE="$PWD/build/_deps/juce-src" \
             -DFETCHCONTENT_SOURCE_DIR_CATCH2="$PWD/build/_deps/catch2-src"
