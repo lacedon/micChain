@@ -64,7 +64,7 @@ juce::String tileName(const NodeRegistry& r, const juce::String& typeId, NodeBas
     if (auto* p = dynamic_cast<PluginNode*>(n); p != nullptr && p->plugin() != nullptr) return p->plugin()->getName();
     if (auto* ph = dynamic_cast<PlaceholderNode*>(n))
     {
-        juce::String name = typeId;
+        juce::String name = ph->pluginName().isNotEmpty() ? ph->pluginName() : typeId;
         if (auto xml = juce::XmlDocument::parse(ph->getStateTree()["description"].toString())) name = xml->getStringAttribute("name", name);
         return "Missing: " + name;
     }

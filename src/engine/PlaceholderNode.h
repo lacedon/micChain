@@ -6,8 +6,9 @@ namespace micchain
 class PlaceholderNode : public NodeBase
 {
 public:
-    explicit PlaceholderNode(const juce::String& typeId, const juce::String& reason = {});
+    explicit PlaceholderNode(const juce::String& typeId, const juce::String& reason = {}, const juce::String& pluginName = {});
     const juce::String& reason() const noexcept { return why; } // why the plugin could not be loaded
+    const juce::String& pluginName() const noexcept { return name; } // from the known list; empty if not in it
     juce::String getTypeId() const override { return id; }
     bool isPlaceholder() const noexcept { return true; }
     juce::ValueTree getStateTree() override; // exactly what setStateTree() received (invalid tree if none)
@@ -15,6 +16,6 @@ public:
 protected:
     void processNode(juce::AudioBuffer<float>&) override {}
 private:
-    juce::String id, why; juce::ValueTree state;
+    juce::String id, why, name; juce::ValueTree state;
 };
 }

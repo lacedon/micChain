@@ -2,6 +2,7 @@
 #include <functional>
 #include "NodeBase.h"
 #include "NodeRegistry.h"
+#include "PluginLoadGuard.h"
 
 namespace micchain
 {
@@ -25,9 +26,12 @@ public:
     // Forwards to the plugin and calls setLatencySamples(plugin->getLatencySamples()) so Chain::totalLatencySamples() sees it.
     void prepareToPlay(double sr, int maxBlock) override;
     void releaseResources() override;
+    void setLoadGuard(PluginLoadGuard* g) { guard = g; } // told while the plugin's own load code runs
 protected:
     void processNode(juce::AudioBuffer<float>&) override;
 private:
+    void preparePlugin(double sr, int maxBlock);
+    PluginLoadGuard* guard = nullptr;
     std::unique_ptr<juce::AudioPluginInstance> instance;
     juce::PluginDescription desc;
     juce::AudioBuffer<float> scratch;
@@ -39,6 +43,7 @@ private:
 // Audio effects only: no instruments, at least one input channel.
 inline bool isUsableEffect(const juce::PluginDescription& d) { return !d.isInstrument && d.numInputChannels > 0; }
 
-// Standard registry fallback: known plugin id (in `list`) -> PluginNode; creation failure or unknown id -> PlaceholderNode.
-NodeRegistry::Fallback makePluginFallback(juce::KnownPluginList& list, juce::AudioPluginFormatManager& formats);
+// Standard registry fallback: known plugin id (in `list`) -> PluginNode; creation failure, unknown id or an id `guard` skips
+// -> PlaceholderNode. The guard must outlive the nodes.
+NodeRegistry::Fallback makePluginFallback(juce::KnownPluginList& list, juce::AudioPluginFormatManager& formats, PluginLoadGuard* guard = nullptr);
 }

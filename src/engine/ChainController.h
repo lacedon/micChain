@@ -29,6 +29,7 @@ public:
     std::function<void()> beforeChange; // called after the new chain is published, before the change notification (old nodes still alive); lets UI drop editors of old plugin instances
     bool isKnownType(const juce::String& typeId) const { return registry.has(typeId); }
     void loadDefault();                   // gain, gate, eq, compressor, limiter; fresh ids
+    void reload();                        // re-creates every node, keeping ids, state and bypass
 
     int size() const;
     EntryId entryId(int index) const;     // invalidId if out of range

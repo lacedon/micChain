@@ -83,6 +83,12 @@ void ChainController::loadDefault()
     rebuild(hold, std::move(wanted));
 }
 
+void ChainController::reload()
+{
+    const Engine::GarbageHold hold(engine);
+    rebuild(hold, entries);
+}
+
 int ChainController::loadEntries(const std::vector<EntrySpec>& specs)
 {
     const Engine::GarbageHold hold(engine); // listeners may run a message loop (plugin editors do), and with it collectGarbage()

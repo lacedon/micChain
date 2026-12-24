@@ -1,4 +1,5 @@
 #include "ui/Inspector.h"
+#include "engine/PluginLoadGuard.h"
 namespace micchain
 {
 void body::drawTitle(juce::Graphics& g, const juce::String& name)
@@ -90,6 +91,7 @@ Inspector::Inspector()
                   "MicChain sends the processed mic to it.\n"
                   "In Zoom, Teams or OBS, pick \"BlackHole 2ch\" as the microphone.");
     bhButton.onClick = [this] { if (openUrl) openUrl(blackHoleUrl); };
+    retry.onClick = [this] { if (onRetry) onRetry(); };
 }
 Inspector::~Inspector() { if (controller) controller->removeChangeListener(this); }
 
@@ -227,7 +229,10 @@ void Inspector::showMissing(const juce::String& tileName, const juce::String& re
     titleName = tileName;
     lines.push_back({ "This plugin could not be loaded.", true, std::nullopt });
     if (reason.isNotEmpty()) lines.push_back({ reason, false, juce::Colour(theme::danger) });
-    lines.push_back({ "Reinstall the plugin, or remove this node. Its saved state is kept.", false, std::nullopt });
+    const juce::String advice = reason == skippedReason ? "Click Try again to load it" : "Reinstall the plugin";
+    lines.push_back({ advice + ", or remove this node. Its saved state is kept.", false, std::nullopt });
+    addAndMakeVisible(retry);
+    resized();
 }
 
 juce::String Inspector::messageText() const
@@ -276,6 +281,7 @@ void Inspector::paint(juce::Graphics& g)
         y += body::rowH;
     }
     if (mode == Mode::output && bhButton.isVisible() && bhButton.hasShadow()) theme::drawShadow(g, bhButton.getBounds().toFloat(), theme::ctaShadow());
+    if (retry.getParentComponent() == this && retry.hasShadow()) theme::drawShadow(g, retry.getBounds().toFloat(), theme::ctaShadow());
     if (mode == Mode::output && separatorY >= 0)
     {
         g.setColour(juce::Colour(theme::current().ink).withAlpha(0.25f));
@@ -287,6 +293,7 @@ void Inspector::resized()
 {
     using namespace body;
     const int ctlW = juce::jmax(0, getWidth() - controlX - pad);
+    if (retry.getParentComponent() == this) retry.setBounds(pad, firstRowY + (int) lines.size() * rowH + rowGap, 172, 23); // below the text
     // One row: label in the label column, control in the control column (dropdowns are 18 px, centred in the 20 px row).
     auto place = [&](juce::Label& label, juce::Component& c, int y)
     {

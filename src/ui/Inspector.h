@@ -75,6 +75,8 @@ public:
     // External plugin screen (§4.3) and missing plugin screen (§4.7): title + painted text lines.
     void showPluginMessage(const juce::String& pluginName);
     void showMissing(const juce::String& tileName, const juce::String& reason); // tileName = "Missing: <plugin name>"
+    AccentButton& retryButton() { return retry; }
+    std::function<void()> onRetry;
     juce::String messageText() const;            // the painted lines joined by "\n", empty otherwise
 
     void setRegistry(const NodeRegistry* r) { registry = r; } // optional: display names for the title
@@ -119,6 +121,7 @@ private:
     juce::StringArray sinkUids, monitorUids;
     theme::HelpIcon chHelp, bufHelp, monHelp, bhHelp;
     AccentButton bhButton { "Install BlackHole" };
+    AccentButton retry { "Try again" }; // missing plugin screen only
     int separatorY = -1;
     juce::Viewport vp;
     juce::Component panel;

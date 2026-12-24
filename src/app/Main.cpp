@@ -35,8 +35,9 @@ public:
         formats.addFormat(new juce::VST3PluginFormat());
         micchain::loadKnownPlugins(knownPlugins, pluginsFile());
         registry = micchain::NodeRegistry::builtIn(); // copy: the shared built-in registry stays plugin-free
-        registry.setFallback(micchain::makePluginFallback(knownPlugins, formats));
+        registry.setFallback(micchain::makePluginFallback(knownPlugins, formats, &loadGuard));
         window = std::make_unique<MainWindow>(controller, registry, store, knownPlugins, scanner, pluginsFile());
+        window->onRetryPlugin([this](const juce::String& typeId) { loadGuard.allow(typeId); });
         window->setLevelMeters(&engine.inputMeter(), &engine.outputMeter());
         statusText = "Starting...";
         setupUpdates();
@@ -48,6 +49,7 @@ public:
         tray = std::make_unique<micchain::mac::StatusItem>([this] { return trayState(); },
                                                            [this](int id, juce::String preset) { onTrayChoice(id, preset); });
         startTimerHz(10);
+        reportUnfinishedLoad();
     }
     void shutdown() override
     {
@@ -114,6 +116,17 @@ private:
         void darkModeSettingChanged() override { if (onChange) onChange(); }
         std::function<void()> onChange;
     };
+
+    void reportUnfinishedLoad()
+    {
+        auto names = loadGuard.unreported();
+        if (names.isEmpty()) return;
+        for (auto& name : names)
+            for (auto& d : knownPlugins.getTypes())
+                if ("plugin:" + d.createIdentifierString() == name) { name = d.name; break; }
+        window->reportUnfinishedLoad(names);
+        loadGuard.reported();
+    }
 
     juce::File pluginsFile() const { return store.currentFile().getParentDirectory().getChildFile("plugins.xml"); }
     micchain::TrayState trayState()
@@ -453,6 +466,7 @@ private:
     std::unique_ptr<micchain::AppMenu> appMenu;
     DarkModeListener darkModeListener;
     JUCE_DECLARE_WEAK_REFERENCEABLE(MicChainApp)
+    micchain::PluginLoadGuard loadGuard { store.currentFile().getParentDirectory() }; // before engine: outlives the nodes
     micchain::Engine engine;
     juce::AudioPluginFormatManager formats;
     juce::KnownPluginList knownPlugins;

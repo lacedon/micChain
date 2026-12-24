@@ -155,7 +155,7 @@ Command-line tools (in `build/micchain_<name>_artefacts/`):
 - **No sound in Zoom/OBS:** the output in MicChain must be BlackHole 2ch, and the app's microphone must also be BlackHole 2ch. Check that Listening isn't Off, and **Processing is on** is checked (unchecked passes the raw mic).
 - **Orange mic indicator all the time:** set Listening to **Off** or **Auto**.
 - **Crackles or dropouts:** switch the buffer to 128. Heavy plugins also add latency and CPU.
-- **A plugin is missing:** its tile becomes a "Missing: …" placeholder. Reinstall the plugin and the node can be replaced. The chain still loads.
+- **A plugin is missing:** its tile becomes a "Missing: …" placeholder. Reinstall the plugin and the node can be replaced. The chain still loads. A plugin that was loading when MicChain closed (for example, it crashed) is skipped from the next launch on; select its tile and click **Try again** to load it with its saved state. If it has no tile (it was being added), add it again from **+ Add Chain** first.
 - **Mic permission asked again after reinstall/update:** the app is ad-hoc signed, not with an Apple Developer ID, so macOS may ask again. Allow it, or reset with `tccutil reset Microphone com.lacedon.micchain.app`.
 - **Launch at login failed**, or **MicChain still opens at login with the option off:** an entry of an older version may be left. Remove MicChain in System Settings → General → Login Items, then set the option again.
 - **Bluetooth devices** add their own latency; the picker marks them.

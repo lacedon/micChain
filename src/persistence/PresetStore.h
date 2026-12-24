@@ -3,6 +3,9 @@
 
 namespace micchain
 {
+// f ends up holding all of `data`, flushed to disk, or is left as it was. Creates the folder. Never waits to retry.
+bool writeWhole(const juce::File& f, const void* data, size_t size);
+
 class PresetStore
 {
 public:

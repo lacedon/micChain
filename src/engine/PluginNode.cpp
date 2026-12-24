@@ -2,6 +2,17 @@
 #include "PlaceholderNode.h"
 namespace micchain
 {
+namespace
+{
+// Not RAII on purpose: if the plugin throws, the marker stays and the next launch skips it.
+template <typename Load> void guarded(PluginLoadGuard* guard, const juce::String& typeId, Load&& load)
+{
+    if (guard != nullptr) guard->begin(typeId);
+    load();
+    if (guard != nullptr) guard->end();
+}
+}
+
 PluginNode::PluginNode(std::unique_ptr<juce::AudioPluginInstance> p, const juce::PluginDescription& d)
     : NodeBase({}), instance(std::move(p)), desc(d) {}
 
@@ -59,11 +70,13 @@ bool PluginNode::setStateTree(const juce::ValueTree& t)
     juce::MemoryBlock mb;
     const auto s = t["state"].toString();
     if (s.isNotEmpty() && !mb.fromBase64Encoding(s)) return false;
-    if (mb.getSize() > 0) instance->setStateInformation(mb.getData(), (int) mb.getSize());
+    if (mb.getSize() > 0) guarded(guard, getTypeId(), [&] { instance->setStateInformation(mb.getData(), (int) mb.getSize()); });
     return true;
 }
 
-void PluginNode::prepareToPlay(double sr, int block)
+void PluginNode::prepareToPlay(double sr, int block) { guarded(guard, getTypeId(), [&] { preparePlugin(sr, block); }); }
+
+void PluginNode::preparePlugin(double sr, int block)
 {
     ready = false; // processNode passes audio through unless everything below checks out
     maxBlock = block;
@@ -108,20 +121,25 @@ void PluginNode::processNode(juce::AudioBuffer<float>& b)
     }
 }
 
-NodeRegistry::Fallback makePluginFallback(juce::KnownPluginList& list, juce::AudioPluginFormatManager& formats)
+NodeRegistry::Fallback makePluginFallback(juce::KnownPluginList& list, juce::AudioPluginFormatManager& formats, PluginLoadGuard* guard)
 {
-    return [&list, &formats](const juce::String& typeId) -> std::unique_ptr<NodeBase>
+    return [&list, &formats, guard](const juce::String& typeId) -> std::unique_ptr<NodeBase>
     {
         if (!typeId.startsWith("plugin:")) return nullptr;
         const auto ident = typeId.fromFirstOccurrenceOf("plugin:", false, false);
-        juce::String err = "Plugin not found";
+        juce::String err = "Plugin not found", name;
         for (auto& d : list.getTypes())
             if (d.createIdentifierString() == ident)
             {
-                if (auto n = PluginNode::create(d, formats, err)) return n;
+                name = d.name;
+                if (guard != nullptr && guard->isSkipped(typeId)) break;
+                std::unique_ptr<PluginNode> n;
+                guarded(guard, typeId, [&] { n = PluginNode::create(d, formats, err); });
+                if (n != nullptr) { n->setLoadGuard(guard); return n; }
                 break;
             }
-        return std::make_unique<PlaceholderNode>(typeId, err);
+        if (guard != nullptr && guard->isSkipped(typeId)) err = skippedReason;
+        return std::make_unique<PlaceholderNode>(typeId, err, name);
     };
 }
 }
