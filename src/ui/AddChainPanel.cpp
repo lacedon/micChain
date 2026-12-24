@@ -1,5 +1,6 @@
 #include "ui/AddChainPanel.h"
 #include "ui/Inspector.h"
+#include "engine/PluginScanner.h"
 
 namespace micchain
 {
@@ -64,7 +65,7 @@ void AddChainPanel::GroupButton::paintButton(juce::Graphics& g, bool over, bool)
 
 AddChainPanel::AddChainPanel(const NodeRegistry& r, const juce::KnownPluginList& k) : registry(r), plugins(k)
 {
-    for (auto* l : { &heading, &noPlugins })
+    for (auto* l : { &heading, &noPlugins, &result })
     {
         l->setBorderSize({});
         l->setJustificationType(juce::Justification::centredLeft);
@@ -73,6 +74,9 @@ AddChainPanel::AddChainPanel(const NodeRegistry& r, const juce::KnownPluginList&
     heading.setFont(theme::font(theme::fontLabel, true));
     heading.setText("Plugins", juce::dontSendNotification);
     heading.setVisible(true);
+    result.setFont(theme::font(theme::fontLabel));
+    result.setJustificationType(juce::Justification::topLeft);
+    result.setMinimumHorizontalScale(1.f);
     help.setTip(pluginsHelpText());
     content.addAndMakeVisible(help);
     noPlugins.setFont(theme::font(theme::fontBody));
@@ -116,6 +120,17 @@ void AddChainPanel::refresh()
         for (auto& e : grp.entries) entries.push_back(add(e.label, e.typeId));
     }
     noPlugins.setVisible(groups.empty());
+    if (!scanning) // the scan thread writes the blacklist, and JUCE does not lock it
+    {
+        juce::StringArray lines;
+        if (status.isNotEmpty()) lines.add(status);
+        if (const auto& failed = plugins.getBlacklistedFiles(); !failed.isEmpty())
+        {
+            lines.add("Failed to scan (scan again to retry):");
+            for (auto& id : failed) lines.add(failedPluginName(id));
+        }
+        result.setText(lines.joinIntoString("\n"), juce::dontSendNotification);
+    }
     if (!scanning) scan.setButtonText(groups.empty() ? "Scan Plugins" : "Rescan");
     resized();
 }
@@ -125,7 +140,7 @@ void AddChainPanel::setScanStatus(bool isScanning, const juce::String& text)
     scanning = isScanning;
     scan.setEnabled(!scanning);
     if (scanning) scan.setButtonText(text);
-    else { scan.setTooltip(text); refresh(); }
+    else { status = text; scan.setTooltip(text); refresh(); }
     resized();
 }
 
@@ -164,6 +179,13 @@ void AddChainPanel::resized()
     {
         const int w = scanning ? juce::jmax(64, (int) juce::GlyphArrangement::getStringWidth(bold, scan.getButtonText()) + 16) : 64;
         scan.setBounds(help.getRight() + 6, heading.getY() - 1, w, 18);
+    }
+    result.setVisible(!scanning && result.getText().isNotEmpty());
+    if (result.isVisible())
+    {
+        const int h = 16 * juce::StringArray::fromLines(result.getText()).size();
+        result.setBounds(body::pad, y, getWidth() - 2 * body::pad, h);
+        y += h + 8;
     }
     const auto regular = theme::font(theme::fontBody);
     for (auto& [btn, entries] : groups)

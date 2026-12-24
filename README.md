@@ -97,7 +97,7 @@ When a newer release exists, an **update** link appears next to the version in t
 
 ### Plugins
 
-Press **Scan Plugins** once (in **+ Add Chain**). Found AU/VST3 effects appear under **Plugins** there. Plugin state is saved with the chain.
+Press **Scan Plugins** once (in **+ Add Chain**). Found AU/VST3 effects appear under **Plugins** there. Plugin state is saved with the chain. Plugins that fail to scan are listed there by name. After fixing the cause (activate, update or reinstall the plugin), press **Rescan** to try them again.
 
 ## How it works
 

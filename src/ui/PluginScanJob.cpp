@@ -25,16 +25,17 @@ bool PluginScanJob::start()
     worker = std::thread([this, a = alive]
     {
         auto failed = std::make_shared<juce::StringArray>();
-        scanner.scan(list, *failed, [this] { return cancel.load(); }, [this, a](int d, int t)
+        const bool ran = scanner.scan(list, *failed, [this] { return cancel.load(); }, [this, a](int d, int t)
         {
             juce::MessageManager::callAsync([this, a, d, t] { if (*a && scanning) setStatus(juce::String::fromUTF8("Scanning\xe2\x80\xa6 ") + juce::String(d) + "/" + juce::String(t)); });
         });
         if (cancel) return;
-        juce::MessageManager::callAsync([this, a, failed]
+        juce::MessageManager::callAsync([this, a, failed, ran]
         {
             if (!*a) return;
-            saveKnownPlugins(list, file);
             scanning = false;
+            if (!ran) { setStatus("The plugin scanner could not start. Reinstall MicChain, then scan again."); return; }
+            saveKnownPlugins(list, file);
             setStatus("Found " + juce::String(list.getNumTypes()) + " plugins, " + juce::String(failed->size()) + " failed");
         });
     });

@@ -128,6 +128,40 @@ TEST_CASE("AddChainPanel: Scan button is an accent CTA (fill, no border); disabl
     CHECK(std::abs(head.getCentreY() - (boundsIn(p, scan).getCentreY())) <= 1);
 }
 
+TEST_CASE("AddChainPanel: the scan result and the names of failed plugins are visible, hidden while scanning", "[ui][addchain]")
+{
+    ContentRig f;
+    f.addPlugin("AUFilter", "Apple");
+    AddChainPanel p(f.r, f.known);
+    p.setSize(506, 440); // the minimum window's body with the warning band shown
+    auto& result = p.scanResult();
+    CHECK_FALSE(result.isVisible());
+    const int groupY = p.groupButton("Apple")->getY();
+
+    f.known.addToBlacklist("/x/Acme Verb.vst3");
+    p.refresh();
+    CHECK(result.isVisible());
+    CHECK(result.getText() == "Failed to scan (scan again to retry):\nAcme Verb");
+    CHECK(p.groupButton("Apple")->getY() >= result.getBottom());
+
+    p.setScanStatus(true, "Scanning 1/2");
+    CHECK_FALSE(result.isVisible());
+    CHECK(p.groupButton("Apple")->getY() == groupY);
+
+    p.setScanStatus(false, "Found 1 plugins, 1 failed");
+    CHECK(result.getText() == "Found 1 plugins, 1 failed\nFailed to scan (scan again to retry):\nAcme Verb");
+
+    f.known.clearBlacklistedFiles();
+    p.setScanStatus(false, "Found 1 plugins, 0 failed");
+    CHECK(result.getText() == "Found 1 plugins, 0 failed");
+
+    // the longest fixed line is shown whole at the minimum width, clear of the scrollbar
+    const juce::String noHelper = "The plugin scanner could not start. Reinstall MicChain, then scan again.";
+    p.setScanStatus(false, noHelper);
+    CHECK(juce::GlyphArrangement::getStringWidth(result.getFont(), noHelper) <= (float) result.getWidth());
+    CHECK(result.getRight() <= 506 - 8);
+}
+
 TEST_CASE("Add Chain screen: an item appends to the end of the chain, selects the new tile and shows its screen", "[ui][addchain]")
 {
     ContentRig f;

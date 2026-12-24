@@ -50,16 +50,33 @@ TEST_CASE("crash and timeout go to failed and the blacklist, others still scan",
     REQUIRE_FALSE(f.list.getBlacklistedFiles().contains("good"));
 }
 
-TEST_CASE("blacklisted ids are skipped on the next scan", "[plugin][scanner]")
+TEST_CASE("a failed plugin is tried again on the next scan and leaves the blacklist when it succeeds", "[plugin][scanner]")
 {
-    Fx f({"good", "crash"}, [](const juce::String& id) {
-        return id == "crash" ? ScanResult{ScanResult::Status::Crashed, {}} : ok(id); });
+    bool fixed = false;
+    Fx f({"good", "bad"}, [&fixed](const juce::String& id) {
+        return id == "bad" && !fixed ? ScanResult{ScanResult::Status::TimedOut, {}} : ok(id); });
     f.scanner.scan(f.list, f.failed, [] { return false; });
-    REQUIRE(f.ran.size() == 2);
+    REQUIRE(f.list.getBlacklistedFiles() == juce::StringArray{"bad"});
     f.ran.clear(); f.failed.clear();
     f.scanner.scan(f.list, f.failed, [] { return false; });
-    REQUIRE(std::find(f.ran.begin(), f.ran.end(), "crash") == f.ran.end());
-    REQUIRE(f.failed.isEmpty());
+    CHECK(f.ran.size() == 2);
+    CHECK(f.failed == juce::StringArray{"bad"}); // still failing: counted again
+    fixed = true; f.failed.clear();
+    f.scanner.scan(f.list, f.failed, [] { return false; });
+    CHECK(f.failed.isEmpty());
+    CHECK(f.list.getBlacklistedFiles().isEmpty());
+    CHECK(f.list.getNumTypes() == 2);
+}
+
+TEST_CASE("a finished scan forgets failures of plugins that are gone; a cancelled one keeps them", "[plugin][scanner]")
+{
+    Fx f({"a", "b"}, ok);
+    f.list.addToBlacklist("uninstalled");
+    int polls = 0;
+    f.scanner.scan(f.list, f.failed, [&] { return ++polls > 2; });
+    CHECK(f.list.getBlacklistedFiles() == juce::StringArray{"uninstalled"});
+    f.scanner.scan(f.list, f.failed, [] { return false; });
+    CHECK(f.list.getBlacklistedFiles().isEmpty());
 }
 
 TEST_CASE("cancel stops the scan early", "[plugin][scanner]")
@@ -87,6 +104,22 @@ TEST_CASE("KnownPluginList save/load round-trips incl. blacklist", "[plugin][sca
     f.deleteFile();
     juce::KnownPluginList c;
     REQUIRE_FALSE(loadKnownPlugins(c, f)); // missing file
+}
+
+TEST_CASE("a failed save leaves the saved plugin list as it was", "[plugin][scanner]")
+{
+    juce::TemporaryFile xml(".xml");
+    juce::KnownPluginList a;
+    a.addType(desc("x", "Foo"));
+    REQUIRE(saveKnownPlugins(a, xml.getFile()));
+    const auto before = xml.getFile().loadFileAsString();
+    // a non-empty folder where the temp file goes: the new content cannot be written
+    const auto tmp = xml.getFile().getSiblingFile(xml.getFile().getFileName() + ".tmp");
+    REQUIRE(tmp.getChildFile("x").create().wasOk());
+    a.addToBlacklist("bad");
+    CHECK_FALSE(saveKnownPlugins(a, xml.getFile()));
+    CHECK(xml.getFile().loadFileAsString() == before);
+    tmp.deleteRecursively();
 }
 
 TEST_CASE("real helper scans a built-in Apple AU", "[plugin][scanner][integration]")
@@ -122,7 +155,7 @@ TEST_CASE("full real scan timing", "[.scan]") // manual: micchain_tests "[.scan]
 TEST_CASE("cancel kills a hanging helper promptly and does not blacklist it", "[plugin][scanner]")
 {
     juce::TemporaryFile sh(".sh");
-    sh.getFile().replaceWithText("#!/bin/sh\nsleep 30\n", false, false, "\n");
+    sh.getFile().replaceWithText("#!/bin/sh\n[ $# -eq 0 ] && exit 2\nsleep 30\n", false, false, "\n");
     sh.getFile().setExecutePermission(true);
     PluginScanner s(sh.getFile(), 30000);
     s.setCandidateProvider([] { return std::vector<ScanCandidate>{ { "AudioUnit", "x" } }; });
@@ -132,4 +165,28 @@ TEST_CASE("cancel kills a hanging helper promptly and does not blacklist it", "[
     CHECK(juce::Time::getMillisecondCounter() - t0 < 5000);
     CHECK(failed.isEmpty());
     CHECK(l.getBlacklistedFiles().isEmpty());
+}
+
+TEST_CASE("a helper that cannot run fails the scan as a whole: nothing is tried, nothing is blacklisted", "[plugin][scanner]")
+{
+    juce::TemporaryFile sh(".sh");
+    sh.getFile().replaceWithText("#!/bin/sh\nkill -9 $$\n", false, false, "\n");
+    sh.getFile().setExecutePermission(true);
+    for (auto& exe : { juce::File("/nonexistent"), sh.getFile() })
+    {
+        PluginScanner s(exe, 5000);
+        s.setCandidateProvider([] { return std::vector<ScanCandidate>{ { "AudioUnit", "x" }, { "AudioUnit", "y" } }; });
+        juce::KnownPluginList l; juce::StringArray failed;
+        l.addToBlacklist("old");
+        CHECK_FALSE(s.scan(l, failed, [] { return false; }));
+        CHECK(failed.isEmpty());
+        CHECK(l.getBlacklistedFiles() == juce::StringArray{"old"});
+    }
+}
+
+TEST_CASE("failedPluginName: bundle name for a path, the id when macOS does not know the Audio Unit", "[plugin][scanner]")
+{
+    CHECK(failedPluginName("/Library/Audio/Plug-Ins/VST3/Acme Verb.vst3") == "Acme Verb");
+    CHECK(failedPluginName("AudioUnit:Effects/aufx,filt,appl") == "AUFilter");
+    CHECK(failedPluginName("AudioUnit:Effects/aufx,nope,Nope") == "AudioUnit:Effects/aufx,nope,Nope");
 }
