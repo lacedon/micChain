@@ -39,6 +39,7 @@ void Engine::prepare(double sampleRate, int block)
     rawStep = 1.f / (float) std::max(1, (int) std::lround(0.01 * sr));
     monSmooth.reset(sr, 0.02);
     monSmooth.setCurrentAndTargetValue(monGain.load());
+    const GarbageHold hold(*this); // a node's prepareToPlay() may run a message loop that replaces and collects its chain
     for (Chain* c : { current, fading, pending.load() })
         if (c != nullptr) c->prepare(sr, maxBlock);
 }

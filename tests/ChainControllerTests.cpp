@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <cmath>
+#include <utility>
 #include "ChainHarness.h"
 #include "engine/ChainController.h"
 #include "nodes/BuiltInNodes.h"
@@ -333,4 +334,85 @@ TEST_CASE("controller: a chain edit made while an old node is destroyed is not o
     SECTION("move of a node the nested edit removed") { nested([&] { f.c.remove(b); }); CHECK_FALSE(f.c.move(b, 1)); CHECK(f.ids() == V { "dying" }); }
     SECTION("remove of a node the nested edit removed") { nested([&] { f.c.remove(b); }); CHECK_FALSE(f.c.remove(b)); CHECK(f.ids() == V { "dying" }); }
     onDie = nullptr; // the chain's last nodes die with the fixture
+}
+
+TEST_CASE("controller: after an edit made while a node is created, restored or prepared, the entries are the published chain")
+{
+    // Stands for a plugin that runs a message loop inside each of these calls.
+    struct Busy : test::GainNode
+    {
+        std::function<void(const juce::String&)>& hook;
+        explicit Busy(std::function<void(const juce::String&)>& h) : GainNode(1.f), hook(h) { hook("create"); }
+        bool setStateTree(const juce::ValueTree& t) override { hook("state"); return GainNode::setStateTree(t); }
+        void prepareToPlay(double, int) override { hook("prepare"); }
+    };
+    std::function<void(const juce::String&)> hook = [](const juce::String&) {};
+    Fix f;
+    f.r.registerNode("busy", "busy", [&] { return std::make_unique<Busy>(hook); });
+    const auto busy = f.c.insert(0, "busy");
+    const auto g = f.c.insert(1, "gain");
+    const bool running = GENERATE(false, true);
+    if (running) f.rig.blocks(12);
+    const juce::String stage = GENERATE("create", "state", "prepare");
+    CAPTURE(running, stage);
+    bool fired = false;
+    hook = [&](const juce::String& at)
+    {
+        if (at != stage || std::exchange(fired, true)) return;
+        const auto t = f.c.insert(0, "gate");
+        if (f.c.indexOf(g) >= 0) f.c.move(g, 0);
+        CHECK(f.c.liveNode(t) != nullptr);
+        if (running) f.rig.blocks(12);
+        f.rig.e.collectGarbage(); // the app's timer
+    };
+    SECTION("insert") { f.c.insert(0, "gain"); CHECK(f.ids() == V { "gain", "busy", "gain" }); }
+    SECTION("remove") { f.c.remove(g); CHECK(f.ids() == V { "busy" }); f.c.insert(1, "gain"); }
+    SECTION("move") { f.c.move(busy, 1); CHECK(f.ids() == V { "gain", "busy" }); }
+    SECTION("loadEntries")
+    {
+        auto st = f.c.liveNode(busy)->getStateTree();
+        f.c.loadEntries({ { "busy", false, st }, { "gain", false, {} } });
+        CHECK(f.ids() == V { "busy", "gain" });
+    }
+    REQUIRE(fired);
+    int n = 0; // set the gains through the entries and hear them: the entries' nodes are the ones that process audio
+    for (int i = 0; i < f.c.size(); ++i)
+        if (f.c.typeId(i) == "gain") { Fix::setGainDb(f.c.liveNode(f.c.entryId(i)), 6.f); ++n; }
+    f.rig.blocks(60);
+    CHECK(f.rig.out1.back() == Catch::Approx(std::pow(10.f, 6.f * n / 20.f)).margin(0.03));
+    f.rig.e.collectGarbage();
+    for (int i = 0; i < f.c.size(); ++i) CHECK_FALSE(f.c.liveNode(f.c.entryId(i))->isBypassed()); // reads freed memory without the fix
+}
+
+TEST_CASE("controller: an edit made in beforeChange is kept")
+{
+    Fix f;
+    const auto g = f.c.insert(0, "gain");
+    bool once = false;
+    f.c.beforeChange = [&] { if (!std::exchange(once, true)) { f.c.insert(0, "gate"); f.rig.e.collectGarbage(); } };
+    f.c.insert(1, "eq");
+    CHECK(f.ids() == V { "gate", "gain", "eq" });
+    Fix::setGainDb(f.c.liveNode(g), 6.f);
+    f.rig.blocks(60);
+    CHECK(f.rig.out1.back() == Catch::Approx(std::pow(10.f, 6.f / 20.f)).margin(0.02));
+}
+
+TEST_CASE("engine: a chain replaced while it is being prepared again outlives that prepare")
+{
+    struct Busy : test::GainNode
+    {
+        std::function<void()>& hook; bool& dead;
+        Busy(std::function<void()>& h, bool& d) : GainNode(1.f), hook(h), dead(d) {}
+        ~Busy() override { dead = true; }
+        void prepareToPlay(double, int) override { if (auto h = std::exchange(hook, nullptr)) h(); }
+    };
+    Rig rig { 1.f };
+    std::function<void()> hook; bool dead = false, diedInside = false;
+    std::vector<std::unique_ptr<NodeBase>> v; v.push_back(std::make_unique<Busy>(hook, dead));
+    rig.e.publishChain(std::make_unique<Chain>(std::move(v)));
+    hook = [&] { rig.e.publishChain(gains({ 2.f })); rig.e.collectGarbage(); diedInside = dead; };
+    rig.e.prepare(kSr, kBlock);
+    CHECK_FALSE(diedInside);
+    rig.e.collectGarbage();
+    CHECK(dead);
 }
