@@ -8,7 +8,7 @@ Latency target: under 10 ms from mic in to virtual device out at a 64-sample buf
 
 ## Features
 
-- **Built-in nodes:** Gain (±24 dB, phase invert), Noise Gate, 6-band parametric EQ with a draggable curve editor, Compressor, Limiter (soft-clip ceiling, optional 0–3 ms lookahead), De-esser. Add the De-esser only if "s" sounds are harsh: start around 5–8 kHz and drag it above the Limiter. Range is the cut at the centre frequency, so a whole "s" gets softer by less than that.
+- **Built-in nodes:** Gain (±24 dB, phase invert), Noise Gate, 6-band parametric EQ with a draggable curve editor, Compressor, Limiter (soft-clip ceiling, optional 0–3 ms lookahead), De-esser, Pitch Shift. Add the De-esser only if "s" sounds are harsh: start around 5–8 kHz and drag it above the Limiter. Range is the cut at the centre frequency, so a whole "s" gets softer by less than that. Pitch Shift lowers the voice by up to 3 semitones; start at -1 to -2. Keep Formant at 0 for a natural sound, or try -1. It adds 10 ms, so the latency readout may turn red. Put it after the Noise Gate and above the EQ.
 - **Plugin hosting:** AU and VST3 effects. Plugin scanning runs in a separate helper process, so a crashing plugin can't take the app down.
 - **Visual chain** in a sidebar: drag tiles by their handle to reorder, **+ Add Chain** to append a node, the trash icon to remove. Every tile has in/out meters, and gate/compressor/limiter/de-esser show gain reduction.
 - **Per-node bypass.** A bypassed node also stops adding its latency.
@@ -125,7 +125,7 @@ Press **Scan Plugins** once (in **+ Add Chain**). Found AU/VST3 effects appear u
 | Input buffer | 1.33 ms | 2.67 ms |
 | Output buffer | 1.33 ms | 2.67 ms |
 | Device latency + safety offsets (typical USB mic) | ~1–3 ms | ~1–3 ms |
-| Built-in nodes | 0 ms (Limiter lookahead adds 0–3 ms if enabled) | same |
+| Built-in nodes | 0 ms (Limiter lookahead adds 0–3 ms if enabled, Pitch Shift adds 10 ms when used) | same |
 | Hosted plugins | whatever each reports | same |
 | **Total** | **~4–6 ms** | **~6–9 ms** |
 

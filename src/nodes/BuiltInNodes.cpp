@@ -5,6 +5,7 @@
 #include "GainNode.h"
 #include "GateNode.h"
 #include "LimiterNode.h"
+#include "PitchNode.h"
 namespace micchain
 {
 void registerBuiltInNodes(NodeRegistry& r)
@@ -15,6 +16,7 @@ void registerBuiltInNodes(NodeRegistry& r)
     r.registerNode("limiter", "Limiter", [] { return std::make_unique<LimiterNode>(); });
     r.registerNode("eq", "EQ", [] { return std::make_unique<EqNode>(); });
     r.registerNode("deesser", "De-esser", [] { return std::make_unique<DeEsserNode>(); });
+    r.registerNode("pitch", "Pitch Shift", [] { return std::make_unique<PitchNode>(); });
 }
 }
 namespace micchain

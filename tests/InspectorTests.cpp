@@ -103,6 +103,23 @@ TEST_CASE("Inspector: de-esser shows frequency, threshold and range sliders")
     CHECK(ins.eqEditor() == nullptr);
 }
 
+TEST_CASE("Inspector: pitch shift shows pitch and formant sliders")
+{
+    Fix f; f.c.insert(0, "pitch");
+    REQUIRE(f.c.size() == 1);
+    Inspector ins; ins.setSize(400, 400);
+    ins.setNode(f.c.liveNode(f.c.entryId(0)));
+    for (auto id : { "pitch", "formant" })
+    {
+        auto* slider = as<juce::Slider>(ins.control(id));
+        REQUIRE(slider != nullptr);
+        CHECK(slider->getMinimum() == Approx(-3.0));
+        CHECK(slider->getMaximum() == Approx(0.0));
+        CHECK(slider->getInterval() == Approx(0.1));
+    }
+    CHECK(ins.eqEditor() == nullptr);
+}
+
 TEST_CASE("Inspector: EQ node shows an EqCurveEditor above the generic controls")
 {
     Fix f; f.c.insert(0, "eq"); f.c.insert(1, "gain");

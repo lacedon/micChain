@@ -25,7 +25,7 @@ Real-time mic processor for macOS, inspired by Audio Hijack. The mic signal goes
 | Input buffer | 1.33 ms | 2.67 ms |
 | Output buffer | 1.33 ms | 2.67 ms |
 | Device latency + safety offsets (USB mic, typical) | ~1–3 ms | ~1–3 ms |
-| Built-in nodes | 0 ms (limiter lookahead adds 0–3 ms if enabled) | 0 ms |
+| Built-in nodes | 0 ms (limiter lookahead adds 0–3 ms if enabled, Pitch Shift adds 10 ms when used) | 0 ms |
 | Hosted plugins | whatever each plugin reports | — |
 | **Total** | **~4–6 ms** | **~6–9 ms** |
 
@@ -75,6 +75,7 @@ Every node is a `juce::AudioProcessor`, so built-in nodes and hosted plugins are
 | Compressor | threshold, ratio, knee, attack, release, makeup, peak/RMS | feed-forward, log-domain gain computer; GR meter |
 | Limiter | ceiling, release, lookahead 0–3 ms (default 0) | output is guaranteed ≤ ceiling thanks to a final soft clip; reports latency when lookahead > 0 |
 | De-esser | frequency 4–10 kHz, threshold, range (most the band is cut) | one band-pass (Q 2) is both detector and cut, 4:1, zero latency; only if "s" sounds are harsh; GR meter |
+| Pitch Shift | pitch and formant, each −3…0 semitones | own pitch-synchronous overlap-add for one voice (70–400 Hz); formants move only with Formant; 10 ms latency |
 
 Default chain: Gain → Gate → EQ → Compressor → Limiter.
 
@@ -94,7 +95,7 @@ Default chain: Gain → Gate → EQ → Compressor → Limiter.
 CMakeLists.txt            (JUCE via FetchContent / submodule)
 src/app/                  Main, MainWindow, MenuBar
 src/engine/               Engine, Chain, NodeBase, NodeRegistry, PluginNode, Meter
-src/nodes/                Gain, Gate, Eq, Compressor, Limiter, DeEsser
+src/nodes/                Gain, Gate, Eq, Compressor, Limiter, DeEsser, Pitch
 src/ui/                   NodeCanvas, NodeTile, Inspector, EqCurveEditor, Meters
 src/persistence/          ChainSerializer, PresetStore
 src/platform/mac/         AggregateDevice.mm, DeviceWatcher.mm, LoginItem.mm
