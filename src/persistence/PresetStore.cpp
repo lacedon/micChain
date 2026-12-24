@@ -87,7 +87,7 @@ static juce::File presetFile(const PresetStore& s, const juce::String& name)
     const auto safe = PresetStore::sanitizeName(name);
     return safe.isEmpty() ? juce::File() : s.presetsDir().getChildFile(safe + ".xml");
 }
-bool PresetStore::backupCurrent()
+bool PresetStore::backupCurrent(juce::File* copy)
 {
     const auto current = currentFile();
     const auto keep = [&]
@@ -96,9 +96,16 @@ bool PresetStore::backupCurrent()
         juce::MemoryBlock bytes;
         if (!readWhole(current, bytes)) return false;
         for (auto& old : base.findChildFiles(juce::File::findFiles, false, "current.bad-*.xml"))
-            if (old.hasIdenticalContentTo(current)) return true; // one copy per content, however often it is launched
-        const auto bad = base.getChildFile("current.bad-" + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S") + ".xml");
-        return writeWhole(bad.getNonexistentSibling(), bytes.getData(), bytes.getSize());
+            if (old.hasIdenticalContentTo(current)) // one copy per content, however often it is launched
+            {
+                if (copy != nullptr) *copy = old;
+                return true;
+            }
+        const auto bad = base.getChildFile("current.bad-" + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S") + ".xml")
+                             .getNonexistentSibling();
+        if (!writeWhole(bad, bytes.getData(), bytes.getSize())) return false;
+        if (copy != nullptr) *copy = bad;
+        return true;
     };
     backupPending = !keep();
     return !backupPending;

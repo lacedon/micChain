@@ -55,6 +55,7 @@ public:
     void shutdown() override
     {
         stopTimer();
+        tray.reset(); // first: its menu uses the window, and a plugin closing below can run a message loop
         juce::Desktop::getInstance().removeDarkModeSettingListener(&darkModeListener);
         updates.reset();
         juce::MenuBarModel::setMacMainMenu(nullptr);
@@ -65,8 +66,6 @@ public:
         if (autoSaver != nullptr) autoSaver->flush();
         autoSaver.reset();
         stop();
-        tray.reset();
-        window.reset();
         juce::LookAndFeel::setDefaultLookAndFeel(nullptr); // only an open alert may be left, and it falls back to JUCE's own; detach before freeing it
         lookAndFeel.reset();
     }

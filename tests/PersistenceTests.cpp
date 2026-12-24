@@ -758,8 +758,46 @@ TEST_CASE("restoreCurrent: tells what was not loaded, but not a first launch or 
     CHECK(partial.contains("left out: \"future\"."));
     CHECK_FALSE(partial.contains("default chain"));
     CHECK(launch(savedWith({ "future" }).toXmlString()).contains("default chain"));
+    const auto text = launch(savedWith({ "future2" }).toXmlString()); // names the copy of this file, not of an earlier one
+    juce::Array<juce::File> named;
+    for (auto& bad : badFiles(t)) if (text.contains(bad.getFullPathName())) named.add(bad);
+    REQUIRE(named.size() == 1);
+    CHECK(named[0].hasIdenticalContentTo(s.currentFile()));
+    CHECK(launch(s.currentFile().loadFileAsString()).contains(named[0].getFullPathName())); // the existing copy, when launched again
+    {
+        Mode readOnly(t.dir, 0500); // the copy cannot be made
+        Fix g; const auto before = badFiles(t).size();
+        juce::FileOutputStream out(s.currentFile()); // rewrite in place
+        REQUIRE(out.openedOk());
+        out.setPosition(0); out.truncate(); out << savedWith({ "future3" }).toXmlString(); out.flush();
+        const auto notKept = restoreCurrent(g.c, s, s.loadCurrent());
+        CHECK(notKept.contains("\"future3\""));
+        CHECK_FALSE(notKept.contains("is kept"));
+        CHECK(badFiles(t).size() == before);
+    }
     Mode locked(s.currentFile(), 0000);
     CHECK(restoreCurrent(f.c, s, s.loadCurrent()).isEmpty()); // the lasting warning in the window tells it
+}
+
+TEST_CASE("unknownNodes: ids from a file are made safe to show")
+{
+    Fix f;
+    auto listed = [&](std::initializer_list<juce::String> ids)
+    {
+        juce::ValueTree t("MicChain"), chain("Chain");
+        for (auto& id : ids) chain.addChild(node(id), -1, nullptr);
+        t.addChild(chain, -1, nullptr);
+        return unknownNodes(f.c, t);
+    };
+    const auto x = [](int n) { return juce::String::repeatedString("x", n); };
+    CHECK(listed({ x(60) }) == x(60).quoted());
+    CHECK(listed({ x(100000) }) == (x(57) + "...").quoted());
+    CHECK(listed({ "a\nb\r\tc" + juce::String::charToString(0x2028) + "d" + juce::String::charToString(0x85) + "e" }) == "\"a b  c d e\"");
+    CHECK(listed({ "", "\n", "gate", "f" }) == "a node without a name, \"f\"");
+    juce::String ten;
+    for (int i = 0; i < 10; ++i) ten << (i ? ", " : "") << juce::String(i).quoted();
+    CHECK(listed({ "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" }) == ten);
+    CHECK(listed({ "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "b" }) == ten + " and 2 more");
 }
 
 TEST_CASE("restoreCurrent: edits made before audio starts are saved and survive the start")
@@ -1119,7 +1157,8 @@ TEST_CASE("restoreCurrent: a skipped plugin's saved state is kept verbatim, with
     NodeRegistry r = reg();
     r.setFallback([](const juce::String& id) { return std::make_unique<PlaceholderNode>(id); });
     Rig rig { 1.f }; ChainController c(rig.e, r);
-    restoreCurrent(c, s, s.loadCurrent());
+    CHECK(restoreCurrent(c, s, s.loadCurrent()).isEmpty());
+    CHECK(unknownNodes(c, saved).isEmpty()); // a missing plugin stays in the chain, so it is not "left out"
     CHECK(c.liveNode(c.entryId(0))->getStateTree().isEquivalentTo(plugin));
     CHECK(badFiles(t).isEmpty());
 }

@@ -67,13 +67,14 @@ juce::String restoreCurrent(ChainController& c, PresetStore& store, const juce::
     const bool useDefault = !restored || c.size() == 0;
     if (useDefault) c.loadDefault();
     if (restored && warnings.isEmpty()) return {}; // warnings: e.g. unknown nodes are skipped, invalid values replaced
-    const bool kept = store.backupCurrent(); // if it fails, the store retries before it saves anything
+    juce::File copy;
+    store.backupCurrent(&copy); // if it fails, the store retries before it saves anything
     const auto unknown = unknownNodes(c, saved);
     if (store.isCurrentLocked() || !store.currentFile().exists() || (restored && unknown.isEmpty())) return {};
     juce::String text = restored ? "The saved chain has nodes that this version of MicChain does not know, so they were left out: " + unknown + "."
                                  : juce::String("The saved chain could not be opened. Its file may be damaged, or saved by a newer version of MicChain.");
     if (useDefault) text << " The default chain is shown.";
-    if (kept) text << "\n\nThe original file is kept as current.bad-<time>.xml in " << store.currentFile().getParentDirectory().getFullPathName() << ".";
+    if (copy != juce::File()) text << "\n\nThe original file is kept as " << copy.getFullPathName() << ".";
     return text;
 }
 }
