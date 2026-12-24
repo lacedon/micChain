@@ -327,7 +327,7 @@ private:
         preferredUid = saved["inputDeviceUid"].toString();
         if (saved.hasProperty("monitorDeviceUid")) monitorUid = saved["monitorDeviceUid"].toString();
         if (saved.hasProperty("bufferSize")) bufferSize = (int) saved["bufferSize"] == 128 ? 128 : 64;
-        if (saved.hasProperty("monitorGainDb")) monitorDb = (float) (double) saved["monitorGainDb"];
+        monitorDb = savedMonitorGainDb(saved);
         engine.setMonitorGain(juce::Decibels::decibelsToGain(monitorDb, -60.f));
         sinkPref = saved["sinkDeviceUid"].toString();
         sinkChannel = juce::jmax(0, (int) saved["sinkChannel"]);

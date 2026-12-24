@@ -9,4 +9,5 @@ namespace micchain
 juce::ValueTree toValueTree(const ChainController&);
 // Returns false if the tree is not a valid MicChain v1 tree (controller untouched). Otherwise loads via loadEntries (one rebuild).
 bool restore(ChainController&, const juce::ValueTree&, juce::StringArray& warnings);
+float savedMonitorGainDb(const juce::ValueTree& root); // -100 (muted) .. 0; muted if missing or not a number
 }

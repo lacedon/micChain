@@ -1,4 +1,5 @@
 #include "HeaderBar.h"
+#include "nodes/ParamUnits.h"
 namespace micchain
 {
 LatencyText formatLatency(const LatencyInputs& in) { return { juce::String(in.totalMs(), 1) + "ms", in.overBudget() }; }
@@ -70,9 +71,19 @@ void fillChannelPicker(juce::ComboBox& box, const std::vector<mac::DeviceInfo>& 
     const auto labels = channelPairLabels(n);
     fillBox(box, labels, labels.isEmpty() ? -1 : juce::jlimit(0, labels.size() - 1, firstChannel / 2));
 }
+void muteOnNonNumericText(juce::Slider& s)
+{
+    // JUCE reads any other text as 0, which on this slider is the loudest level.
+    s.valueFromTextFunction = [](const juce::String& text)
+    {
+        const auto n = text.trim().initialSectionContainingOnly("+-.0123456789");
+        return isNumber(n) ? n.getDoubleValue() : -60.0;
+    };
+}
 HeaderBar::HeaderBar()
 {
     monitorSlider.setRange(-60.0, 0.0);
+    muteOnNonNumericText(monitorSlider);
     monitorSlider.setTextValueSuffix(" dB"); monitorSlider.setNumDecimalPlacesToDisplay(0);
     bufferPicker.addItem("64", 1); bufferPicker.addItem("128", 2);
     outputPicker.setTitle("Output device"); channelPicker.setTitle("Output channels");

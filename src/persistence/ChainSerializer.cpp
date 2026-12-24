@@ -1,4 +1,5 @@
 #include "ChainSerializer.h"
+#include "nodes/ParamUnits.h"
 namespace micchain
 {
 juce::ValueTree toValueTree(const ChainController& c)
@@ -31,11 +32,24 @@ bool restore(ChainController& c, const juce::ValueTree& t, juce::StringArray& wa
         s.typeId = node["typeId"].toString();
         s.bypassed = (bool) node["bypassed"];
         if (!c.isKnownType(s.typeId)) { warnings.add("Skipped unknown node type: " + s.typeId); continue; }
-        s.state = node.getChild(0);
+        s.state = node.getChild(0).createCopy();
+        for (auto p : s.state) // built-in nodes only: a plugin's saved state has no child trees
+            if (!s.typeId.startsWith("plugin:") && p.hasProperty("value") && !isNumber(p["value"].toString()))
+            {
+                warnings.add("Node " + s.typeId + ": invalid value for " + p["id"].toString() + "; using the default");
+                p.removeProperty("value", nullptr);
+            }
         if (!s.state.isValid()) warnings.add("Node " + s.typeId + " has no saved state; using defaults");
         specs.push_back(std::move(s));
     }
     c.loadEntries(specs);
     return true;
+}
+
+
+float savedMonitorGainDb(const juce::ValueTree& root)
+{
+    const auto text = root["monitorGainDb"].toString();
+    return isNumber(text) ? juce::jlimit(-100.f, 0.f, text.getFloatValue()) : -100.f;
 }
 }

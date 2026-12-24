@@ -35,6 +35,8 @@ void fillDevicePicker(juce::ComboBox& box, juce::StringArray& uids, const std::v
                       const std::vector<juce::String>& bluetoothUids, const juce::String& selectedUid, bool withNone = false);
 // Channel-pair items of the sink (channelPairLabels of its output channel count; unknown sink -> empty); selects the pair of firstChannel.
 void fillChannelPicker(juce::ComboBox& box, const std::vector<mac::DeviceInfo>& all, const juce::String& sinkUid, int firstChannel);
+// For testing level sliders: typed text that does not start with a number mutes.
+void muteOnNonNumericText(juce::Slider&);
 
 // The app's model hub (no longer shown in the window; the sidebar = NodeCanvas, the body = Inspector). Main.cpp's pollModel builds the
 // Model ~4 Hz (timer -> refresh) and the callbacks below are where user actions from every view end up.
