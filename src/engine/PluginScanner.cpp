@@ -17,6 +17,9 @@ std::vector<ScanCandidate> PluginScanner::defaultCandidates()
     return c;
 }
 
+// JUCE's kill() does not reap. Bounded: quitting waits for the scan thread.
+static void killAndReap(juce::ChildProcess& p) { p.kill(); p.waitForProcessToFinish(1000); }
+
 ScanResult PluginScanner::runHelper(const juce::String& format, const juce::String& id) const
 {
     ScanResult r;
@@ -27,13 +30,14 @@ ScanResult PluginScanner::runHelper(const juce::String& format, const juce::Stri
         return r;
     // Wait in short slices so a cancel (app quit) kills the child promptly instead of waiting out the full timeout.
     const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) timeout;
-    while (p.isRunning())
+    // No isRunning() here: once the child is reaped, another call resets JUCE's exit code to 0.
+    while (!p.waitForProcessToFinish(50))
     {
-        if (cancelFn && cancelFn()) { p.kill(); out.deleteFile(); return r; }
-        if (juce::Time::getMillisecondCounter() >= deadline) { p.kill(); out.deleteFile(); r.status = ScanResult::Status::TimedOut; return r; }
-        p.waitForProcessToFinish(50);
+        if (cancelFn && cancelFn()) { killAndReap(p); out.deleteFile(); return r; }
+        if (juce::Time::getMillisecondCounter() >= deadline) { killAndReap(p); out.deleteFile(); r.status = ScanResult::Status::TimedOut; return r; }
     }
-    if (p.getExitCode() == 0)
+    // Success is not 0: JUCE also reports 0 for a child that died from a signal.
+    if (p.getExitCode() == 10) // tools/scanner/main.cpp: result written
         if (auto xml = juce::XmlDocument::parse(out))
         {
             for (auto* e : xml->getChildIterator()) { juce::PluginDescription d; if (d.loadFromXml(*e)) r.types.push_back(d); }
@@ -50,7 +54,7 @@ bool PluginScanner::helperRuns() const
     const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) timeout;
     // No isRunning() here: once the child is reaped, another call resets JUCE's exit code to 0.
     while (!p.waitForProcessToFinish(50))
-        if ((cancelFn && cancelFn()) || juce::Time::getMillisecondCounter() >= deadline) { p.kill(); p.waitForProcessToFinish(1000); return false; } // JUCE's kill() does not reap
+        if ((cancelFn && cancelFn()) || juce::Time::getMillisecondCounter() >= deadline) { killAndReap(p); return false; }
     return p.getExitCode() == 2; // tools/scanner/main.cpp: missing arguments
 }
 
