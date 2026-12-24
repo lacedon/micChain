@@ -135,6 +135,26 @@ TEST_CASE("serializer: de-esser params and bypass round-trip")
     CHECK(m->isBypassed());
 }
 
+TEST_CASE("serializer: pitch shift params and bypass round-trip")
+{
+    Fix a;
+    a.c.insert(0, "pitch");
+    REQUIRE(a.c.size() == 1);
+    auto* n = a.c.liveNode(a.c.entryId(0));
+    Fix::setParam(n, "pitch", -2.f);
+    Fix::setParam(n, "formant", -1.f);
+    a.c.setBypassed(a.c.entryId(0), true);
+    Fix b;
+    juce::StringArray warnings;
+    REQUIRE(restore(b.c, toValueTree(a.c), warnings));
+    CHECK(warnings.isEmpty());
+    REQUIRE(b.ids() == a.ids());
+    auto* m = b.c.liveNode(b.c.entryId(0));
+    CHECK(Fix::param(m, "pitch") == Catch::Approx(-2.f));
+    CHECK(Fix::param(m, "formant") == Catch::Approx(-1.f));
+    CHECK(m->isBypassed());
+}
+
 TEST_CASE("serializer: tree layout (root MicChain v1, Chain > Node typeId/bypassed) and readable XML")
 {
     Fix a;
