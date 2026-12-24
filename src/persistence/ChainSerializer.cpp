@@ -48,14 +48,15 @@ bool restore(ChainController& c, const juce::ValueTree& t, juce::StringArray& wa
 
 namespace
 {
-// The id comes from a file. JUCE takes seconds to lay out one very long word, which would freeze the app behind the message.
+// The id comes from a file, and JUCE's text layout in the message can freeze the app: seconds for one very long word, forever
+// for some non-ASCII characters. So only printable ASCII is kept (MicChain's own ids are ASCII).
 juce::String shown(const juce::String& id)
 {
     juce::String text;
     for (auto p = id.getCharPointer(); !p.isEmpty() && text.length() <= 60;)
     {
         const auto c = p.getAndAdvance();
-        text << (c < 32 || (c >= 127 && c < 160) || c == 0x2028 || c == 0x2029 ? (juce::juce_wchar) ' ' : c);
+        text << (c >= 32 && c <= 126 ? c : (juce::juce_wchar) '?');
     }
     if (text.trim().isEmpty()) return "a node without a name";
     return (text.length() > 60 ? text.substring(0, 57) + "..." : text).quoted();
@@ -64,9 +65,10 @@ juce::String shown(const juce::String& id)
 
 juce::String unknownNodes(const ChainController& c, const juce::ValueTree& t)
 {
-    juce::StringArray names;
+    juce::StringArray ids, names; // duplicates go by the id itself: different ids can look the same once shortened
     for (auto node : t.getChildWithName("Chain"))
-        if (const auto id = node["typeId"].toString(); !c.isKnownType(id)) names.addIfNotAlreadyThere(shown(id));
+        if (const auto id = node["typeId"].toString(); !c.isKnownType(id)) ids.addIfNotAlreadyThere(id);
+    for (auto& id : ids) names.add(shown(id));
     const int more = names.size() - 10;
     if (more <= 0) return names.joinIntoString(", ");
     names.removeRange(10, more);

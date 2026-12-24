@@ -792,8 +792,16 @@ TEST_CASE("unknownNodes: ids from a file are made safe to show")
     const auto x = [](int n) { return juce::String::repeatedString("x", n); };
     CHECK(listed({ x(60) }) == x(60).quoted());
     CHECK(listed({ x(100000) }) == (x(57) + "...").quoted());
-    CHECK(listed({ "a\nb\r\tc" + juce::String::charToString(0x2028) + "d" + juce::String::charToString(0x85) + "e" }) == "\"a b  c d e\"");
-    CHECK(listed({ "", "\n", "gate", "f" }) == "a node without a name, \"f\"");
+    CHECK(listed({ " !~" + juce::String("\n\r\t\x7f") }) == "\" !~????\"");
+    // combining accent, zero-width space, right-to-left override, soft hyphen: JUCE's alert layout never returns for some of these
+    for (juce::juce_wchar c : { 0x301, 0x200b, 0x202e, 0xad, 0x2028, 0x85, 0x4e2d, 0xe9, 0x1f3a4 })
+        CHECK(listed({ "a" + juce::String::charToString(c) + "b" }) == "\"a?b\"");
+    CHECK(listed({ "", "gate", "f" }) == "a node without a name, \"f\"");
+    CHECK(listed({ x(60) + "a", x(60) + "b", x(60) + "a" }) == (x(57) + "...").quoted() + ", " + (x(57) + "...").quoted());
+    juce::StringArray same;
+    for (int i = 0; i < 10; ++i) same.add((x(57) + "...").quoted());
+    CHECK(listed({ x(61) + "0", x(61) + "1", x(61) + "2", x(61) + "3", x(61) + "4", x(61) + "5", x(61) + "6", x(61) + "7", x(61) + "8",
+                   x(61) + "9", x(61) + "a", x(61) + "b" }) == same.joinIntoString(", ") + " and 2 more");
     juce::String ten;
     for (int i = 0; i < 10; ++i) ten << (i ? ", " : "") << juce::String(i).quoted();
     CHECK(listed({ "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" }) == ten);
