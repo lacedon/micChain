@@ -89,7 +89,7 @@ private:
         h.updateEnabled = [this] { return updates != nullptr && updates->canStart(); };
         h.startUpdate = [this] { if (updates != nullptr) updates->start(); };
         h.checkForUpdates = [this] { if (updates != nullptr) updates->check(); };
-        h.showError = [](const juce::String& e) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "MicChain", e); };
+        h.showError = MainWindow::Content::showAlert;
         appMenu = std::make_unique<micchain::AppMenu>(settings, std::move(h));
         // The Settings menu is a menu bar item of its own (next to the app menu); JUCE rebuilds it from the model when the items change.
         appMenu->onChanged = [this] { refreshAppMenu(); };
