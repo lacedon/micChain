@@ -1,12 +1,26 @@
 #include <catch2/catch_test_macros.hpp>
+#include <cerrno>
 #include <csignal>
 #include <cstdlib>
+#include <dlfcn.h>
+#include <unistd.h>
 #include "ContentFixture.h"
 #include "engine/PlaceholderNode.h"
 #include "engine/PluginLoadGuard.h"
 #include "persistence/AutoSaver.h"
+#include "persistence/PresetStore.h"
 using namespace micchain;
 using namespace micchain::test;
+
+namespace { bool failFsync = false; }
+// Replaces the system's fsync in the test binary only, so a test can make a flush to disk fail.
+extern "C" int fsync(int fd)
+{
+    static const auto real = reinterpret_cast<int (*)(int)>(dlsym(RTLD_NEXT, "fsync"));
+    if (!failFsync) return real(fd);
+    errno = EIO;
+    return -1;
+}
 
 namespace
 {
@@ -99,6 +113,19 @@ TEST_CASE("PluginLoadGuard: a load that never ended is skipped by every later ru
         g.allow("plugin:X");
     }
     CHECK_FALSE(PluginLoadGuard(f.dir).isSkipped("plugin:X"));
+}
+
+TEST_CASE("writeWhole: a failed flush keeps the old file and leaves no temp file", "[plugin][guard][persistence]")
+{
+    ContentRig f;
+    const auto file = f.dir.getChildFile("current.xml");
+    REQUIRE(writeWhole(file, "old", 3));
+    failFsync = true;
+    const bool written = writeWhole(file, "new!", 4);
+    failFsync = false;
+    CHECK_FALSE(written);
+    CHECK(file.loadFileAsString() == "old");
+    CHECK(f.dir.getNumberOfChildFiles(juce::File::findFiles) == 1);
 }
 
 TEST_CASE("PluginLoadGuard: a nested load keeps the outer plugin's marker", "[plugin][guard]")

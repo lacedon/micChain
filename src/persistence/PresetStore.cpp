@@ -38,13 +38,15 @@ bool writeWhole(const juce::File& f, const void* data, size_t size)
     std::error_code ec;
     std::filesystem::remove(toPath(tmp), ec); // a crash may have left one, and the stream appends
     if (ec) return false;
+    bool flushed = false;
     {
         juce::FileOutputStream out(tmp);
         if (!out.openedOk()) return false;
         out.write(data, size);
         out.flush(); // to disk before the rename
+        flushed = out.getStatus().wasOk();
     }
-    if (tmp.getSize() == (juce::int64) size)
+    if (flushed && tmp.getSize() == (juce::int64) size)
     {
         std::filesystem::rename(toPath(tmp), toPath(f), ec); // one attempt: the caller runs on the message thread
         if (!ec) return true;
