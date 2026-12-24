@@ -19,13 +19,15 @@ case "$arch" in
 esac
 for bin in "$app/Contents/MacOS/MicChain" "$app/Contents/MacOS/micchain_scanner"; do
     [[ -f "$bin" ]] || { echo "error: missing $bin" >&2; exit 1; }
+    lipo -archs "$bin" >/dev/null || { echo "error: $bin is not Mach-O" >&2; exit 1; }
 done
+files=$(find "$app/Contents" -type f)
 # every Mach-O file in the bundle has exactly these architectures
 while IFS= read -r bin; do
     have=$(lipo -archs "$bin" 2>/dev/null) || continue # not Mach-O
     have=$(tr ' ' '\n' <<<"$have" | grep . | sort | xargs)
     [[ "$have" == "$want" ]] || { echo "error: $bin is '$have', the $arch zip needs '$want'" >&2; exit 1; }
-done < <(find "$app" -type f)
+done <<<"$files"
 
 # Fixed identity, so macOS treats every release as the same app. Two calls: --deep with -r would break the scanner.
 requirement='designated => identifier "com.lacedon.micchain.app"'

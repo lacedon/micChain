@@ -26,8 +26,8 @@ Latency target: under 10 ms from mic in to virtual device out at a 64-sample buf
 
 - macOS 13 or newer
 - **macOS only.** Windows and Linux are not supported: the app relies on CoreAudio aggregate devices, `NSStatusItem` and `SMAppService`, which exist only on macOS.
-- Release binaries: `arm64` for Apple Silicon (M1+), `x86_64` for Intel Macs (it also runs natively on Apple Silicon). Built and tested on Apple Silicon (M1 Pro); the Intel build is only smoke-tested under Rosetta.
-- Intel build: `cmake -S . -B build-x86_64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 && cmake --build build-x86_64`.
+- Release binaries: `arm64` for Apple Silicon (M1+), `x86_64` for Intel Macs (it also runs natively on Apple Silicon). Built and tested on Apple Silicon (M1 Pro); The Intel code is built and its signature checked, but it is not run before a release.
+- Intel build: `cmake -S . -B build-x86_64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" && cmake --build build-x86_64`.
 - [BlackHole 2ch](https://existential.audio/blackhole/), or `brew install blackhole-2ch`
 
 ## Install
@@ -156,7 +156,7 @@ Command-line tools (in `build/micchain_<name>_artefacts/`):
 - **"Error: microphone access is off":** macOS does not let MicChain use the microphone. Select the **Input** tile, click **Open Microphone Settings** (System Settings → Privacy & Security → Microphone) and allow MicChain; it starts by itself. If the error stays, quit and reopen MicChain.
 - **Orange mic indicator all the time:** set Listening to **Off** or **Auto**.
 - **Crackles or dropouts:** switch the buffer to 128. Heavy plugins also add latency and CPU.
-- **A plugin is missing:** its tile becomes a "Missing: …" placeholder. On Apple Silicon, Intel-only plugins do not load: get an Apple Silicon version from the maker. Reinstall the plugin and the node can be replaced. The chain still loads. A plugin that was loading when MicChain closed (for example, it crashed) is skipped from the next launch on; select its tile and click **Try again** to load it with its saved state. If it has no tile (it was being added), add it again from **+ Add Chain** first.
+- **A plugin is missing:** its tile becomes a "Missing: …" placeholder. On Apple Silicon, Intel-only plugins may not load (VST3 never does): get an Apple Silicon version from the maker. Reinstall the plugin and the node can be replaced. The chain still loads. A plugin that was loading when MicChain closed (for example, it crashed) is skipped from the next launch on; select its tile and click **Try again** to load it with its saved state. If it has no tile (it was being added), add it again from **+ Add Chain** first.
 - **Mic permission asked again after reinstall/update:** the app is ad-hoc signed, not with an Apple Developer ID, so macOS may ask again. Allow it, or reset with `tccutil reset Microphone com.lacedon.micchain.app`.
 - **Launch at login failed**, or **MicChain still opens at login with the option off:** an entry of an older version may be left. Remove MicChain in System Settings → General → Login Items, then set the option again.
 - **Bluetooth devices** add their own latency; the picker marks them.
