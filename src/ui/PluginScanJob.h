@@ -19,8 +19,9 @@ public:
     bool isScanning() const { return scanning; }
     const juce::String& status() const { return text; }
     // Message thread, called on every status change. Progress: "Scanning… n/m"; done: "Found N plugins, K failed"
-    // (N = list.getNumTypes(), K = failed ids) after the list was saved to pluginsXml; isScanning() is false by then. A helper that cannot run: an error text, nothing saved.
+    // (N = list.getNumTypes(), K = failed ids) after saving the list to pluginsXml (if that failed, ". The list could not be saved." follows); isScanning() is false by then. A helper that cannot run: an error text, nothing saved.
     std::function<void(const juce::String&)> onStatus;
+    std::function<void(const juce::String&)> onError; // message thread, once per scan whose list could not be saved
 private:
     juce::KnownPluginList& list; PluginScanner& scanner; juce::File file;
     void setStatus(const juce::String&);

@@ -67,6 +67,7 @@ public:
             addPanel.onScan = [this] { scanJob.start(); };
             addPanel.onAdd = [this](const juce::String& typeId) { appendNode(typeId); };
             scanJob.onStatus = [this](const juce::String& t) { addPanel.setScanStatus(scanJob.isScanning(), t); };
+            scanJob.onError = [this](const juce::String& e) { showError(e); };
             // body controls end up in the model hub's callbacks (wired by Main.cpp)
             inspector.onMicChanged = [this](juce::String u) { if (header.onMicChanged) header.onMicChanged(u); };
             inspector.onListenModeChanged = [this](micchain::ListenMode m) { if (header.onListenModeChanged) header.onListenModeChanged(m); };
