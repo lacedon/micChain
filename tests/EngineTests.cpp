@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <limits>
 #include <cmath>
 #include <cstring>
 #include <thread>
@@ -260,4 +262,14 @@ TEST_CASE("engine: toggling raw compare makes no allocations")
     allochook::NoAlloc g;
     for (int i = 0; i < 6; ++i) { r.e.setRawCompare(i % 2 == 0); r.blocks(12); }
     CHECK(g.count() == 0);
+}
+
+TEST_CASE("engine: monitor gain can never exceed unity, and an invalid gain mutes (#37)")
+{
+    const float gain = GENERATE(3.f, 1e15f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN(), -2.f);
+    CAPTURE(gain);
+    MonRig r; r.e.setMonitorGain(gain); r.blocks(80);
+    CHECK(r.b.out[2][N - 1] == Catch::Approx(gain > 0.f ? 1.f : 0.f));
+    r.e.setMonitorGain(0.5f); r.blocks(80); // the ramp is not stuck
+    CHECK(r.b.out[2][N - 1] == Catch::Approx(0.5f));
 }

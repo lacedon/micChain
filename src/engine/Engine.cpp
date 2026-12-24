@@ -22,7 +22,8 @@ void Engine::setRouting(int inputChannel, std::vector<int> outputChannels, std::
     numMon.store(m);
     setRouting(inputChannel, std::move(outputChannels));
 }
-void Engine::setMonitorGain(float linear) { monGain.store(linear); }
+// Last stop before the headphones: never above unity, and NaN mutes.
+void Engine::setMonitorGain(float linear) { monGain.store(linear > 0.f ? std::min(linear, 1.f) : 0.f); }
 Engine::Engine() { prepare(sr, maxBlock); }
 Engine::~Engine()
 {

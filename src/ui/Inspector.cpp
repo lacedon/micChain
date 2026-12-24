@@ -72,6 +72,7 @@ Inspector::Inspector()
     bufPicker.addItem("64", 1); bufPicker.addItem("128", 2);
     bufPicker.onChange = [this] { if (onBufferSizeChanged && bufPicker.getSelectedId() > 0) onBufferSizeChanged(bufPicker.getText().getIntValue()); };
     monSlider.setRange(-60.0, 0.0);
+    muteOnNonNumericText(monSlider);
     monSlider.setTextValueSuffix(" dB");
     monSlider.setNumDecimalPlacesToDisplay(0);
     monSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 65, 20);

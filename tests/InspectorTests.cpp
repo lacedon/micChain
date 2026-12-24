@@ -5,6 +5,7 @@
 #include "nodes/EqNode.h"
 #include "nodes/GainNode.h"
 #include "ui/Inspector.h"
+#include "ui/HeaderBar.h"
 using namespace micchain;
 using namespace micchain::test;
 using Catch::Approx;
@@ -602,4 +603,67 @@ TEST_CASE("Inspector: plugin message and missing-plugin screens")
     ins.setNode(nullptr);
     CHECK(ins.messageText().isEmpty());
     CHECK(ins.titleText().isEmpty());
+}
+
+TEST_CASE("Inspector: typed nan or inf is read like any other text that is not a number (#37)")
+{
+    Fix f; f.c.loadDefault();
+    Inspector ins; ins.setSize(400, 900);
+    for (int i = 0; i < f.c.size(); ++i)
+    {
+        auto* n = f.c.liveNode(f.c.entryId(i));
+        ins.setNode(n);
+        for (auto* p : n->getParameters())
+        {
+            const auto id = dynamic_cast<juce::AudioProcessorParameterWithID*>(p)->paramID;
+            auto* s = as<juce::Slider>(ins.control(id));
+            if (s == nullptr) continue;
+            CAPTURE(n->getTypeId(), id);
+            for (auto* c : s->getChildren())
+                if (auto* box = as<juce::Label>(c))
+                {
+                    const auto typed = [&](const char* text)
+                    {
+                        p->setValueNotifyingHost(p->getDefaultValue());
+                        box->setText(text, juce::sendNotificationSync);
+                        return p->getValue();
+                    };
+                    const float other = typed("abc");
+                    for (auto* bad : { "nan", "inf", "-inf", "1e999" })
+                    {
+                        CAPTURE(bad);
+                        CHECK(typed(bad) == other);
+                        CHECK(std::isfinite(s->getValue()));
+                    }
+                }
+        }
+    }
+}
+
+TEST_CASE("testing level sliders: typed text that is not a number mutes, never jumps to the loudest level (#37)")
+{
+    Inspector ins; HeaderBar header;
+    auto check = [](juce::Slider& s)
+    {
+        juce::Label* box = nullptr;
+        for (auto* c : s.getChildren()) if (auto* l = as<juce::Label>(c)) box = l;
+        REQUIRE(box != nullptr);
+        for (auto* bad : { "nan", "inf", "-inf", "abc", "", "--12" })
+        {
+            CAPTURE(bad);
+            s.setValue(-30.0, juce::dontSendNotification);
+            box->setText(bad, juce::sendNotificationSync);
+            CHECK(s.getValue() == -60.0);
+        }
+        for (auto* text : { "-12", "-12 dB", "-12dB" })
+        {
+            s.setValue(-30.0, juce::dontSendNotification);
+            box->setText(text, juce::sendNotificationSync);
+            CHECK(s.getValue() == -12.0);
+        }
+        box->setText("300", juce::sendNotificationSync);
+        CHECK(s.getValue() == 0.0);
+    };
+    check(ins.monitorLevel());
+    check(header.monitorSlider);
 }

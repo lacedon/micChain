@@ -64,7 +64,7 @@ void restoreCurrent(ChainController& c, PresetStore& store, const juce::ValueTre
 {
     juce::StringArray warnings;
     const bool restored = restore(c, saved, warnings);
-    const bool complete = restored && c.size() == saved.getChildWithName("Chain").getNumChildren(); // restore() skips unknown nodes
+    const bool complete = restored && warnings.isEmpty(); // e.g. unknown nodes are skipped, invalid values replaced
     if (!restored || c.size() == 0) c.loadDefault();
     if (!complete) store.backupCurrent(); // if it fails, the store retries before it saves anything
 }

@@ -9,6 +9,7 @@
 #include "FakePlugin.h"
 #include "engine/ChainController.h"
 #include "engine/PluginNode.h"
+#include "engine/PlaceholderNode.h"
 #include "nodes/BuiltInNodes.h"
 #include "persistence/AutoSaver.h"
 #include "persistence/ChainSerializer.h"
@@ -950,4 +951,114 @@ TEST_CASE("store: a temp file that cannot be removed fails the save at once, wit
     CHECK(tmp.loadFileAsString() == "leftover");
     REQUIRE(s.saveCurrent(sample("new")));
     CHECK(tmpFiles(t) == 0);
+}
+
+// ---------------- invalid values in a saved file (#37) ----------------
+namespace
+{
+// A chain with every built-in node at its default settings; each parameter value is then replaced by `value`.
+juce::ValueTree everyValue(const char* value)
+{
+    Fix a; a.c.loadDefault();
+    auto t = juce::ValueTree::fromXml(toValueTree(a.c).toXmlString());
+    for (auto n : t.getChildWithName("Chain"))
+        for (auto p : n.getChild(0)) p.setProperty("value", value, nullptr);
+    return t;
+}
+template <typename Fn> void forEachParam(Fix& f, Fn&& fn)
+{
+    for (int i = 0; i < f.c.size(); ++i)
+        for (auto* p : f.c.liveNode(f.c.entryId(i))->getParameters()) fn(*p);
+}
+}
+
+TEST_CASE("serializer: a parameter value that is not a number is replaced by the default, with a warning")
+{
+    const auto* bad = GENERATE("nan", "NaN", "-nan", "inf", "-inf", "1e999", "abc", "", "3,5");
+    CAPTURE(bad);
+    const auto t = everyValue(bad);
+    const auto before = t.toXmlString();
+    Fix f; juce::StringArray w;
+    REQUIRE(restore(f.c, t, w));
+    int params = 0;
+    forEachParam(f, [&](auto& p) { ++params; CHECK(p.getValue() == Catch::Approx(p.getDefaultValue()).margin(1e-4)); });
+    CHECK(w.size() == params);
+    CHECK(w[0].contains("gain"));
+    CHECK(t.toXmlString() == before); // the caller's tree is not edited
+    const auto saved = toValueTree(f.c);
+    for (auto n : saved.getChildWithName("Chain"))
+        for (auto p : n.getChild(0)) CHECK((! p.hasProperty("value") || p["value"].toString() != bad));
+
+    Fix clean; clean.c.loadDefault();
+    f.rig.blocks(200); clean.rig.blocks(200);
+    CHECK(f.rig.out1 == clean.rig.out1);
+}
+
+TEST_CASE("serializer: a number outside the range is still limited to it, without a warning")
+{
+    const bool high = GENERATE(true, false);
+    Fix f; juce::StringArray w;
+    REQUIRE(restore(f.c, everyValue(high ? "1e6" : "-1e6"), w));
+    forEachParam(f, [&](auto& p) { CHECK(p.getValue() == (high ? 1.f : 0.f)); });
+    CHECK(w.isEmpty());
+}
+
+TEST_CASE("restoreCurrent: a file with an invalid value is kept in one backup before it is saved over")
+{
+    TempDir t; PresetStore s(t.dir);
+    REQUIRE(s.saveCurrent(everyValue("nan")));
+    const auto original = s.currentFile().loadFileAsString();
+    for (int launch = 0; launch < 2; ++launch) { Fix f; restoreCurrent(f.c, s, s.loadCurrent()); AutoSaver as(f.c, s); as.flush(); }
+    REQUIRE(badFiles(t).size() == 1);
+    CHECK(s.currentFile().loadFileAsString() == original);
+    Fix f; restoreCurrent(f.c, s, s.loadCurrent());
+    AutoSaver as(f.c, s); f.c.remove(f.c.entryId(0)); as.flush();
+    REQUIRE(badFiles(t).size() == 1);
+    CHECK(badFiles(t)[0].loadFileAsString() == original);
+    CHECK_FALSE(s.currentFile().loadFileAsString().contains("\"nan\""));
+}
+
+TEST_CASE("serializer: spaces around a saved number are accepted (#37)")
+{
+    Fix f; juce::StringArray w;
+    REQUIRE(restore(f.c, everyValue(" 3 "), w));
+    CHECK(w.isEmpty());
+    CHECK(f.c.liveNode(f.c.entryId(0))->apvts.getRawParameterValue("gain")->load() == 3.f);
+    auto t = sample(); t.setProperty("monitorGainDb", " -12.5 ", nullptr);
+    CHECK(savedMonitorGainDb(t) == -12.5f);
+    for (auto* bad : { "  ", "\t3", "3\n", "- 3", "1 2" })
+    {
+        CAPTURE(bad);
+        t.setProperty("monitorGainDb", bad, nullptr);
+        CHECK(savedMonitorGainDb(t) == -100.f);
+    }
+}
+
+TEST_CASE("savedMonitorGainDb: never above 0 dB, muted when missing or not a number")
+{
+    const auto with = [](const char* v) { auto t = sample(); t.setProperty("monitorGainDb", v, nullptr); return savedMonitorGainDb(t); };
+    CHECK(with("-12.5") == -12.5f);
+    CHECK(with("-1.25e1") == -12.5f);
+    CHECK(with("300") == 0.f);
+    CHECK(with("-300") == -100.f);
+    for (auto* bad : { "nan", "inf", "-inf", "abc", "", "e5", ".", "-", "--12", "1-2", "1e", "- 12" }) CHECK(with(bad) == -100.f);
+    CHECK(savedMonitorGainDb(sample()) == -100.f);
+    CHECK(savedMonitorGainDb({}) == -100.f);
+}
+
+TEST_CASE("restoreCurrent: a skipped plugin's saved state is kept verbatim, without a warning or a backup (#37)")
+{
+    TempDir t; PresetStore s(t.dir);
+    juce::ValueTree plugin("Plugin"); plugin.setProperty("state", "abc", nullptr); 
+    juce::ValueTree inner("PARAM"); inner.setProperty("value", "nan", nullptr); // where the built-in check looks
+    plugin.addChild(inner, -1, nullptr);
+    auto saved = savedWith({ "plugin:missing" });
+    saved.getChildWithName("Chain").getChild(0).addChild(plugin, -1, nullptr);
+    REQUIRE(s.saveCurrent(saved));
+    NodeRegistry r = reg();
+    r.setFallback([](const juce::String& id) { return std::make_unique<PlaceholderNode>(id); });
+    Rig rig { 1.f }; ChainController c(rig.e, r);
+    restoreCurrent(c, s, s.loadCurrent());
+    CHECK(c.liveNode(c.entryId(0))->getStateTree().isEquivalentTo(plugin));
+    CHECK(badFiles(t).isEmpty());
 }
