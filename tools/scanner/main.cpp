@@ -1,5 +1,5 @@
 // micchain_scanner --format <AudioUnit|VST3> --id <fileOrIdentifier> --out <file.xml>
-// Exit 0 + XML written atomically on success; non-zero otherwise. A crash simply kills this process.
+// Exit 10 + XML written atomically on success. Not 0: JUCE reports 0 for a process killed by a signal, i.e. a crash.
 #include <juce_audio_processors/juce_audio_processors.h>
 
 int main(int argc, char** argv)
@@ -22,5 +22,5 @@ int main(int argc, char** argv)
     juce::XmlElement root("PLUGINS");
     for (auto* d : found) root.addChildElement(d->createXml().release());
     juce::TemporaryFile tmp{juce::File(out)};
-    return root.writeTo(tmp.getFile()) && tmp.overwriteTargetFileWithTemporary() ? 0 : 4;
+    return root.writeTo(tmp.getFile()) && tmp.overwriteTargetFileWithTemporary() ? 10 : 4;
 }

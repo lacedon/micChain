@@ -152,7 +152,7 @@ TEST_CASE("a plugin that prints a lot while it is scanned is still found", "[plu
     REQUIRE(root.writeTo(result.getFile()));
     // more than a pipe holds, to both streams; $6 is the --out path
     sh.getFile().replaceWithText("#!/bin/sh\nhead -c 200000 /dev/zero\nhead -c 200000 /dev/zero >&2\n[ $# -eq 0 ] && exit 2\ncp '"
-                                 + result.getFile().getFullPathName() + "' \"$6\"\n", false, false, "\n");
+                                 + result.getFile().getFullPathName() + "' \"$6\"\nexit 10\n", false, false, "\n");
     sh.getFile().setExecutePermission(true);
     PluginScanner s(sh.getFile(), 5000);
     s.setCandidateProvider([] { return std::vector<ScanCandidate>{ { "AudioUnit", "x" } }; });
@@ -184,6 +184,49 @@ TEST_CASE("cancel kills a hanging helper promptly and does not blacklist it", "[
     CHECK(juce::Time::getMillisecondCounter() - t0 < 5000);
     CHECK(failed.isEmpty());
     CHECK(l.getBlacklistedFiles().isEmpty());
+}
+
+TEST_CASE("a plugin run killed by a timeout or a cancel leaves no zombie process", "[plugin][scanner]")
+{
+    juce::TemporaryFile sh(".sh"), pidFile(".pid");
+    // passes the check before the scan, then hangs; exec keeps the pid
+    sh.getFile().replaceWithText("#!/bin/sh\n[ $# -eq 0 ] && exit 2\necho $$ > '" + pidFile.getFile().getFullPathName() + "'\nexec sleep 30\n", false, false, "\n");
+    sh.getFile().setExecutePermission(true);
+    const auto childPid = [&] { return pidFile.getFile().loadFileAsString().getIntValue(); };
+    for (const bool cancel : { true, false })
+    {
+        pidFile.getFile().deleteFile();
+        PluginScanner s(sh.getFile(), cancel ? 30000 : 1000);
+        s.setCandidateProvider([] { return std::vector<ScanCandidate>{ { "AudioUnit", "x" } }; });
+        juce::KnownPluginList l; juce::StringArray failed;
+        CHECK(s.scan(l, failed, [&] { return cancel && childPid() > 0; }));
+        CHECK(failed.size() == (cancel ? 0 : 1));
+        const int pid = childPid();
+        REQUIRE(pid > 0);
+        const bool left = ::kill(pid, 0) == 0; // true for a zombie too
+        CHECK_FALSE(left);
+    }
+}
+
+TEST_CASE("a plugin run that writes a result and then fails or crashes is not a success", "[plugin][scanner]")
+{
+    juce::TemporaryFile sh(".sh"), result(".xml");
+    juce::XmlElement root("PLUGINS");
+    root.addChildElement(desc("x").createXml().release());
+    REQUIRE(root.writeTo(result.getFile()));
+    for (const char* end : { "exit 1", "kill -9 $$" })
+    {
+        INFO(end);
+        // the sleep makes sure the scanner is already waiting when the helper ends; $6 is the --out path
+        sh.getFile().replaceWithText("#!/bin/sh\n[ $# -eq 0 ] && exit 2\ncp '" + result.getFile().getFullPathName() + "' \"$6\"\nsleep 0.3\n" + end + "\n", false, false, "\n");
+        sh.getFile().setExecutePermission(true);
+        PluginScanner s(sh.getFile(), 5000);
+        s.setCandidateProvider([] { return std::vector<ScanCandidate>{ { "AudioUnit", "x" } }; });
+        juce::KnownPluginList l; juce::StringArray failed;
+        CHECK(s.scan(l, failed, [] { return false; }));
+        CHECK(failed == juce::StringArray{"x"});
+        CHECK(l.getNumTypes() == 0);
+    }
 }
 
 TEST_CASE("a helper that cannot run fails the scan as a whole: nothing is tried, nothing is blacklisted", "[plugin][scanner]")
