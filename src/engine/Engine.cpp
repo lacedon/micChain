@@ -87,7 +87,14 @@ void Engine::audioDeviceAboutToStart(juce::AudioIODevice* d)
 }
 void Engine::audioDeviceStopped()
 {
-    for (Meter* m : { &inMeter, &outMeter }) { m->peak.store(0.f); m->rms.store(0.f); }
+    inMeter.clear(); outMeter.clear();
+    // No block runs any more, so `current` is safe to read. Not `pending`: the message thread may be replacing it.
+    if (current == nullptr) return;
+    for (size_t i = 0; i < current->size(); ++i)
+    {
+        NodeBase& n = *current->node(i);
+        n.inputMeter.clear(); n.outputMeter.clear(); n.gainReductionMeter.clear();
+    }
 }
 
 // Lifetime proof: the audio thread dereferences only current/fading/stuck, which it took from `pending` via exchange

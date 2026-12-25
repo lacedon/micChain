@@ -11,5 +11,6 @@ struct Meter
     std::atomic<float> gainReduction { 0.f }; // dB, >= 0 means reduction; set by nodes directly
 
     void update(const float* data, int n) noexcept;
+    void clear() noexcept { peak.store(0.f); rms.store(0.f); gainReduction.store(0.f); }
 };
 }

@@ -57,7 +57,8 @@ public:
 
     long long callbackCount() const { return count.load(); }
     // Last-block levels, read from any thread (UI). input = mic block before the chain; output = final block sent to the
-    // sink (after chain + raw-compare mix, before monitor gain). Both reset to 0 in audioDeviceStopped().
+    // sink (after chain + raw-compare mix, before monitor gain). audioDeviceStopped() resets both, and the node meters of
+    // the chain in use, to 0.
     const Meter& inputMeter() const { return inMeter; }
     const Meter& outputMeter() const { return outMeter; }
 
