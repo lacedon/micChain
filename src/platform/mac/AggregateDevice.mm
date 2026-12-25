@@ -77,7 +77,7 @@ void setKey(CFMutableDictionaryRef d, CFStringRef k, CFTypeRef v) { CFDictionary
 void setKeyStr(CFMutableDictionaryRef d, const char* k, CFTypeRef v) { auto key = CFStringCreateWithCString(nullptr, k, kCFStringEncodingUTF8); setKey(d, key, v); CFRelease(key); }
 }
 
-std::vector<DeviceInfo> listDevices()
+std::vector<DeviceInfo> listAllDevices()
 {
     std::vector<DeviceInfo> out;
     for (auto id : allDeviceIds())
@@ -92,6 +92,14 @@ std::vector<DeviceInfo> listDevices()
     }
     return out;
 }
+
+std::vector<DeviceInfo> withoutOwnAggregates(std::vector<DeviceInfo> devices)
+{
+    std::erase_if(devices, [](auto& d) { return d.uid.startsWith(aggregateUidPrefix); });
+    return devices;
+}
+
+std::vector<DeviceInfo> listDevices() { return withoutOwnAggregates(listAllDevices()); }
 
 juce::String findDefaultInputUid()
 {
@@ -165,7 +173,7 @@ void waitForListing(const juce::String& uid, bool present)
 {
     for (int i = 0; i < 100; ++i)
     {
-        const auto devs = listDevices();
+        const auto devs = listAllDevices(); // listDevices never has the aggregate
         const auto it = std::find_if(devs.begin(), devs.end(), [&](auto& d) { return d.uid == uid; });
         if (present ? (it != devs.end() && it->numInputChannels > 0 && it->numOutputChannels > 0) : it == devs.end()) return;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));

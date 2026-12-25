@@ -19,6 +19,9 @@ inline ListenMode listenModeFromSaved(const juce::ValueTree& t)
     return t.isValid() && !(bool) t.getProperty("processingEnabled", true) ? ListenMode::Off : ListenMode::On;
 }
 
+// A saved device id; empty for one of MicChain's own aggregates, which an earlier version could save.
+juce::String savedDeviceUid(const juce::var&);
+
 // What to do about the permission before opening the device: status empty = open it.
 struct MicGate { bool ask = false; juce::String status; };
 MicGate micGate(mac::MicAccess);

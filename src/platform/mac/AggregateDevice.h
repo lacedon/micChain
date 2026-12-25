@@ -7,8 +7,11 @@ namespace micchain::mac
 {
 struct DeviceInfo { juce::String uid, name; int numInputChannels = 0, numOutputChannels = 0; };
 
-// All CoreAudio devices (including aggregates). Devices without a UID or name are skipped.
+// All CoreAudio devices (including other aggregates) except MicChain's own. Devices without a UID or name are skipped.
 std::vector<DeviceInfo> listDevices();
+// The same with MicChain's own, which macOS lists to the process that made it (to wait for its create and destroy).
+std::vector<DeviceInfo> listAllDevices();
+std::vector<DeviceInfo> withoutOwnAggregates(std::vector<DeviceInfo>);
 // UID of the first device whose name contains "BlackHole"; empty if none.
 juce::String findBlackHoleUid();
 

@@ -50,6 +50,12 @@ Action decideDevices(const DeviceSnapshot& now, const Wanted& wanted, const Acti
     return a;
 }
 
+juce::String savedDeviceUid(const juce::var& v)
+{
+    const auto uid = v.toString();
+    return uid.startsWith(mac::aggregateUidPrefix) ? juce::String() : uid;
+}
+
 juce::String deviceKey(const DeviceSnapshot& now, const Wanted& wanted)
 {
     juce::StringArray parts;
