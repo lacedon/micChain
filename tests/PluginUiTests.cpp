@@ -777,7 +777,12 @@ TEST_CASE("Plugin editor: a re-bind does not recreate the window, which would fr
     PluginNode resizable(std::make_unique<SizedPlugin>(true), desc("Sized", "T"));
     CountingWindow w("Sized", [] {}); // on the desktop, never made visible
     REQUIRE(w.isOnDesktop());
+    CountingWindow first("Sized", [] {});
+    first.bind(resizable);
+    CHECK(first.isResizable()); // a first opening does take the editor's resizability
+    first.release();
     w.bind(fixed);
+    CHECK_FALSE(w.isResizable());
     w.recreations = 0;
     for (auto* n : { &same, &resizable })
     {

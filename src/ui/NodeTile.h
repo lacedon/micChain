@@ -20,7 +20,14 @@ public:
     bool hasRing() const { return ring; } // focused from the keyboard; the tile paints the ring
     void focusGained(FocusChangeType) override;
     void focusLost(FocusChangeType) override;
-    void focusFromKeyboard() { byKeyboard = true; grabKeyboardFocus(); }
+    void focusFromKeyboard()
+    {
+        byKeyboard = true;
+        grabKeyboardFocus();
+        ring = hasKeyboardFocus(false); // it may have had the focus already (handed on by JUCE): no focusGained() then
+        repaint();
+    }
+    void mouseDown(const juce::MouseEvent& e) override { forgetKeyboardFocus(); juce::Button::mouseDown(e); }
     void forgetKeyboardFocus() { byKeyboard = ring = false; repaint(); } // the mouse took over
     void paintButton(juce::Graphics&, bool over, bool down) override;
     // hand while clickable; a disabled button (missing plugin's Enabled) keeps the arrow

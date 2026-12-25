@@ -1152,3 +1152,56 @@ TEST_CASE("reorder: the Move actions leave the mouse to the tile")
     for (auto* b : { &t->moveUpButton(), &t->moveDownButton() })
         CHECK(t->getComponentAt(b->getBounds().getCentre()) == t);
 }
+
+TEST_CASE("reorder: after a removal from the keyboard the next tile gets the ring, after a click none does")
+{
+    UiFix f { "gain", "gate", "eq", "limiter" };
+    std::vector<NodeTile*> focused;
+    f.canvas->focusTile = [&](NodeTile& t) { focused.push_back(&t); };
+    const auto removeTabbed = [&](int i)
+    {
+        auto& b = f.canvas->nodeTile(i)->removeButton();
+        static_cast<juce::Component&>(b).focusGained(juce::Component::focusChangedByTabKey);
+        click(b);
+    };
+    removeTabbed(1);
+    CHECK(focused == std::vector<NodeTile*> { f.canvas->nodeTile(1) }); // the one that moved up into its place
+    focused.clear();
+    removeTabbed(2); // the last one
+    CHECK(focused == std::vector<NodeTile*> { f.canvas->nodeTile(1) });
+
+    focused.clear();
+    auto& b = f.canvas->nodeTile(0)->removeButton();
+    juce::Component& c = b;
+    c.focusGained(juce::Component::focusChangedByTabKey);
+    c.mouseDown(mouseEvent(c, { 8.f, 8.f }, false)); // a click on the tabbed-to button
+    CHECK_FALSE(f.canvas->nodeTile(0)->hasKeyboardRing());
+    click(b);
+    CHECK(focused.empty());
+    CHECK(f.c.size() == 1);
+
+    removeTabbed(0); // nothing left to focus
+    CHECK(focused.empty());
+    CHECK(f.c.size() == 0);
+}
+
+TEST_CASE("reorder: a removal from the keyboard copes with plugin code that removes more nodes")
+{
+    UiFix f;
+    std::vector<NodeTile*> focused;
+    f.canvas->focusTile = [&](NodeTile& t) { focused.push_back(&t); };
+    const auto removeTabbedWhileRemoving = [&](int i, ChainController::EntryId other)
+    {
+        f.c.beforeChange = [&f, other] { f.c.beforeChange = nullptr; f.c.remove(other); };
+        auto& b = f.canvas->nodeTile(i)->removeButton();
+        static_cast<juce::Component&>(b).focusGained(juce::Component::focusChangedByTabKey);
+        click(b);
+    };
+    removeTabbedWhileRemoving(2, f.c.entryId(1)); // index 2 is past the end by then
+    CHECK(focused == std::vector<NodeTile*> { f.canvas->nodeTile(0) });
+    focused.clear();
+    f.c.insert(1, "eq");
+    removeTabbedWhileRemoving(0, f.c.entryId(1)); // the chain ends up empty
+    CHECK(focused.empty());
+    CHECK(f.c.size() == 0);
+}

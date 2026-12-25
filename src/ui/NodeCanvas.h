@@ -135,6 +135,7 @@ private:
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void timerCallback() override;
     void rebuild();
+    void removeNode(ChainController::EntryId);        // keeps the keyboard ring going if the removed tile had it
     void dragMoved(NodeTile&, int centreY);
     int visualSlot(int index) const;                  // slot tile `index` shows in while the drag gap is open
     void slideTo(NodeTile&, int y);                   // animate (or jump, if !animated) to y; no restart if already headed there

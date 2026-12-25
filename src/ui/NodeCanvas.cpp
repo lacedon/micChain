@@ -328,6 +328,17 @@ void NodeCanvas::timerCallback()
     sink->setLevel(outMeter != nullptr ? meterLevelToProportion(outMeter->peak) : 0.f);
 }
 
+// A member, not the tile's lambda: the removal destroys the tile and the lambda with it.
+void NodeCanvas::removeNode(ChainController::EntryId id)
+{
+    const auto* tile = tileForEntry(id);
+    const bool fromKeyboard = tile != nullptr && tile->hasKeyboardRing();
+    const int index = controller.indexOf(id);
+    // plugin code run by the removal may edit the chain too, so look at the tiles only afterwards
+    if (controller.remove(id) && fromKeyboard && !tiles.empty())
+        focusTile(*tiles[(size_t) juce::jlimit(0, (int) tiles.size() - 1, index)]);
+}
+
 void NodeCanvas::rebuild()
 {
     std::vector<std::unique_ptr<NodeTile>> next;
@@ -343,7 +354,7 @@ void NodeCanvas::rebuild()
             t = std::make_unique<NodeTile>(id, tileName(registry, controller.typeId(i), controller.liveNode(id)), controller.liveNode(id));
             t->onOpen = [this](ChainController::EntryId e) { select(e); };
             t->onBypassChanged = [this](ChainController::EntryId e, bool b) { controller.setBypassed(e, b); };
-            t->onRemove = [this](ChainController::EntryId e) { controller.remove(e); };
+            t->onRemove = [this](ChainController::EntryId e) { removeNode(e); };
             t->onMove = [this](ChainController::EntryId e, int delta) { moveBy(e, delta); };
             t->onDropped = [this](NodeTile& tile, int y) { dropTile(tile.getEntryId(), y); };
             t->onDragMoved = [this](NodeTile& tile, int y)
