@@ -164,4 +164,4 @@ Command-line tools (in `build/micchain_<name>_artefacts/`):
 
 ## License
 
-MicChain is licensed under the GNU AGPL v3 — see [LICENSE](LICENSE). It uses JUCE (AGPLv3 / commercial dual-licensed), the VST3 SDK bundled with JUCE (Steinberg proprietary licence or GPLv3, used here under GPLv3) and Catch2 (BSL-1.0, tests only).
+MicChain is licensed under the GNU AGPL v3 — see [LICENSE](LICENSE). It uses JUCE (AGPLv3 / commercial dual-licensed), the VST3 SDK bundled with JUCE (MIT) and Catch2 (BSL-1.0, tests only).

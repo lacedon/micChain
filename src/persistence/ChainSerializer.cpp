@@ -48,8 +48,8 @@ bool restore(ChainController& c, const juce::ValueTree& t, juce::StringArray& wa
 
 namespace
 {
-// The id comes from a file, and JUCE's text layout in the message can freeze the app: seconds for one very long word, forever
-// for some non-ASCII characters. So only printable ASCII is kept (MicChain's own ids are ASCII).
+// The id comes from a file, and JUCE's text layout in the message can take seconds for one very long word (before JUCE 8.0.11
+// some non-ASCII characters froze it). So it is cut short and only printable ASCII is kept (MicChain's own ids are ASCII).
 juce::String shown(const juce::String& id)
 {
     juce::String text;
