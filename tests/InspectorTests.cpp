@@ -387,8 +387,8 @@ TEST_CASE("Inspector: a note explains Default when the macOS input is MicChain's
     m.sinkUid = "bh"; m.defaultInputUid = "bh"; m.micFollowsDefault = true;
     Inspector ins; ins.setSize(500, 300);
     ins.showInput(m);
-    const juce::String note = "The Mac's default input is MicChain's output, so MicChain would hear itself. "
-                              "Choose a microphone here, or another input in System Settings > Sound.";
+    const juce::String note = "The Mac's default input is MicChain's output,\nso MicChain would hear itself. Choose a microphone here,\n"
+                              "or another input in System Settings > Sound.";
     for (auto mode : { ListenMode::Off, ListenMode::Auto, ListenMode::On })
     {
         m.listenMode = mode;
@@ -396,6 +396,19 @@ TEST_CASE("Inspector: a note explains Default when the macOS input is MicChain's
         ins.setInputModel(m);
         CHECK(ins.inputNote() == note);
     }
+    // Readable in the narrowest window (826 minus the 320 sidebar): every line fits, and the label is tall enough for all.
+    ins.setSize(506, 560);
+    std::function<juce::Label*(juce::Component&)> find = [&](juce::Component& c) -> juce::Label*
+    {
+        if (auto* l = dynamic_cast<juce::Label*>(&c)) if (l->getText() == note) return l;
+        for (auto* child : c.getChildren()) if (auto* l = find(*child)) return l;
+        return nullptr;
+    };
+    auto* label = find(ins);
+    REQUIRE(label != nullptr);
+    const auto lines = juce::StringArray::fromLines(label->getText());
+    CHECK(label->getHeight() >= lines.size() * 16);
+    for (auto& line : lines) CHECK(juce::GlyphArrangement::getStringWidth(label->getFont(), line) <= (float) label->getWidth());
     m.micFollowsDefault = false; m.status = "Running"; ins.setInputModel(m);
     CHECK(ins.inputNote().isEmpty());
     m.micFollowsDefault = true; m.defaultInputUid = {}; m.sinkUid = {}; ins.setInputModel(m); // no devices at all is not this case

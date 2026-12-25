@@ -57,6 +57,7 @@ TEST_CASE("header: Default comes first, names the macOS input and saves as an em
     auto& box = f.bar.micPicker;
     CHECK(box.getSelectedItemIndex() == 0);
     CHECK(box.getText() == "Default (USB Mic)");
+    CHECK(box.getTooltip() == "Default (USB Mic)"); // a long name is cut off in the list
     f.m.micFollowsDefault = false; f.bar.setModel(f.m);
     CHECK(box.getSelectedItemIndex() == 1);
     f.m.micUid = "gone"; f.bar.setModel(f.m); // a missing chosen microphone is not Default

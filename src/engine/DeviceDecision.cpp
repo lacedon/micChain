@@ -54,7 +54,7 @@ juce::String deviceKey(const DeviceSnapshot& now, const Wanted& wanted)
 {
     juce::StringArray parts;
     for (auto& d : now.devices)
-        if (!d.uid.startsWith(mac::aggregateUidPrefix)) parts.add(d.uid + " " + juce::String(d.numInputChannels) + " " + juce::String(d.numOutputChannels));
+        if (!d.uid.startsWith(mac::aggregateUidPrefix)) parts.add(d.uid + (d.numInputChannels > 0 ? " in" : "") + (d.numOutputChannels > 0 ? " out" : ""));
     parts.sort(false);
     parts.addArray({ now.defaultInputUid, wanted.preferredInputUid, wanted.monitorUid, wanted.sinkUid });
     return parts.joinIntoString("\n");

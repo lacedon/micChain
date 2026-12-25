@@ -68,7 +68,8 @@ struct RestartLimit
     void failed(const juce::String& k) { allows(k); ++failures; }
     void reset() { failures = 0; }
 };
-// What a start depends on: the devices (without MicChain's own aggregates), the default input and the wanted devices.
+// What a start depends on: the devices (without MicChain's own aggregates) and whether each has inputs and outputs, the default
+// input and the wanted devices. Not the channel counts: opening a headset may change them, and that would never end.
 juce::String deviceKey(const DeviceSnapshot&, const Wanted&);
 
 // Output-capable devices except the mic (for the sink picker).

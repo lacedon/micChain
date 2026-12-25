@@ -124,6 +124,7 @@ TEST_CASE("decideDevices: user-selectable sink")
         { "BlackHole default mic, BlackHole is sink -> no mic", { { bhMic }, "bh" }, { "", "", "" }, {}, Kind::Stop, "", "", "", "the Mac's default input is MicChain's output" },
         { "Default never moves the output", { { bh, dev("io", "Interface", 2, 2) }, "io" }, { "", "", "io" }, {}, Kind::Stop, "", "", "", "the Mac's default input is MicChain's output" },
         { "a chosen mic with the output as default input", { { bh, micA, dev("io", "Interface", 2, 2) }, "io" }, { "A", "", "io" }, {}, Kind::Rebuild, "A", "io", "", "" },
+        { "chosen mic missing, default input is the output", { { bh }, "bh" }, { "A", "", "" }, {}, Kind::Stop, "", "", "", "No microphone" },
         { "monitor == sink dropped", { { bh, micA, hp }, "A" }, { "", "hp", "hp" }, {}, Kind::Rebuild, "A", "hp", "", "" },
         { "monitor distinct kept", { { bh, micA, hp, mon }, "A" }, { "", "mon", "hp" }, {}, Kind::Rebuild, "A", "hp", "mon", "" },
         { "same pair alive -> none", { { bh, micA, hp }, "A" }, { "", "", "hp" }, { "A", "hp", true, "" }, Kind::None, "", "", "", "" },
@@ -301,7 +302,9 @@ TEST_CASE("device key: changes with the devices, the default input and the wante
     // MicChain's own aggregate is listed to this process while audio runs: a start must not count as a change.
     CHECK(deviceKey({ { bh, micA, micB, dev("com.micchain.aggregate.1", "MicChain Aggregate 1", 2, 2) }, "A" }, w) == key);
     CHECK(deviceKey({ { bh, micA }, "A" }, w) != key);
-    CHECK(deviceKey({ { bh, micA, dev("B", "Mic B", 1) }, "A" }, w) != key);
+    // Only whether it has inputs and outputs: a count that flips on every failed start (a headset) must not reset the limit.
+    CHECK(deviceKey({ { bh, micA, dev("B", "Mic B", 1) }, "A" }, w) == key);
+    CHECK(deviceKey({ { bh, micA, dev("B", "Mic B", 0) }, "A" }, w) != key);
     CHECK(deviceKey({ { bh, micA, dev("B", "Mic B", 2, 2) }, "A" }, w) != key);
     CHECK(deviceKey({ { bh, micA, micB }, "B" }, w) != key);
     CHECK(deviceKey(s, { "", "", "bh" }) != key);

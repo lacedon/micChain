@@ -73,6 +73,7 @@ void fillMicPicker(juce::ComboBox& box, juce::StringArray& uids, const std::vect
     uids = { juce::String() };
     for (auto& d : micCandidates(all, sinkUid)) { uids.add(d.uid); labels.add(d.name); }
     fillBox(box, labels, followsDefault ? 0 : micUid.isEmpty() ? -1 : uids.indexOf(micUid));
+    box.setTooltip(box.getText()); // a long name is cut off in the list
 }
 void fillChannelPicker(juce::ComboBox& box, const std::vector<mac::DeviceInfo>& all, const juce::String& sinkUid, int firstChannel)
 {

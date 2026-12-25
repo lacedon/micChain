@@ -182,8 +182,8 @@ void Inspector::setInputModel(const HeaderBar::Model& m)
     if (offerSettings) noteText << "\nAllow MicChain in System Settings > Privacy & Security > Microphone."
                                    "\nIf it is already allowed, quit and reopen MicChain.";
     else if (m.micFollowsDefault && m.sinkUid.isNotEmpty() && m.defaultInputUid == m.sinkUid) // in every Listening Mode
-        noteText = "The Mac's default input is MicChain's output, so MicChain would hear itself. "
-                   "Choose a microphone here, or another input in System Settings > Sound.";
+        noteText = "The Mac's default input is MicChain's output,\nso MicChain would hear itself. Choose a microphone here,\n"
+                   "or another input in System Settings > Sound."; // noteAt() counts these lines, it does not wrap
     if (noteText == inNote.getText()) return; // the button only changes with the text
     inNote.setText(noteText, juce::dontSendNotification);
     micSettings.setVisible(offerSettings);

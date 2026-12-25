@@ -153,7 +153,7 @@ public:
     {
         monitorUid = uid;
         if (autoSaver != nullptr) autoSaver->setMonitorDeviceUid(uid);
-        if (running) onDevicesChanged();
+        onUserChange();
     }
     void setMonitorGainDb(float db)
     {
@@ -174,7 +174,7 @@ private:
                 stop();
                 applyStatus(mode == micchain::ListenMode::Off ? juce::String("Stopped (mic released)") : waitingStatus());
             }
-            onDevicesChanged(); // starts again if needed, unless the mode is Off or Auto is waiting
+            onDeviceEvent(); // starts again if needed, unless the mode is Off or Auto is waiting
         }
         const auto now = juce::Time::getMillisecondCounter();
         if (updates != nullptr && (lastUpdateTick == 0 || now - lastUpdateTick >= 60000)) { lastUpdateTick = now; updates->tick(); }
@@ -221,6 +221,7 @@ private:
         if (wanted == mode || (wanted == ListenMode::Auto && !autoOk)) return;
         mode = wanted;
         micWatch.askAgain();
+        restartLimit.reset();
         if (autoSaver != nullptr) autoSaver->setListenMode(mode);
         autoListen.reset();
         consumer = false;
@@ -316,7 +317,7 @@ private:
         {
             preferredUid = uid;
             if (autoSaver != nullptr) autoSaver->setInputDeviceUid(uid);
-            onDevicesChanged(); // also when stopped by an error
+            onUserChange();
         };
         h.onRawCompareChanged = [this](bool on) { engine.setRawCompare(on); };
         h.onListenModeChanged = [this](micchain::ListenMode m) { setMode(m); };
@@ -328,7 +329,7 @@ private:
         {
             bufferSize = n;
             if (autoSaver != nullptr) autoSaver->setBufferSize(n);
-            if (running) { stop(); onDevicesChanged(); } // stop() clears `active`, so the decision path rebuilds with the new size
+            stop(); onUserChange(); // stop() clears `active`, so the decision path rebuilds with the new size
         };
         h.refresh();
     }
@@ -338,13 +339,13 @@ private:
         sinkPref = uid;
         if (autoSaver != nullptr) autoSaver->setSinkDeviceUid(uid);
         reevaluateAuto();
-        onDevicesChanged(); // decision path rebuilds if the sink differs; the preference survives fallbacks
+        onUserChange(); // decision path rebuilds if the sink differs; the preference survives fallbacks
     }
     void setSinkChannel(int c)
     {
         sinkChannel = juce::jmax(0, c);
         if (autoSaver != nullptr) autoSaver->setSinkChannel(sinkChannel);
-        if (running) { stop(); onDevicesChanged(); } // routing is fixed at bring-up; a rebuild is the simplest correct re-apply
+        stop(); onUserChange(); // routing is fixed at bring-up; a rebuild is the simplest correct re-apply
     }
 
     micchain::DeviceSnapshot snapshot() { return { micchain::mac::listDevices(), micchain::mac::findDefaultInputUid() }; }
@@ -431,7 +432,13 @@ private:
                + (l.overBudget() ? " (OVER 10 ms)" : "")
                + (action.monitorUid.isNotEmpty() && mac::isBluetooth(action.monitorUid) ? " | Bluetooth monitor adds latency to the monitor path only" : "");
     }
-    // From the DeviceWatcher only: user actions are never held back by the limit.
+    // A choice of the user always tries again, also after too many failed starts. Off and a waiting Auto stay released.
+    void onUserChange()
+    {
+        restartLimit.reset();
+        onDevicesChanged();
+    }
+    // Device events, and the calls that waited in timerCallback(): held back after too many failed starts.
     void onDeviceEvent()
     {
         if (!running && !watcher->woke() && !restartLimit.allows(micchain::deviceKey(snapshot(), wanted()))) return;
