@@ -78,6 +78,8 @@ target_sources(MicChain PRIVATE src/app/Main.cpp src/app/MainWindow.cpp src/app/
 target_compile_definitions(MicChain PRIVATE JUCE_APPLICATION_NAME_STRING="MicChain" JUCE_APPLICATION_VERSION_STRING="${MICCHAIN_VERSION_FULL}"
     MICCHAIN_BUNDLE_ID="${MICCHAIN_BUNDLE_ID}")
 add_dependencies(MicChain micchain_scanner)
+# Link again when the helper changes, so that POST_BUILD copies and signs it (add_dependencies only sets the order).
+set_property(TARGET MicChain APPEND PROPERTY LINK_DEPENDS $<TARGET_FILE:micchain_scanner>)
 # Bundle the scan helper next to the app executable (Main.cpp resolves it there); re-sign ad hoc since the bundle changed.
 # The fixed designated requirement makes macOS treat every build as the same app (Launch at Login). Not for the scanner.
 add_custom_command(TARGET MicChain POST_BUILD
