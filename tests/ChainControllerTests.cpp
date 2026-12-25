@@ -437,6 +437,14 @@ TEST_CASE("engine: a device start with other values while a chain is prepared ap
     SECTION("new chain") { hook = start; f.c.insert(0, "node"); }
     SECTION("new chain, only the block size changes") { want = { kSr, 32 }; hook = start; f.c.insert(0, "node"); }
     SECTION("new chain, only the rate changes") { want = { 96000.0, kBlock }; hook = start; f.c.insert(0, "node"); }
+    SECTION("values change again during the repeat")
+    {
+        want = { 44100.0, 128 };
+        int skip = 2; // the other two nodes of the new chain: the call after them is in the repeat
+        std::function<void()> again = [&] { if (skip-- > 0) hook = again; else start(); };
+        hook = [&] { f.rig.e.prepare(96000.0, 32); hook = again; };
+        f.c.insert(0, "node");
+    }
     SECTION("current chain, prepared again") { f.rig.blocks(12); hook = start; f.rig.e.prepare(44100.0, 128); }
     CHECK(hook == nullptr);
     for (int i = 0; i < f.c.size(); ++i)
