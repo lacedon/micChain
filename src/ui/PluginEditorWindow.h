@@ -29,6 +29,7 @@ public:
 private:
     std::function<void()> onClose;
     juce::AudioProcessor* bound = nullptr;
+    bool resizableSet = false;
     std::unique_ptr<juce::Component> content; // the editor or its viewport; owned here so release() can hand it over
 };
 

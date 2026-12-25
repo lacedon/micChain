@@ -239,8 +239,45 @@ void NodeCanvas::layoutFooter()
                           theme::HelpIcon::size, theme::HelpIcon::size);
 }
 
+bool NodeCanvas::moveBy(ChainController::EntryId id, int delta)
+{
+    auto* tile = tileForEntry(id);
+    // moving: controller.move() runs plugin code, which may run a message loop that delivers a key repeat
+    const int from = controller.indexOf(id), to = from + delta; // -1: removed, the tile not rebuilt yet
+    if (tile == nullptr || moving || from < 0) return false;
+    const auto name = tile->getDisplayName();
+    if (!juce::isPositiveAndBelow(to, controller.size()))
+    {
+        announce(name + (delta < 0 ? " is already first" : " is already last"));
+        return false;
+    }
+    const juce::ScopedValueSetter<bool> guard(moving, true);
+    if (!controller.move(id, to)) return false; // broadcasts synchronously -> rebuild; the tile instance (and its focus) survives
+    auto* moved = tileForEntry(id);
+    if (moved == nullptr) return false; // removed while the plugins were re-created
+    scrollTileIntoView(*moved);
+    announce(name + " moved to position " + juce::String(controller.indexOf(id) + 1) + " of " + juce::String(controller.size()));
+    return true;
+}
+
 bool NodeCanvas::handleShortcut(const juce::KeyPress& k)
 {
+    const bool up = k == juce::KeyPress(juce::KeyPress::upKey, juce::ModifierKeys::commandModifier, 0);
+    if (up || k == juce::KeyPress(juce::KeyPress::downKey, juce::ModifierKeys::commandModifier, 0))
+    {
+        auto* target = tileForEntry(selected);
+        for (auto& t : tiles)
+        {
+            if (t->isDragging()) return true; // the drop decides where it goes
+            if (t->hasKeyboardRing()) target = t.get(); // not one a mouse click left focused
+        }
+        if (target == nullptr) return false;
+        const auto id = target->getEntryId();
+        // the move rebuilds the settings panel, which may have held the focus
+        if (moveBy(id, up ? -1 : 1))
+            if (auto* t = tileForEntry(id); t != nullptr && !t->hasKeyboardFocus(true)) focusTile(*t);
+        return true;
+    }
     if (k.getModifiers().isAnyModifierKeyDown() || k.getTextCharacter() != 'r') return false;
     processingToggle.setToggleState(!processingToggle.getToggleState(), juce::dontSendNotification);
     processingToggle.onClick(); // sync, unlike triggerClick()
@@ -291,6 +328,17 @@ void NodeCanvas::timerCallback()
     sink->setLevel(outMeter != nullptr ? meterLevelToProportion(outMeter->peak) : 0.f);
 }
 
+// A member, not the tile's lambda: the removal destroys the tile and the lambda with it.
+void NodeCanvas::removeNode(ChainController::EntryId id)
+{
+    const auto* tile = tileForEntry(id);
+    const bool fromKeyboard = tile != nullptr && tile->hasKeyboardRing();
+    const int index = controller.indexOf(id);
+    // plugin code run by the removal may edit the chain too, so look at the tiles only afterwards
+    if (controller.remove(id) && fromKeyboard && !tiles.empty())
+        focusTile(*tiles[(size_t) juce::jlimit(0, (int) tiles.size() - 1, index)]);
+}
+
 void NodeCanvas::rebuild()
 {
     std::vector<std::unique_ptr<NodeTile>> next;
@@ -306,7 +354,8 @@ void NodeCanvas::rebuild()
             t = std::make_unique<NodeTile>(id, tileName(registry, controller.typeId(i), controller.liveNode(id)), controller.liveNode(id));
             t->onOpen = [this](ChainController::EntryId e) { select(e); };
             t->onBypassChanged = [this](ChainController::EntryId e, bool b) { controller.setBypassed(e, b); };
-            t->onRemove = [this](ChainController::EntryId e) { controller.remove(e); };
+            t->onRemove = [this](ChainController::EntryId e) { removeNode(e); };
+            t->onMove = [this](ChainController::EntryId e, int delta) { moveBy(e, delta); };
             t->onDropped = [this](NodeTile& tile, int y) { dropTile(tile.getEntryId(), y); };
             t->onDragMoved = [this](NodeTile& tile, int y)
             {

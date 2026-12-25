@@ -521,9 +521,8 @@ TEST_CASE("tile: accessible titles and the selected suffix")
     CHECK(t->removeButton().getComponentID() == "remove");
     CHECK(t->bypassButton().getTitle() == "Enable Gain");
     CHECK(t->editButton().getTitle() == "Edit Gain");
-    bool reorder = false;
-    for (auto* c : t->getChildren()) reorder |= c->getTitle() == "Reorder Gain";
-    CHECK(reorder);
+    CHECK(t->moveUpButton().getTitle() == "Move Gain up");
+    CHECK(t->moveDownButton().getTitle() == "Move Gain down");
     f.canvas->setSelectedEntry(t->getEntryId());
     CHECK(t->getTitle() == "Gain (selected)");
 }
@@ -963,4 +962,246 @@ TEST_CASE("tile: remove/bypass/edit show the pointing hand, disabled ones the ar
     }
     CHECK(f.canvas->sourceTile()->editButton().getMouseCursor() == juce::MouseCursor::PointingHandCursor);
     CHECK(f.canvas->sinkTile()->editButton().getMouseCursor() == juce::MouseCursor::PointingHandCursor);
+}
+
+namespace
+{
+const juce::KeyPress cmdUp { juce::KeyPress::upKey, juce::ModifierKeys::commandModifier, 0 };
+const juce::KeyPress cmdDown { juce::KeyPress::downKey, juce::ModifierKeys::commandModifier, 0 };
+struct MoveFix : UiFix
+{
+    juce::StringArray said;
+    using UiFix::UiFix;
+    void listen() { canvas->announce = [this](const juce::String& s) { said.add(s); }; }
+};
+}
+
+TEST_CASE("reorder: Cmd+Up/Down moves the selected node, keeps its tile and selection, announces")
+{
+    MoveFix f;
+    f.listen();
+    CHECK_FALSE(f.canvas->handleShortcut(cmdUp)); // nothing selected
+    f.canvas->setSelectedEntry(NodeCanvas::sourceEntryId);
+    CHECK_FALSE(f.canvas->handleShortcut(cmdDown)); // the Input tile is fixed
+    const auto id = f.c.entryId(2);
+    auto* tile = f.canvas->tileForEntry(id);
+    f.canvas->setSelectedEntry(id);
+    CHECK_FALSE(f.canvas->handleShortcut(juce::KeyPress(juce::KeyPress::upKey)));
+    CHECK(f.canvas->handleShortcut(cmdUp));
+    CHECK(f.c.indexOf(id) == 1);
+    CHECK(f.canvas->nodeTile(1) == tile);
+    CHECK(f.canvas->selectedEntry() == id);
+    CHECK(f.canvas->handleShortcut(cmdDown));
+    auto* live = f.c.liveNode(id);
+    CHECK(f.canvas->handleShortcut(cmdDown));
+    CHECK(f.c.liveNode(id) == live); // already last: no rebuild
+    CHECK(f.said == juce::StringArray { "EQ moved to position 2 of 3", "EQ moved to position 3 of 3", "EQ is already last" });
+    f.said.clear();
+    f.canvas->moveBy(f.c.entryId(0), -1);
+    CHECK(f.said == juce::StringArray { "Gain is already first" });
+}
+
+TEST_CASE("reorder: a move asked for while one is running is ignored, as is one during a drag")
+{
+    MoveFix f;
+    f.listen();
+    const auto gain = f.c.entryId(0), eq = f.c.entryId(2);
+    // a key repeat delivered by a message loop that plugin code runs inside controller.move()
+    f.c.beforeChange = [&] { f.canvas->moveBy(eq, -1); };
+    f.canvas->moveBy(gain, 1);
+    f.c.beforeChange = nullptr;
+    CHECK(f.tileNames() == std::vector<juce::String> { "Noise Gate", "Gain", "EQ" });
+    CHECK(f.said == juce::StringArray { "Gain moved to position 2 of 3" });
+
+    f.canvas->setSelectedEntry(eq);
+    auto* t = f.canvas->tileForEntry(gain);
+    t->mouseDown(mouseEvent(*t, { 8.f, 30.f }, false));
+    t->mouseDrag(mouseEvent(*t, { 8.f, 40.f }, true));
+    REQUIRE(t->isDragging());
+    CHECK(f.canvas->handleShortcut(cmdUp));
+    CHECK(f.c.indexOf(eq) == 2);
+    CHECK(f.said.size() == 1);
+}
+
+TEST_CASE("reorder: the chain list leaves Cmd+Up/Down alone and a moved tile scrolls into view")
+{
+    MoveFix f { "gain", "gate", "eq", "gain", "gate", "eq", "gain", "gate" };
+    f.listen();
+    f.canvas->setBounds(0, 0, 320, 560);
+    auto& view = f.canvas->chainView();
+    REQUIRE(view.getVerticalScrollBar().isVisible());
+    CHECK_FALSE(view.keyPressed(cmdUp)); // it is between a focused tile button and the window
+    CHECK_FALSE(view.keyPressed(cmdDown));
+    const auto id = f.c.entryId(0);
+    for (int i = 0; i < 7; ++i) f.canvas->moveBy(id, 1);
+    CHECK(f.c.indexOf(id) == 7);
+    CHECK(view.getViewArea().contains(f.canvas->tileForEntry(id)->getBounds()));
+}
+
+TEST_CASE("reorder: Move up / Move down are press actions for screen readers, and no Tab stops")
+{
+    MoveFix f;
+    f.listen();
+    f.canvas->addToDesktop(0); // never made visible; accessibility handlers need a window
+    auto* t = f.canvas->nodeTile(0);
+    juce::AccessibilityHandler* handlers[2] {};
+    int i = 0;
+    for (auto* b : { &t->moveUpButton(), &t->moveDownButton() })
+    {
+        CHECK_FALSE(b->getWantsKeyboardFocus());
+        CHECK(b->isEnabled());
+        handlers[i] = b->getAccessibilityHandler();
+        REQUIRE(handlers[i] != nullptr);
+        CHECK(handlers[i]->getRole() == juce::AccessibilityRole::button);
+        CHECK(handlers[i++]->getActions().contains(juce::AccessibilityActionType::press));
+    }
+    handlers[1]->getActions().invoke(juce::AccessibilityActionType::press);
+    REQUIRE(pumpUntil([&] { return !f.said.isEmpty(); })); // button presses are asynchronous
+    CHECK(f.canvas->nodeTile(1) == t);
+    CHECK(t->moveDownButton().getAccessibilityHandler() == handlers[1]); // the VoiceOver cursor stays on it
+    CHECK(f.said == juce::StringArray { "Gain moved to position 2 of 3" });
+    f.canvas->removeFromDesktop();
+}
+
+TEST_CASE("tile buttons: a focus ring for keyboard focus, none after a click, also restored focus")
+{
+    UiFix f;
+    auto* t = f.canvas->nodeTile(0);
+    const auto shot = [&] { return t->createComponentSnapshot(t->getLocalBounds()); };
+    const auto same = [](const juce::Image& a, const juce::Image& b)
+    {
+        for (int y = 0; y < a.getHeight(); ++y)
+            for (int x = 0; x < a.getWidth(); ++x)
+                if (a.getPixelAt(x, y) != b.getPixelAt(x, y)) return false;
+        return true;
+    };
+    const auto plain = shot();
+    for (auto* b : { &t->removeButton(), &t->bypassButton(), &t->editButton() })
+    {
+        juce::Component& c = *b;
+        c.focusGained(juce::Component::focusChangedByMouseClick);
+        CHECK(same(shot(), plain));
+        c.focusLost(juce::Component::focusChangedDirectly);
+        c.focusGained(juce::Component::focusChangedDirectly); // the window is activated again, or a Remove handed it on
+        CHECK(same(shot(), plain));
+        CHECK_FALSE(t->hasKeyboardRing());
+        c.focusGained(juce::Component::focusChangedByTabKey);
+        CHECK_FALSE(same(shot(), plain));
+        c.focusLost(juce::Component::focusChangedDirectly); // no component has the focus: the window lost it
+        CHECK(same(shot(), plain));
+        c.focusGained(juce::Component::focusChangedDirectly);
+        CHECK_FALSE(same(shot(), plain));
+        t->mouseDown(mouseEvent(*t, { 100.f, 30.f }, false)); // a click on the body of the same tile
+        CHECK(same(shot(), plain));
+        c.focusLost(juce::Component::focusChangedDirectly);
+    }
+}
+
+TEST_CASE("reorder: the tile focused from the keyboard wins over the selection, and gets the focus back")
+{
+    MoveFix f;
+    f.listen();
+    const auto gain = f.c.entryId(0), eq = f.c.entryId(2);
+    std::vector<NodeTile*> focused;
+    f.canvas->focusTile = [&](NodeTile& t) { focused.push_back(&t); };
+    f.canvas->setSelectedEntry(eq);
+    juce::Component& edit = f.canvas->tileForEntry(gain)->editButton();
+    edit.focusGained(juce::Component::focusChangedDirectly); // left there by a mouse click on another tile's Remove
+    CHECK(f.canvas->handleShortcut(cmdUp));
+    CHECK(f.c.indexOf(eq) == 1);
+    CHECK(f.c.indexOf(gain) == 0);
+    CHECK(focused == std::vector<NodeTile*> { f.canvas->tileForEntry(eq) });
+
+    edit.focusGained(juce::Component::focusChangedByTabKey);
+    CHECK(f.canvas->handleShortcut(cmdDown));
+    CHECK(f.c.indexOf(gain) == 1);
+    CHECK(f.canvas->selectedEntry() == eq);
+
+    focused.clear();
+    edit.focusLost(juce::Component::focusChangedDirectly);
+    CHECK(f.canvas->handleShortcut(cmdUp)); // EQ is first now: nothing moves, the focus stays where it is
+    CHECK(f.said[f.said.size() - 1] == "EQ is already first");
+    CHECK(focused.empty());
+}
+
+TEST_CASE("reorder: nothing is announced for a node removed before or during the move")
+{
+    MoveFix f;
+    f.listen();
+    const auto gain = f.c.entryId(0), gate = f.c.entryId(1);
+    f.c.beforeChange = [&] // the entry is gone, its tile not rebuilt yet
+    {
+        f.c.beforeChange = nullptr;
+        CHECK_FALSE(f.canvas->moveBy(gain, 1));
+        CHECK_FALSE(f.canvas->moveBy(gain, -1)); // not "already first" either
+    };
+    f.c.remove(gain);
+    f.c.beforeChange = [&] // removed while the move's plugins are re-created
+    {
+        f.c.beforeChange = nullptr;
+        f.c.remove(gate);
+    };
+    CHECK_FALSE(f.canvas->moveBy(gate, 1));
+    CHECK(f.said.isEmpty());
+}
+
+TEST_CASE("reorder: the Move actions leave the mouse to the tile")
+{
+    UiFix f;
+    auto* t = f.canvas->nodeTile(0);
+    for (auto* b : { &t->moveUpButton(), &t->moveDownButton() })
+        CHECK(t->getComponentAt(b->getBounds().getCentre()) == t);
+}
+
+TEST_CASE("reorder: after a removal from the keyboard the next tile gets the ring, after a click none does")
+{
+    UiFix f { "gain", "gate", "eq", "limiter" };
+    std::vector<NodeTile*> focused;
+    f.canvas->focusTile = [&](NodeTile& t) { focused.push_back(&t); };
+    const auto removeTabbed = [&](int i)
+    {
+        auto& b = f.canvas->nodeTile(i)->removeButton();
+        static_cast<juce::Component&>(b).focusGained(juce::Component::focusChangedByTabKey);
+        click(b);
+    };
+    removeTabbed(1);
+    CHECK(focused == std::vector<NodeTile*> { f.canvas->nodeTile(1) }); // the one that moved up into its place
+    focused.clear();
+    removeTabbed(2); // the last one
+    CHECK(focused == std::vector<NodeTile*> { f.canvas->nodeTile(1) });
+
+    focused.clear();
+    auto& b = f.canvas->nodeTile(0)->removeButton();
+    juce::Component& c = b;
+    c.focusGained(juce::Component::focusChangedByTabKey);
+    c.mouseDown(mouseEvent(c, { 8.f, 8.f }, false)); // a click on the tabbed-to button
+    CHECK_FALSE(f.canvas->nodeTile(0)->hasKeyboardRing());
+    click(b);
+    CHECK(focused.empty());
+    CHECK(f.c.size() == 1);
+
+    removeTabbed(0); // nothing left to focus
+    CHECK(focused.empty());
+    CHECK(f.c.size() == 0);
+}
+
+TEST_CASE("reorder: a removal from the keyboard copes with plugin code that removes more nodes")
+{
+    UiFix f;
+    std::vector<NodeTile*> focused;
+    f.canvas->focusTile = [&](NodeTile& t) { focused.push_back(&t); };
+    const auto removeTabbedWhileRemoving = [&](int i, ChainController::EntryId other)
+    {
+        f.c.beforeChange = [&f, other] { f.c.beforeChange = nullptr; f.c.remove(other); };
+        auto& b = f.canvas->nodeTile(i)->removeButton();
+        static_cast<juce::Component&>(b).focusGained(juce::Component::focusChangedByTabKey);
+        click(b);
+    };
+    removeTabbedWhileRemoving(2, f.c.entryId(1)); // index 2 is past the end by then
+    CHECK(focused == std::vector<NodeTile*> { f.canvas->nodeTile(0) });
+    focused.clear();
+    f.c.insert(1, "eq");
+    removeTabbedWhileRemoving(0, f.c.entryId(1)); // the chain ends up empty
+    CHECK(focused.empty());
+    CHECK(f.c.size() == 0);
 }
