@@ -65,7 +65,7 @@ public:
         watcher.reset();
         if (autoSaver != nullptr) autoSaver->flush();
         autoSaver.reset();
-        stop();
+        closeDevice(); // not stop(): quitting must not wait
         juce::LookAndFeel::setDefaultLookAndFeel(nullptr); // only an open alert may be left, and it falls back to JUCE's own; detach before freeing it
         lookAndFeel.reset();
     }
@@ -166,6 +166,16 @@ private:
     void timerCallback() override
     {
         engine.collectGarbage();
+        if (!engine.isPreparing() && (stopDue || rebuildDue))
+        {
+            rebuildDue = false;
+            if (std::exchange(stopDue, false))
+            {
+                stop();
+                applyStatus(mode == micchain::ListenMode::Off ? juce::String("Stopped (mic released)") : waitingStatus());
+            }
+            onDevicesChanged(); // starts again if needed, unless the mode is Off or Auto is waiting
+        }
         const auto now = juce::Time::getMillisecondCounter();
         if (updates != nullptr && (lastUpdateTick == 0 || now - lastUpdateTick >= 60000)) { lastUpdateTick = now; updates->tick(); }
         if (autoOn() && now - lastAutoTick >= 500) { lastAutoTick = now; feedAuto(); }
@@ -362,6 +372,7 @@ private:
     juce::String bringUp(const micchain::Action& action)
     {
         using namespace micchain;
+        stopDue = rebuildDue = false; // this start does what waits; a request made while it runs sets them again
         micWatch.set(mac::micAccess());
         if (micWatch.ask()) mac::requestMicAccess();
         const auto gate = micGate(micWatch.access);
@@ -390,7 +401,9 @@ private:
         auto r = routing;
         if (!r.monitorChannels.empty() && r.monitorChannels.back() >= activeOut) r.monitorChannels.clear(); // monitor didn't open: BlackHole path unaffected
         engine.setRouting(r);
-        deviceManager.addAudioCallback(&engine); // device is running: prepares the engine with the real sr/block
+        running = true; // a settings change in a plugin's message loop below must count; every caller sets the final status
+        dev = micchain::addCallback(deviceManager, engine); // device is running: prepares the engine with the real sr/block
+        if (dev == nullptr) { stop(); return "Error: the audio device was closed while it was being started"; }
         if (autoSaver != nullptr) autoSaver->rememberInputDeviceUid(action.inputUid); // every successful start passes here
         active = { action.inputUid, action.sinkUid, true, action.monitorUid };
         if (watcher != nullptr) watcher->watchSubDevices(mac::objectIdsForUids({ action.inputUid.toStdString(), action.sinkUid.toStdString(), action.monitorUid.toStdString() }));
@@ -421,6 +434,8 @@ private:
     }
     void rebuild()
     {
+        // not now, later: a plugin's message loop while the device starts, or at launch while the chain loads (no watcher yet)
+        if (engine.isPreparing() || watcher == nullptr) { rebuildDue = true; return; }
         using namespace micchain;
         const bool woke = watcher->takeWoke(); // after sleep the aggregate may be dead even if it still reports alive
         active.aggregateAlive = aggregate != nullptr && !woke && mac::deviceIsAlive(aggregate->audioObjectId());
@@ -446,6 +461,11 @@ private:
     }
     void stop()
     {
+        if (engine.isPreparing()) { stopDue = true; return; } // a plugin's message loop: the device is being started
+        closeDevice();
+    }
+    void closeDevice()
+    {
         deviceManager.removeAudioCallback(&engine); // no-op if not added
         deviceManager.closeAudioDevice();
         aggregate.reset(); // destroys the aggregate; safe to call repeatedly
@@ -456,6 +476,9 @@ private:
     std::unique_ptr<MainWindow> window;
     std::unique_ptr<micchain::mac::StatusItem> tray; // created in initialise(): the status item needs a running NSApplication
     bool running = false;
+    // A call that waits, see timerCallback(). Kept apart: a waiting rebuild() must not force a restart, because starting
+    // creates an aggregate device, and that is a device change which would ask for the next one.
+    bool stopDue = false, rebuildDue = false;
     micchain::ListenMode mode = micchain::ListenMode::On;
     micchain::AutoListen autoListen;
     bool consumer = false; // last flag from consumerWatcher
