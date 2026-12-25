@@ -22,10 +22,29 @@ bool isMissing(const juce::File& f)
     return std::filesystem::status(toPath(f), ec).type() == std::filesystem::file_type::not_found;
 }
 bool readWhole(const juce::File& f, juce::MemoryBlock& bytes) { return f.loadFileAsData(bytes) && (juce::int64) bytes.getSize() == f.getSize(); }
+// What PluginNode::setStateTree() would refuse, and with it the plugin's settings.
+// A state is empty or "<bytes>.<data>", with a data character for every 6 bits, rounded up.
+bool isDamaged(const juce::ValueTree& plugin)
+{
+    if (juce::parseXML(plugin["description"].toString()) == nullptr) return true;
+    const auto state = plugin["state"].toString();
+    if (state.isEmpty()) return false;
+    const auto size = state.getLargeIntValue();
+    const juce::int64 chars = state.fromFirstOccurrenceOf(".", false, false).length();
+    // size == chars * 3 / 4 goes first: it keeps a huge or negative size out of the multiplication and of JUCE's decoder.
+    return !state.containsChar('.') || size != chars * 3 / 4 || chars != (size * 8 + 5) / 6;
+}
 juce::ValueTree read(const juce::File& f)
 {
-    if (auto xml = juce::parseXML(f)) return juce::ValueTree::fromXml(*xml);
-    return {};
+    // JUCE also accepts a file that was cut off inside a closing tag, without the nodes after it.
+    const auto text = f.loadFileAsString();
+    if (text.lastIndexOfChar('>') < text.lastIndexOfChar('<')) return {};
+    const auto xml = juce::parseXML(f);
+    if (xml == nullptr) return {};
+    const auto tree = juce::ValueTree::fromXml(*xml);
+    for (auto node : tree.getChildWithName("Chain"))
+        if (const auto plugin = node.getChildWithName("Plugin"); plugin.isValid() && isDamaged(plugin)) return {};
+    return tree;
 }
 }
 

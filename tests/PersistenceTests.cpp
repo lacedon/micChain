@@ -809,6 +809,132 @@ TEST_CASE("unknownNodes: ids from a file are made safe to show")
     CHECK(listed({ "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "b" }) == ten + " and 2 more");
 }
 
+TEST_CASE("store: a chain file cut off anywhere loads completely or not at all")
+{
+    Fix f; TempDir t; PresetStore s(t.dir);
+    f.c.loadDefault();
+    REQUIRE(s.savePreset("p", toValueTree(f.c)));
+    const auto file = s.presetsDir().getChildFile("p.xml");
+    const auto whole = file.loadFileAsString();
+    for (int length = 0; length < whole.length(); ++length)
+    {
+        REQUIRE(file.replaceWithText(whole.substring(0, length)));
+        juce::StringArray w;
+        if (restore(f.c, s.loadPreset("p"), w)) { INFO(whole.substring(0, length)); CHECK(f.ids() == defaults); }
+    }
+}
+
+TEST_CASE("store: hand-edited chain files still load")
+{
+    TempDir t; PresetStore s(t.dir);
+    s.presetsDir().createDirectory();
+    const auto text = savedWith({ "gate" }).toXmlString().trim();
+    for (auto& edited : { text, text + "\r\n\r\n", text + "\n<!-- a > b, a < b -->\n", text + "\nnote", juce::String::charToString(0xfeff) + text })
+    {
+        INFO(edited);
+        REQUIRE(s.presetsDir().getChildFile("p.xml").replaceWithText(edited));
+        CHECK(s.loadPreset("p").getChildWithName("Chain").getNumChildren() == 1);
+    }
+}
+
+// The plugin data check must refuse nothing that MicChain has written, in any version.
+TEST_CASE("store: every kind of plugin data MicChain has written loads unchanged", "[plugin]")
+{
+    TempDir t; PresetStore s(t.dir);
+    const auto loads = [&](const juce::String& name, const juce::String& state)
+    {
+        const auto d = test::desc(name, name);
+        auto root = savedWith({});
+        auto n = node(test::typeOf(d));
+        juce::ValueTree plugin("Plugin");
+        plugin.setProperty("description", d.createXml()->toString(), nullptr);
+        plugin.setProperty("state", state, nullptr);
+        n.addChild(plugin, -1, nullptr);
+        root.getChildWithName("Chain").addChild(n, -1, nullptr);
+        REQUIRE(s.saveCurrent(root));
+        CHECK(s.loadCurrent().toXmlString() == root.toXmlString());
+    };
+
+    juce::String every;
+    for (juce::juce_wchar c = 1; c <= 0xffff; ++c)
+        if (c < 0xd800 || c > 0xdfff) every << juce::String::charToString(c);
+    for (auto& name : { juce::String(), juce::String("a < b > c </PLUGIN> & \"d\" 'e' ]]> <!-- f"), juce::String("line\r\nbreak\ttab "),
+                        juce::String::charToString(0x1f399), juce::String::charToString(0xd800), every })
+    {
+        INFO(name.substring(0, 60));
+        loads(name, "0."); // a plugin without a state, up to v0.4.11
+    }
+
+    juce::Random random(62);
+    juce::MemoryBlock bytes(8 * 1024 * 1024 + 2);
+    random.fillBitsRandomly(bytes.getData(), bytes.getSize());
+    loads("Plugin", bytes.toBase64Encoding()); // very large
+    for (size_t size = 0; size <= 12; ++size)
+    {
+        INFO(size);
+        loads("Plugin", juce::MemoryBlock(bytes.getData(), size).toBase64Encoding());
+    }
+    loads("Plugin", {}); // a plugin without a state, since v0.4.12
+}
+
+TEST_CASE("restoreCurrent: a chain cut off inside a closing tag is reported and kept in a backup")
+{
+    Fix f; TempDir t; PresetStore s(t.dir);
+    f.c.insert(0, "gate"); f.c.insert(1, "gain");
+    REQUIRE(s.saveCurrent(toValueTree(f.c)));
+    const auto text = s.currentFile().loadFileAsString();
+    const auto cut = text.substring(0, text.indexOf("</") + 4);
+    REQUIRE(s.currentFile().replaceWithText(cut));
+    CHECK(restoreCurrent(f.c, s, s.loadCurrent()).contains("could not be opened"));
+    CHECK(f.ids() == defaults);
+    REQUIRE(badFiles(t).size() == 1);
+    CHECK(badFiles(t)[0].loadFileAsString() == cut);
+}
+
+TEST_CASE("restoreCurrent: a chain with damaged plugin data is reported and kept in a backup", "[plugin]")
+{
+    Fix f; TempDir t; PresetStore s(t.dir);
+    const auto d = test::desc("State", "Acme");
+    const auto type = test::typeOf(d);
+    f.r.registerNode(type, "State", [&] { return std::make_unique<PluginNode>(std::make_unique<test::Fake>("State"), d); });
+    const auto launch = [&](const juce::String& state, const juce::String& description)
+    {
+        juce::ValueTree root("MicChain"), chain("Chain"), n("Node"), plugin("Plugin");
+        root.setProperty("version", 1, nullptr);
+        n.setProperty("typeId", type, nullptr);
+        plugin.setProperty("description", description, nullptr);
+        plugin.setProperty("state", state, nullptr);
+        n.addChild(plugin, -1, nullptr); chain.addChild(n, -1, nullptr); root.addChild(chain, -1, nullptr);
+        REQUIRE(s.saveCurrent(root));
+        return restoreCurrent(f.c, s, s.loadCurrent());
+    };
+    const auto good = d.createXml()->toString();
+    const auto state = juce::MemoryBlock("mine", 4).toBase64Encoding();
+    const auto three = juce::MemoryBlock("abc", 3).toBase64Encoding();
+
+    for (auto& whole : { state, juce::MemoryBlock().toBase64Encoding(), juce::String() }) // the last two: a plugin without a state
+    {
+        INFO(whole);
+        CHECK(launch(whole, good).isEmpty());
+        CHECK(f.ids() == Ids { type });
+    }
+    CHECK(badFiles(t).isEmpty());
+
+    int copies = 0;
+    const auto damaged = [&](const juce::String& st, const juce::String& description)
+    {
+        INFO(st << " / " << description);
+        CHECK(launch(st, description).contains("could not be opened"));
+        CHECK(f.ids() == defaults);
+        CHECK(badFiles(t).size() == ++copies);
+    };
+    damaged(state.removeCharacters("."), good);
+    damaged(state.dropLastCharacters(1), good);
+    damaged(three + "A", good); // one too many, which 3/4 of the length alone does not show
+    damaged("-1.", good); // a size below 0 must not reach JUCE's decoder
+    damaged(state, good.replace("<PLUGIN", "PLUGIN"));
+}
+
 TEST_CASE("restoreCurrent: edits made before audio starts are saved and survive the start")
 {
     Fix f; TempDir t; PresetStore s(t.dir);
@@ -1155,7 +1281,7 @@ TEST_CASE("savedMonitorGainDb: never above 0 dB, muted when missing or not a num
 TEST_CASE("restoreCurrent: a skipped plugin's saved state is kept verbatim, without a warning or a backup (#37)")
 {
     TempDir t; PresetStore s(t.dir);
-    juce::ValueTree plugin("Plugin"); plugin.setProperty("state", "abc", nullptr); 
+    juce::ValueTree plugin("Plugin"); plugin.setProperty("description", "<PLUGIN/>", nullptr); plugin.setProperty("state", "3.abcd", nullptr);
     juce::ValueTree inner("PARAM"); inner.setProperty("value", "nan", nullptr); // where the built-in check looks
     plugin.addChild(inner, -1, nullptr);
     auto saved = savedWith({ "plugin:missing" });

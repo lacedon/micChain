@@ -412,8 +412,8 @@ TEST_CASE("Content: Save as keeps the state of a missing plugin across an autosa
     ContentRig f;
     f.r.registerNode("missing", "Missing", [] { return std::make_unique<PlaceholderNode>("missing"); });
     juce::ValueTree state("Plugin");
-    state.setProperty("description", "kept description", nullptr);
-    state.setProperty("state", "kept state", nullptr);
+    state.setProperty("description", "<PLUGIN/>", nullptr);
+    state.setProperty("state", "3.kept", nullptr);
     f.c.loadEntries({ { "missing", false, state } });
     auto& w = f.build();
     AutoSaver autosave(f.c, f.store);
