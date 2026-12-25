@@ -42,7 +42,13 @@ void Engine::prepare(double sampleRate, int block)
     monSmooth.setCurrentAndTargetValue(monGain.load());
     const GarbageHold hold(*this); // a node's prepareToPlay() may run a message loop that replaces and collects its chain
     for (Chain* c : { current, fading, pending.load() })
-        if (c != nullptr) c->prepare(sr, maxBlock);
+        if (c != nullptr) prepareChain(*c);
+}
+void Engine::prepareChain(Chain& c)
+{
+    // A node may run a message loop in which the audio device starts with other values: then prepare again with those.
+    double rate; int block;
+    do { rate = sr; block = maxBlock; c.prepare(rate, block); } while (rate != sr || block != maxBlock);
 }
 int Engine::crossfadeSamples() const { return xfade; }
 
@@ -68,7 +74,7 @@ void Engine::publishChain(std::unique_ptr<Chain> chain)
     collectGarbage();
     // nullptr -> empty chain (pass-through), since a null `pending` means "nothing new" to the audio thread.
     if (chain == nullptr) chain = std::make_unique<Chain>(std::vector<std::unique_ptr<NodeBase>> {});
-    chain->prepare(sr, maxBlock);
+    prepareChain(*chain);
     // A chain the audio thread never adopted is superseded; the exchange guarantees exactly one side owns it.
     // Keep it rather than free it: with audio stopped it is the chain the UI still points into until it is notified.
     if (Chain* old = pending.exchange(chain.release())) superseded.emplace_back(old);

@@ -416,3 +416,42 @@ TEST_CASE("engine: a chain replaced while it is being prepared again outlives th
     rig.e.collectGarbage();
     CHECK(dead);
 }
+
+TEST_CASE("engine: a device start with other values while a chain is prepared applies to every node", "[reentrant]")
+{
+    struct Node : test::GainNode
+    {
+        std::function<void()>& hook; std::pair<double, int> got; int prepares = 0;
+        explicit Node(std::function<void()>& h) : GainNode(1.f), hook(h) {}
+        void prepareToPlay(double sr, int block) override { got = { sr, block }; ++prepares; if (auto h = std::exchange(hook, nullptr)) h(); }
+    };
+    std::function<void()> hook;
+    Fix f;
+    f.r.registerNode("node", "node", [&] { return std::make_unique<Node>(hook); });
+    f.c.insert(0, "node");
+    f.c.insert(1, "node");
+    const auto node = [&](int i) { return static_cast<Node*>(f.c.liveNode(f.c.entryId(i))); };
+    std::pair<double, int> want { 96000.0, 32 };
+    // what a device start in a nested message loop does
+    const auto start = [&] { f.rig.e.prepare(want.first, want.second); };
+    SECTION("new chain") { hook = start; f.c.insert(0, "node"); }
+    SECTION("new chain, only the block size changes") { want = { kSr, 32 }; hook = start; f.c.insert(0, "node"); }
+    SECTION("new chain, only the rate changes") { want = { 96000.0, kBlock }; hook = start; f.c.insert(0, "node"); }
+    SECTION("values change again during the repeat")
+    {
+        want = { 44100.0, 128 };
+        int skip = 2; // the other two nodes of the new chain: the call after them is in the repeat
+        std::function<void()> again = [&] { if (skip-- > 0) hook = again; else start(); };
+        hook = [&] { f.rig.e.prepare(96000.0, 32); hook = again; };
+        f.c.insert(0, "node");
+    }
+    SECTION("current chain, prepared again") { f.rig.blocks(12); hook = start; f.rig.e.prepare(44100.0, 128); }
+    CHECK(hook == nullptr);
+    for (int i = 0; i < f.c.size(); ++i)
+        CHECK(node(i)->got == want);
+
+    // without a change in between, one prepare per node
+    const int before = node(0)->prepares;
+    f.rig.e.prepare(want.first, want.second);
+    CHECK(node(0)->prepares == before + 1);
+}
