@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "ChainHarness.h"
 #include "engine/PlaceholderNode.h"
 #include "nodes/BuiltInNodes.h"
@@ -310,4 +311,157 @@ TEST_CASE("Missing plugin tile shows the missing-plugin screen with the reason",
     CHECK(w.inspector.messageText().contains(ph->reason()));
     CHECK(w.inspector.messageText().startsWith("This plugin could not be loaded."));
     CHECK(w.editors.numOpen() == 0);
+}
+
+namespace
+{
+// A plugin whose editor's destructor first runs `onClose` once, as a message loop in there would.
+struct ClosingFake : Fake
+{
+    struct Editor : juce::AudioProcessorEditor
+    {
+        explicit Editor(ClosingFake& p) : juce::AudioProcessorEditor(p), owner(p) { setSize(200, 100); }
+        ~Editor() override
+        {
+            if (auto f = std::exchange(owner.onClose, nullptr)) f();
+            owner.name << "!"; // touches the plugin after the loop
+            processor.editorBeingDeleted(this);
+        }
+        ClosingFake& owner;
+    };
+    std::function<void()>& onClose;
+    explicit ClosingFake(std::function<void()>& f) : Fake("Closing"), onClose(f) {}
+    bool hasEditor() const override { return true; }
+    juce::AudioProcessorEditor* createEditor() override { return new Editor(*this); }
+};
+}
+
+TEST_CASE("Plugin editor: chain edited while an editor is destroyed", "[plugin][ui][reentrant]")
+{
+    std::function<void()> onClose; // before f: its editors use it when they die
+    ContentRig f;
+    const auto d = desc("Closing", "Acme");
+    f.r.registerNode(typeOf(d), "Closing", [&] { return std::make_unique<PluginNode>(std::make_unique<ClosingFake>(onClose), d); });
+    const auto gain = f.c.insert(0, "gain");
+    const auto a = f.c.insert(1, typeOf(d)), b = f.c.insert(2, typeOf(d));
+    auto& ed = f.build().editors;
+    REQUIRE(ed.open(a));
+    REQUIRE(ed.open(b));
+    f.rig.e.collectGarbage();
+    // The edit, then the app's garbage collection timer.
+    const auto during = [&](std::function<void()> edit) { onClose = [&f, edit] { edit(); f.rig.e.collectGarbage(); }; };
+    SECTION("chain moved, plugin removed") { during([&] { f.c.remove(a); }); f.c.move(gain, 2); CHECK_FALSE(ed.isOpen(a)); CHECK(ed.isOpen(b)); }
+    SECTION("chain moved, the other plugin removed") { during([&] { f.c.remove(b); }); f.c.move(gain, 2); CHECK(ed.isOpen(a)); CHECK_FALSE(ed.isOpen(b)); }
+    SECTION("chain moved, window closed") { during([&] { ed.close(a); }); f.c.move(gain, 2); CHECK_FALSE(ed.isOpen(a)); CHECK(ed.isOpen(b)); }
+    SECTION("chain moved, chain edited") { during([&] { f.c.insert(0, "eq"); }); f.c.move(gain, 2); CHECK(ed.numOpen() == 2); }
+    SECTION("window closed, plugin removed") { during([&] { f.c.remove(a); }); ed.window(a)->closeButtonPressed(); CHECK_FALSE(ed.isOpen(a)); CHECK(ed.isOpen(b)); }
+    SECTION("window closed, chain edited") { during([&] { f.c.insert(0, "eq"); }); ed.window(a)->closeButtonPressed(); CHECK_FALSE(ed.isOpen(a)); CHECK(ed.isOpen(b)); }
+    SECTION("window closed, opened again") { during([&] { CHECK(ed.open(a)); }); ed.window(a)->closeButtonPressed(); CHECK(ed.numOpen() == 2); }
+    CHECK(onClose == nullptr);
+    f.rig.e.collectGarbage();
+    f.c.insert(0, "gate"); // the next change releases whatever the windows still hold
+    for (auto id : { a, b })
+        if (auto* w = ed.window(id))
+        {
+            auto* live = static_cast<PluginNode*>(f.c.liveNode(id))->plugin();
+            CHECK(w->boundProcessor() == live);
+            REQUIRE(w->editor() != nullptr);
+            CHECK(w->editor()->getAudioProcessor() == live);
+            CHECK(dynamic_cast<juce::GenericAudioProcessorEditor*>(w->editor()) == nullptr); // the plugin's own editor
+        }
+}
+
+TEST_CASE("Plugin editor: chain edited while the manager closes its windows on the way out", "[plugin][ui][reentrant]")
+{
+    std::function<void()> onClose;
+    ContentRig f;
+    const auto d = desc("Closing", "Acme");
+    f.r.registerNode(typeOf(d), "Closing", [&] { return std::make_unique<PluginNode>(std::make_unique<ClosingFake>(onClose), d); });
+    const auto a = f.c.insert(0, typeOf(d)), b = f.c.insert(1, typeOf(d));
+    auto ed = std::make_unique<PluginEditorManager>(f.c, false);
+    REQUIRE(ed->open(a));
+    REQUIRE(ed->open(b));
+    onClose = [&] { f.c.insert(0, "gain"); f.rig.e.collectGarbage(); };
+    ed.reset(); // the other window's editor and plugin must outlive the edit
+    CHECK(onClose == nullptr);
+}
+
+namespace
+{
+// Plugin UI code that runs when the editor is put into its window (a real plugin attaches its native view then).
+struct AttachFake : Fake
+{
+    struct Editor : juce::AudioProcessorEditor
+    {
+        explicit Editor(AttachFake& p) : juce::AudioProcessorEditor(p), owner(p) { setSize(p.width, 100); }
+        ~Editor() override { processor.editorBeingDeleted(this); }
+        void parentHierarchyChanged() override
+        {
+            auto* hook = getParentComponent() != nullptr ? &owner.onAttach : owner.onDetach;
+            if (hook == nullptr) return;
+            if (auto f = std::exchange(*hook, nullptr)) { f(); owner.name << "!" << getWidth(); } // touches both after the loop
+        }
+        AttachFake& owner;
+    };
+    std::function<void()>& onAttach;
+    std::function<void()>* onDetach = nullptr; // run when the editor is taken out of its window
+    int width = 200;
+    explicit AttachFake(std::function<void()>& f) : Fake("Attach"), onAttach(f) {}
+    bool hasEditor() const override { return true; }
+    juce::AudioProcessorEditor* createEditor() override { return new Editor(*this); }
+};
+}
+TEST_CASE("Plugin editor: window closed or chain edited while the editor is put into its window", "[plugin][ui][reentrant]")
+{
+    std::function<void()> on;
+    ContentRig f;
+    const int width = GENERATE(200, 20000); // the larger one is put into a viewport first
+    const auto d = desc("Attach", "Acme");
+    f.r.registerNode(typeOf(d), "Attach", [&] { auto p = std::make_unique<AttachFake>(on); p->width = width; return std::make_unique<PluginNode>(std::move(p), d); });
+    const auto gain = f.c.insert(0, "gain");
+    const auto a = f.c.insert(1, typeOf(d));
+    auto& ed = f.build().editors;
+    const auto during = [&](std::function<void()> edit) { on = [&f, edit] { edit(); f.rig.e.collectGarbage(); }; };
+    SECTION("open, moved") { during([&] { f.c.move(gain, 1); }); ed.open(a); CHECK(ed.isOpen(a)); }
+    SECTION("open, removed") { during([&] { f.c.remove(a); }); ed.open(a); CHECK_FALSE(ed.isOpen(a)); }
+    SECTION("open, closed") { during([&] { ed.close(a); }); ed.open(a); CHECK_FALSE(ed.isOpen(a)); }
+    SECTION("open, closed and opened again") { during([&] { ed.close(a); CHECK(ed.open(a)); }); ed.open(a); CHECK(ed.isOpen(a)); }
+    CHECK(on == nullptr);
+    f.rig.e.collectGarbage();
+    const auto showsLivePlugin = [&]
+    {
+        auto* w = ed.window(a);
+        auto* live = static_cast<PluginNode*>(f.c.liveNode(a))->plugin();
+        return w->boundProcessor() == live && w->editor() != nullptr && w->editor()->getAudioProcessor() == live
+            && dynamic_cast<juce::GenericAudioProcessorEditor*>(w->editor()) == nullptr; // the plugin's own editor
+    };
+    if (ed.isOpen(a)) CHECK(showsLivePlugin());
+    f.c.insert(0, "gate"); // the next change releases whatever the window still holds
+    if (ed.isOpen(a)) CHECK(showsLivePlugin());
+}
+
+TEST_CASE("Plugin editor: chain edited while an editor is taken out of its window", "[plugin][ui][reentrant]")
+{
+    std::function<void()> on, out;
+    ContentRig f;
+    const auto d = desc("Attach", "Acme");
+    f.r.registerNode(typeOf(d), "Attach", [&] { auto p = std::make_unique<AttachFake>(on); p->onDetach = &out; return std::make_unique<PluginNode>(std::move(p), d); });
+    const auto gain = f.c.insert(0, "gain");
+    const auto a = f.c.insert(1, typeOf(d));
+    auto& ed = f.build().editors;
+    REQUIRE(ed.open(a));
+    const auto during = [&](std::function<void()> edit) { out = [&f, edit] { edit(); f.rig.e.collectGarbage(); }; };
+    SECTION("chain moved again") { during([&] { f.c.move(gain, 0); }); f.c.move(gain, 1); CHECK(ed.isOpen(a)); }
+    SECTION("plugin removed") { during([&] { f.c.remove(a); }); f.c.move(gain, 1); CHECK_FALSE(ed.isOpen(a)); }
+    SECTION("window closed") { during([&] { ed.close(a); }); f.c.move(gain, 1); CHECK_FALSE(ed.isOpen(a)); }
+    CHECK(out == nullptr);
+    f.rig.e.collectGarbage();
+    f.c.insert(0, "gate");
+    if (auto* w = ed.window(a))
+    {
+        auto* live = static_cast<PluginNode*>(f.c.liveNode(a))->plugin();
+        CHECK(w->boundProcessor() == live);
+        REQUIRE(w->editor() != nullptr);
+        CHECK(w->editor()->getAudioProcessor() == live);
+    }
 }

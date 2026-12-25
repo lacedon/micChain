@@ -7,25 +7,28 @@ ClampedEditor clampEditorBounds(juce::Point<int> e, juce::Rectangle<int> a)
     return { size, size != e };
 }
 
-PluginEditorWindow::PluginEditorWindow(const juce::String& t, PluginNode& n, std::function<void()> c)
-    : juce::DocumentWindow(t, juce::Colours::black, closeButton), onClose(std::move(c))
-{
-    bind(n);
-}
+PluginEditorWindow::PluginEditorWindow(const juce::String& t, std::function<void()> c)
+    : juce::DocumentWindow(t, juce::Colours::black, closeButton), onClose(std::move(c)) {}
 PluginEditorWindow::~PluginEditorWindow() { release(); }
 
-void PluginEditorWindow::release()
+std::unique_ptr<juce::Component> PluginEditorWindow::release()
 {
+    // Forget the editor in the plugin too, or a window opened before the editor is deleted would be given the same one.
+    if (auto* ed = editor(); ed != nullptr && bound != nullptr) bound->editorBeingDeleted(ed);
     bound = nullptr;
-    clearContentComponent(); // the editor must die before its plugin instance
+    auto old = std::move(content); // first: taking it out runs plugin code, which may release or re-bind this window
+    if (old != nullptr) removeChildComponent(old.get());
+    if (getContentComponent() == old.get()) clearContentComponent(); // not the editor of a re-bind in there
+    return old;
 }
 
 void PluginEditorWindow::bind(PluginNode& n)
 {
-    release();
-    bound = n.plugin();
-    if (bound == nullptr) return;
-    juce::AudioProcessorEditor* ed = bound->hasEditor() ? bound->createEditorIfNeeded() : nullptr;
+    auto* const p = bound = n.plugin();
+    if (p == nullptr) return;
+    std::unique_ptr<juce::AudioProcessorEditor> created(p->hasEditor() ? p->createEditorAndMakeActive() : nullptr);
+    if (bound != p) return; // closed, or bound to another plugin by a chain edit in there
+    auto* ed = created.release();
     if (ed == nullptr) ed = new juce::GenericAudioProcessorEditor(*bound);
     auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
     area = area.withTrimmedTop(getTitleBarHeight()); // window frame; content must fit under the title bar
@@ -34,12 +37,16 @@ void PluginEditorWindow::bind(PluginNode& n)
     if (c.needsViewport)
     {
         auto* vp = new juce::Viewport();
-        vp->setViewedComponent(ed, true);
         vp->setSize(c.size.x, c.size.y);
-        setContentOwned(vp, true);
+        content.reset(vp);
+        setContentNonOwned(vp, true);
+        vp->setViewedComponent(ed, true); // last: the editor must be where release() finds it when it is attached
     }
     else
-        setContentOwned(ed, true);
+    {
+        content.reset(ed);
+        setContentNonOwned(ed, true);
+    }
 }
 
 juce::AudioProcessor* PluginEditorWindow::boundProcessor() const { return bound; }
@@ -51,10 +58,34 @@ juce::AudioProcessorEditor* PluginEditorWindow::editor() const
 }
 void PluginEditorWindow::closeButtonPressed() { auto f = onClose; if (f) f(); } // f may destroy this window
 
+// On the stack around every call into a plugin's editor, which may run a message loop. Until the outermost one ends, removed
+// windows and editors stay alive in `dying` and replaced plugins in the engine.
+struct PluginEditorManager::Busy
+{
+    explicit Busy(PluginEditorManager& x) : m(x), hold(x.controller.holdGarbage()) { ++m.busy; }
+    ~Busy()
+    {
+        // One at a time and still busy: a destructor may run a message loop that adds to the list.
+        while (m.busy == 1 && !m.dying.empty()) { const auto last = std::move(m.dying.back()); m.dying.pop_back(); }
+        --m.busy;
+    }
+    PluginEditorManager& m;
+    const Engine::GarbageHold hold;
+};
+
 PluginEditorManager::PluginEditorManager(ChainController& c, bool s) : controller(c), show(s)
 {
     controller.addChangeListener(this);
-    controller.beforeChange = [this] { for (auto& w : windows) w.second->release(); }; // old plugin instances may die once the edit ends
+    controller.beforeChange = [this] // old plugin instances may die once the edit ends
+    {
+        const Busy b(*this);
+        for (auto it = windows.begin(); it != windows.end();)
+        {
+            const auto id = it->first;
+            dying.push_back(it->second->release());
+            it = windows.upper_bound(id); // by id: taking an editor out runs plugin code too
+        }
+    };
 }
 PluginEditorManager::~PluginEditorManager()
 {
@@ -65,15 +96,22 @@ PluginEditorManager::~PluginEditorManager()
 
 bool PluginEditorManager::open(ChainController::EntryId id)
 {
+    const Busy b(*this);
     auto* n = dynamic_cast<PluginNode*>(controller.liveNode(id));
     if (n == nullptr || n->plugin() == nullptr) return false;
-    auto& w = windows[id];
-    if (w == nullptr)
+    const bool isNew = !isOpen(id);
+    if (isNew)
     {
-        w = std::make_unique<PluginEditorWindow>(n->plugin()->getName(), *n, [this, id] { close(id); });
-        if (show) w->centreWithSize(w->getWidth(), w->getHeight());
+        // Listed before it is bound, so a close or a chain edit during bind() reaches it.
+        auto& w = *(windows[id] = std::make_unique<PluginEditorWindow>(n->plugin()->getName(), [this, id] { close(id); }));
+        w.bind(*n);
     }
-    if (show) { w->setVisible(true); w->toFront(true); }
+    if (auto* w = window(id); w != nullptr && show)
+    {
+        if (isNew) w->centreWithSize(w->getWidth(), w->getHeight());
+        w->setVisible(true);
+        if (window(id) == w) w->toFront(true); // showing it may have closed it
+    }
     return true;
 }
 
@@ -84,16 +122,35 @@ PluginEditorWindow* PluginEditorManager::window(ChainController::EntryId id) con
     return it == windows.end() ? nullptr : it->second.get();
 }
 int PluginEditorManager::numOpen() const { return (int) windows.size(); }
-void PluginEditorManager::close(ChainController::EntryId id) { windows.erase(id); }
-void PluginEditorManager::closeAll() { windows.clear(); }
+void PluginEditorManager::close(ChainController::EntryId id)
+{
+    const Busy b(*this);
+    auto it = windows.find(id);
+    if (it == windows.end()) return;
+    auto& w = *it->second;
+    dying.push_back(std::move(it->second));
+    windows.erase(it);
+    dying.push_back(w.release());
+    w.setVisible(false); // the user closed it: gone now, even if it is deleted later
+}
+void PluginEditorManager::closeAll()
+{
+    const Busy b(*this); // one hold for all: an edit made while one editor dies must not free the next one's plugin
+    while (!windows.empty()) close(windows.begin()->first);
+}
 
 void PluginEditorManager::changeListenerCallback(juce::ChangeBroadcaster*)
 {
+    const Busy b(*this);
+    // By id, not by iterator: bind() may run a message loop that closes, opens or re-binds windows.
     for (auto it = windows.begin(); it != windows.end();)
     {
-        auto* n = dynamic_cast<PluginNode*>(controller.liveNode(it->first));
-        if (n == nullptr || n->plugin() == nullptr) it = windows.erase(it);
-        else { it->second->bind(*n); ++it; }
+        const auto id = it->first;
+        auto& w = *it->second;
+        auto* n = dynamic_cast<PluginNode*>(controller.liveNode(id));
+        if (n == nullptr || n->plugin() == nullptr) close(id);
+        else if (w.boundProcessor() != n->plugin()) { dying.push_back(w.release()); w.bind(*n); }
+        it = windows.upper_bound(id);
     }
 }
 }

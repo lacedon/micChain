@@ -1,6 +1,8 @@
 #pragma once
 #include <functional>
 #include <map>
+#include <memory>
+#include <vector>
 #include "engine/ChainController.h"
 #include "engine/PluginNode.h"
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -15,16 +17,17 @@ ClampedEditor clampEditorBounds(juce::Point<int> editorSize, juce::Rectangle<int
 class PluginEditorWindow : public juce::DocumentWindow
 {
 public:
-    PluginEditorWindow(const juce::String& title, PluginNode&, std::function<void()> onClose);
+    PluginEditorWindow(const juce::String& title, std::function<void()> onClose);
     ~PluginEditorWindow() override;
-    void release();                               // destroy the editor now (before its plugin dies)
-    void bind(PluginNode&);                       // drop the old editor, build a new one for this node
+    std::unique_ptr<juce::Component> release();   // takes the editor out; delete it before its plugin dies
+    void bind(PluginNode&);                       // build an editor for this node; call release() first
     juce::AudioProcessor* boundProcessor() const; // plugin() of the bound node, nullptr if none
     juce::AudioProcessorEditor* editor() const;   // current content editor
     void closeButtonPressed() override;           // calls onClose
 private:
     std::function<void()> onClose;
     juce::AudioProcessor* bound = nullptr;
+    std::unique_ptr<juce::Component> content; // the editor or its viewport; owned here so release() can hand it over
 };
 
 // One window per chain entry id. Re-binds to the new live PluginNode on every controller change; closes windows of removed entries.
@@ -46,5 +49,8 @@ private:
     ChainController& controller;
     bool show;
     std::map<ChainController::EntryId, std::unique_ptr<PluginEditorWindow>> windows;
+    struct Busy;
+    std::vector<std::unique_ptr<juce::Component>> dying; // see Busy
+    int busy = 0;
 };
 }
