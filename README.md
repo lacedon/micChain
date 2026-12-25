@@ -133,7 +133,7 @@ Latency inside the receiving app is outside MicChain's control.
 
 ## Build from source
 
-Prerequisites: Xcode Command Line Tools, CMake ≥ 3.22, Ninja (`brew install cmake ninja`). JUCE 8.0.9 and Catch2 are fetched by CMake.
+Prerequisites: Xcode Command Line Tools, CMake ≥ 3.22, Ninja (`brew install cmake ninja`). JUCE 8.0.13 and Catch2 are fetched by CMake.
 
 ```sh
 scripts/build.sh Release     # configure + build into ./build
@@ -164,4 +164,4 @@ Command-line tools (in `build/micchain_<name>_artefacts/`):
 
 ## License
 
-MicChain is licensed under the GNU AGPL v3 — see [LICENSE](LICENSE). It uses JUCE (AGPLv3 / commercial dual-licensed), the VST3 SDK bundled with JUCE (Steinberg proprietary licence or GPLv3, used here under GPLv3) and Catch2 (BSL-1.0, tests only).
+MicChain is licensed under the GNU AGPL v3 — see [LICENSE](LICENSE). It uses JUCE (AGPLv3 / commercial dual-licensed), the VST3 SDK bundled with JUCE (MIT) and Catch2 (BSL-1.0, tests only).

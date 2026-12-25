@@ -164,3 +164,19 @@ TEST_CASE("look and feel: drawing follows the applied palette (popup menu backgr
     CHECK(sameRgb(centre(theme::dark()), theme::dark().surface, 1));
     CHECK(sameRgb(centre(theme::light()), theme::light().surface, 1));
 }
+
+TEST_CASE("look and feel: an alert with zero-width characters in a name is laid out (hung before JUCE 8.0.11)")
+{
+    MicChainLookAndFeel lnf;
+    juce::LookAndFeel::setDefaultLookAndFeel(&lnf);
+    const juce::ScopeGuard restore { [] { juce::LookAndFeel::setDefaultLookAndFeel(nullptr); } };
+    // Hebrew and Arabic with vowel marks, Persian with ZWNJ, Burmese, zero-width space, a letter with a combining accent
+    for (auto* name : { "\u05e9\u05b8\u05c1\u05dc\u05d5\u05b9\u05dd", "\u0642\u0650\u0631\u064e\u0627\u0621\u064e\u0629\u064c",
+                        "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u1021\u101e\u1036", "a\u200bb", "x\u0301" })
+    {
+        const auto text = "The preset \"" + juce::String::fromUTF8(name) + "\" has nodes that this version of MicChain does not know, "
+                          "so they were left out: \"x\".\n\nThe preset itself still has them. If you save over it, they are lost.";
+        const juce::AlertWindow w("MicChain", text, juce::MessageBoxIconType::WarningIcon); // laid out here, never shown
+        CHECK(w.getHeight() > 100);
+    }
+}
