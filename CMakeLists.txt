@@ -86,6 +86,8 @@ add_custom_command(TARGET MicChain POST_BUILD
     COMMAND codesign --force --sign - "-r=designated => identifier \"${MICCHAIN_BUNDLE_ID}\"" $<TARGET_BUNDLE_DIR:MicChain>
     VERBATIM)
 target_link_libraries(MicChain PRIVATE micchain_core juce::juce_recommended_warning_flags)
+# Plugins must not bind to our JUCE symbols (#74).
+target_link_options(MicChain PRIVATE "LINKER:-no_exported_symbols")
 
 juce_add_console_app(micchain_latency PRODUCT_NAME "micchain_latency")
 target_sources(micchain_latency PRIVATE tools/latency/main.cpp)
@@ -101,7 +103,9 @@ juce_add_console_app(micchain_scanner PRODUCT_NAME "micchain_scanner")
 target_sources(micchain_scanner PRIVATE tools/scanner/main.cpp)
 target_compile_definitions(micchain_scanner PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 ${MICCHAIN_JUCE_DEFS})
 target_link_libraries(micchain_scanner PRIVATE "-framework CoreAudioKit" juce::juce_audio_processors juce::juce_recommended_warning_flags)
+target_link_options(micchain_scanner PRIVATE "LINKER:-no_exported_symbols")
 
+# micchain_tests keeps its exports: AllocHook.cpp's operator new must also see allocations inside system libraries.
 enable_testing()
 add_executable(micchain_tests tests/SmokeTests.cpp tests/AggregateDeviceTests.cpp
     tests/LatencyTests.cpp tests/RoutingTests.cpp tests/EngineTests.cpp tests/OnsetTests.cpp tests/NodeTests.cpp
