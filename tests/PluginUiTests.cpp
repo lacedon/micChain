@@ -721,3 +721,30 @@ TEST_CASE("Plugin editor: opened again while its editor is being created", "[plu
     CHECK(f.ed.numOpen() == 1);
     CHECK(f.check(f.a, false) == 1);
 }
+
+TEST_CASE("Plugin editor: plugin removed while a drop of its tile re-creates its editor", "[plugin][ui][reentrant]")
+{
+    Steps steps;
+    int alive = 0;
+    ContentRig f;
+    const auto d = desc("Step", "Acme");
+    f.r.registerNode(typeOf(d), "Step", [&] { return std::make_unique<PluginNode>(std::make_unique<StepFake>(steps, alive, 200), d); });
+    f.c.insert(0, "gain");
+    const auto a = f.c.insert(1, typeOf(d));
+    auto& content = f.build();
+    REQUIRE(content.editors.open(a));
+    bool ran = false;
+    steps["create"] = [&] { ran = true; f.c.remove(a); f.rig.e.collectGarbage(); };
+    // Dragged by its handle to the top: the tile is destroyed inside its own onDropped.
+    juce::Component& t = *content.canvas.tileForEntry(a);
+    const juce::Point<float> from { 5.f, 10.f }, to { 5.f, 10.f - (float) t.getY() };
+    const auto event = [&](juce::Point<float> p, bool dragged)
+    {
+        return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), p, {}, 0.f, 0.f, 0.f, 0.f, 0.f, &t, &t, {}, from, {}, 1, dragged);
+    };
+    t.mouseDown(event(from, false));
+    t.mouseDrag(event(to, true));
+    t.mouseUp(event(to, true));
+    CHECK(ran);
+    CHECK(content.editors.numOpen() == 0);
+}
