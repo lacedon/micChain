@@ -21,8 +21,7 @@ public:
     void setListenMode(ListenMode);                // saved as root "listenMode" ("off"|"on"|"auto") once set
     void setSinkDeviceUid(const juce::String&);    // saved as root "sinkDeviceUid" (always; empty = BlackHole default)
     void setSinkChannel(int);                      // saved as root "sinkChannel" (0-based first channel of the pair)
-    void setInputDeviceUid(const juce::String&); // included in the saved root; a change counts as a change
-    void rememberInputDeviceUid(const juce::String&); // audio started: keeps this mic only if none is saved or chosen yet
+    void setInputDeviceUid(const juce::String&); // empty = Default (omitted); included in the saved root; a change counts as a change
     // Deterministic driver; the real timer calls tick(Time::getMillisecondCounterHiRes()).
     void tick(juce::int64 nowMs);
     juce::String problem() const; // why changes are not being saved; empty while saving works

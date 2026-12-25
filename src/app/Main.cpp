@@ -43,7 +43,7 @@ public:
         setupUpdates();
         setupHeader();
         applyStatus(start());
-        watcher = std::make_unique<micchain::mac::DeviceWatcher>([this] { onDevicesChanged(); });
+        watcher = std::make_unique<micchain::mac::DeviceWatcher>([this] { onDeviceEvent(); });
         if (autoOn()) startConsumerWatcher();
         if (aggregate != nullptr) watcher->watchSubDevices(micchain::mac::objectIdsForUids({ active.inputUid.toStdString(), active.sinkUid.toStdString() }));
         tray = std::make_unique<micchain::mac::StatusItem>([this] { return trayState(); },
@@ -197,7 +197,7 @@ private:
     micchain::ListenMode eff() const { return autoOn() || mode != micchain::ListenMode::Auto ? mode : micchain::ListenMode::On; }
     juce::String currentSinkUid(const std::vector<micchain::mac::DeviceInfo>& devs) const
     {
-        return micchain::resolveSink(devs, sinkPref, preferredUid.isNotEmpty() ? preferredUid : active.inputUid); // preference, not `active`: it lags a change
+        return micchain::resolveSink(devs, sinkPref, preferredUid); // preference, not `active`: it lags a change. Default never moves the output
     }
     // Recomputes autoOk; on a flip while mode == Auto, switches between waiting-for-consumer and plain On.
     void reevaluateAuto()
@@ -287,9 +287,11 @@ private:
             micchain::HeaderBar::Model m;
             m.devices = micchain::mac::listDevices();
             for (auto& d : m.devices) if (micchain::mac::isBluetooth(d.uid)) m.bluetoothUids.push_back(d.uid);
-            m.micUid = preferredUid.isNotEmpty() ? preferredUid : active.inputUid;
+            m.defaultInputUid = micchain::mac::findDefaultInputUid();
+            m.micFollowsDefault = preferredUid.isEmpty();
             m.monitorUid = monitorUid;
             m.sinkUid = currentSinkUid(m.devices);
+            m.micUid = preferredUid.isNotEmpty() ? preferredUid : m.defaultInputUid != m.sinkUid ? m.defaultInputUid : juce::String();
             m.sinkChannel = sinkChannel;
             m.autoAvailable = micchain::autoAvailable(m.devices, m.sinkUid);
             m.blackHoleInstalled = micchain::hasBlackHole(m.devices);
@@ -314,7 +316,7 @@ private:
         {
             preferredUid = uid;
             if (autoSaver != nullptr) autoSaver->setInputDeviceUid(uid);
-            if (running) onDevicesChanged();
+            onDevicesChanged(); // also when stopped by an error
         };
         h.onRawCompareChanged = [this](bool on) { engine.setRawCompare(on); };
         h.onListenModeChanged = [this](micchain::ListenMode m) { setMode(m); };
@@ -346,6 +348,13 @@ private:
     }
 
     micchain::DeviceSnapshot snapshot() { return { micchain::mac::listDevices(), micchain::mac::findDefaultInputUid() }; }
+    micchain::Wanted wanted() const { return { preferredUid, monitorUid, sinkPref }; }
+    // A missing permission is not a failed start.
+    void countStart(const juce::String& status, const micchain::DeviceSnapshot& devices)
+    {
+        if (status.startsWith("Running")) restartLimit.reset();
+        else if (micchain::micGate(micWatch.access).status.isEmpty()) restartLimit.failed(micchain::deviceKey(devices, wanted()));
+    }
 
     juce::String start()
     {
@@ -362,9 +371,11 @@ private:
         { const auto devs = mac::listDevices(); autoOk = autoAvailable(devs, resolveSink(devs, sinkPref, preferredUid)); }
         initChain(); // before any early return: the chain must be shown, editable and saved without audio
         if (!shouldBringUp(eff())) return mode == ListenMode::Auto ? waitingStatus() : juce::String("Stopped (mic released)"); // never opens the mic
-        const auto action = decideDevices(snapshot(), { preferredUid, monitorUid, sinkPref }, {});
+        const auto devices = snapshot();
+        const auto action = decideDevices(devices, wanted(), {});
         if (action.kind == Action::Kind::Stop) return "Error: " + action.errorText;
         auto status = bringUp(action);
+        countStart(status, devices);
         return status;
     }
 
@@ -404,7 +415,6 @@ private:
         running = true; // a settings change in a plugin's message loop below must count; every caller sets the final status
         dev = micchain::addCallback(deviceManager, engine); // device is running: prepares the engine with the real sr/block
         if (dev == nullptr) { stop(); return "Error: the audio device was closed while it was being started"; }
-        if (autoSaver != nullptr) autoSaver->rememberInputDeviceUid(action.inputUid); // every successful start passes here
         active = { action.inputUid, action.sinkUid, true, action.monitorUid };
         if (watcher != nullptr) watcher->watchSubDevices(mac::objectIdsForUids({ action.inputUid.toStdString(), action.sinkUid.toStdString(), action.monitorUid.toStdString() }));
 
@@ -420,6 +430,12 @@ private:
                + " | computed >= " + juce::String(l.totalMs(), 2) + " ms (excludes aggregate drift-correction latency)"
                + (l.overBudget() ? " (OVER 10 ms)" : "")
                + (action.monitorUid.isNotEmpty() && mac::isBluetooth(action.monitorUid) ? " | Bluetooth monitor adds latency to the monitor path only" : "");
+    }
+    // From the DeviceWatcher only: user actions are never held back by the limit.
+    void onDeviceEvent()
+    {
+        if (!running && !watcher->woke() && !restartLimit.allows(micchain::deviceKey(snapshot(), wanted()))) return;
+        onDevicesChanged();
     }
     void onDevicesChanged()
     {
@@ -439,11 +455,13 @@ private:
         using namespace micchain;
         const bool woke = watcher->takeWoke(); // after sleep the aggregate may be dead even if it still reports alive
         active.aggregateAlive = aggregate != nullptr && !woke && mac::deviceIsAlive(aggregate->audioObjectId());
-        const auto action = decideDevices(snapshot(), { preferredUid, monitorUid, sinkPref }, active);
+        const auto devices = snapshot();
+        const auto action = decideDevices(devices, wanted(), active);
         if (action.kind == Action::Kind::None) return;
         stop();
         if (action.kind == Action::Kind::Stop) { applyStatus("Error: " + action.errorText); return; }
         const auto status = bringUp(action);
+        countStart(status, devices);
         applyStatus(status);
     }
     void initChain()
@@ -497,6 +515,7 @@ private:
     float monitorDb = -100.f; // muted by default
     juce::ValueTree saved;
     micchain::Active active;
+    micchain::RestartLimit restartLimit;
     std::unique_ptr<micchain::mac::DeviceWatcher> watcher;
     juce::AudioDeviceManager deviceManager;
     static juce::File migratedBaseDir()

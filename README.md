@@ -39,7 +39,7 @@ Latency target: under 10 ms from mic in to virtual device out at a 64-sample buf
 
 ### Quick start
 
-1. Click the **Input** tile (top of the sidebar) and choose your microphone.
+1. Click the **Input** tile (top of the sidebar). **Default** uses your Mac's input and follows it when it changes; or choose a microphone by name.
 2. Click the **Output** tile (bottom) and choose **BlackHole 2ch**.
 3. In Zoom/Teams/OBS, set the microphone to **BlackHole 2ch**.
 4. Click tiles to tweak nodes. Uncheck **Processing is on** (or press `R`) to hear the raw mic against the processed one.
@@ -70,7 +70,7 @@ Selecting a built-in node shows its sliders. The EQ shows a draggable curve with
 
 ![Noise Gate inspector](docs/screenshots/gate-inspector.png)
 
-Selecting the **Input** tile shows the microphone and **Listening Mode** (Off / On / Auto; Auto is greyed out if the chosen output has no input side that other apps could read). The **Output** tile shows the output device, channel pair, headphone monitor (**Testing output**, None by default) with its level, and the buffer size (64 or 128).
+Selecting the **Input** tile shows the microphone (**Default**, the Mac's input, unless you choose one by name) and **Listening Mode** (Off / On / Auto; Auto is greyed out if the chosen output has no input side that other apps could read). The **Output** tile shows the output device, channel pair, headphone monitor (**Testing output**, None by default) with its level, and the buffer size (64 or 128).
 
 ![Output panel](docs/screenshots/output-panel.png)
 

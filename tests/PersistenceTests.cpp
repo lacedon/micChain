@@ -958,17 +958,15 @@ TEST_CASE("current.xml: a temp file left by a crash does not block saving")
     CHECK(s.loadCurrent()["marker"].toString() == "new");
 }
 
-TEST_CASE("autosaver: audio starting remembers the first microphone and never replaces a saved one")
+TEST_CASE("autosaver: Default is saved as no microphone")
 {
     Fix f; TempDir t; PresetStore s(t.dir);
     restoreCurrent(f.c, s, s.loadCurrent());
     AutoSaver as(f.c, s);
-    as.flush();
-    CHECK_FALSE(s.currentFile().exists()); // first run without changes or audio
-    as.rememberInputDeviceUid("first"); as.rememberInputDeviceUid("fallback"); as.flush();
-    CHECK(s.loadCurrent()["inputDeviceUid"].toString() == "first");
-    as.setInputDeviceUid("chosen"); as.rememberInputDeviceUid("fallback"); as.flush();
+    as.setInputDeviceUid("chosen"); as.flush();
     CHECK(s.loadCurrent()["inputDeviceUid"].toString() == "chosen");
+    as.setInputDeviceUid({}); as.flush();
+    CHECK_FALSE(s.loadCurrent().hasProperty("inputDeviceUid"));
 }
 
 // ---------------- issue #27: a save that fails ----------------

@@ -16,7 +16,6 @@ void AutoSaver::setListenMode(ListenMode m) { listenMode = m; }
 void AutoSaver::setSinkDeviceUid(const juce::String& u) { sinkUid = u; }
 void AutoSaver::setSinkChannel(int c) { sinkCh = c; }
 void AutoSaver::setInputDeviceUid(const juce::String& u) { uid = u; }
-void AutoSaver::rememberInputDeviceUid(const juce::String& u) { if (uid.isEmpty()) uid = u; }
 juce::ValueTree AutoSaver::tree() const
 {
     auto t = toValueTree(controller);

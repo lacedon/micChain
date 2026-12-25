@@ -33,6 +33,9 @@ std::vector<mac::DeviceInfo> monitorCandidates(const std::vector<mac::DeviceInfo
 // (none -> first item). `uids` mirrors the items. Never fires onChange; leaves the box alone when nothing changed (keeps open popups).
 void fillDevicePicker(juce::ComboBox& box, juce::StringArray& uids, const std::vector<mac::DeviceInfo>& devs,
                       const std::vector<juce::String>& bluetoothUids, const juce::String& selectedUid, bool withNone = false);
+// The microphone list: "Default (<macOS input>)" with an empty uid, then micCandidates. A missing chosen mic selects nothing.
+void fillMicPicker(juce::ComboBox& box, juce::StringArray& uids, const std::vector<mac::DeviceInfo>& all, const juce::String& sinkUid,
+                   const juce::String& micUid, const juce::String& defaultInputUid, bool followsDefault);
 // Channel-pair items of the sink (channelPairLabels of its output channel count; unknown sink -> empty); selects the pair of firstChannel.
 void fillChannelPicker(juce::ComboBox& box, const std::vector<mac::DeviceInfo>& all, const juce::String& sinkUid, int firstChannel);
 // For testing level sliders: typed text that does not start with a number mutes.
@@ -50,6 +53,8 @@ public:
         std::vector<juce::String> bluetoothUids;
         juce::String micUid, monitorUid;            // monitorUid empty = None
         juce::String sinkUid;                       // selected output device
+        juce::String defaultInputUid;               // the macOS default input, named by the "Default" item
+        bool micFollowsDefault = false;             // "Default" is selected; micUid stays the device really meant
         int sinkChannel = 0;                        // 0-based first channel of the output pair
         float monitorGainDb = -60.f;                // -60 = muted .. 0
         int bufferSize = 64;                        // 64 or 128
@@ -79,7 +84,7 @@ public:
     std::function<void(bool)> onRawCompareChanged;                    // user toggled processing (sidebar checkbox or R): true = raw mic
     std::function<void(ListenMode)> onListenModeChanged;              // user picked a mode in listenPicker
 
-    // Mic: input-capable, not the sink. Output: sinkCandidates (not the mic), Bluetooth suffixed; channelPicker: channel pairs of the sink.
+    // Mic: "Default" first, then input-capable, not the sink. Output: sinkCandidates (not the mic), Bluetooth suffixed; channelPicker: channel pairs of the sink.
     // Monitor: "None" first, then output-capable, not the mic, not the sink; Bluetooth ones get " (Bluetooth)". Buffer: items "64", "128". Latency tooltip = breakdown.
     juce::ComboBox micPicker, outputPicker, channelPicker, monitorPicker, bufferPicker;
     juce::ComboBox listenPicker;                    // items "Off","On","Auto" (ids 1..3 = ListenMode+1); accessible title "Listen mode"

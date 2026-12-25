@@ -36,12 +36,12 @@ public:
     juce::Component* control(const juce::String& paramId) const; // child with componentID == paramId, else nullptr
     EqCurveEditor* eqEditor() const;             // non-null only while showing an "eq" node
 
-    // Input screen (§4.2): Microphone (micCandidates) + Listening Mode (listenItemLabels) + Error note. Replaces whatever is shown.
+    // Input screen (§4.2): Microphone (fillMicPicker) + Listening Mode (listenItemLabels) + Error note. Replaces whatever is shown.
     void showInput(const HeaderBar::Model&);
     void setInputModel(const HeaderBar::Model&); // keeps the pickers in sync; never fires callbacks
     juce::ComboBox& micBox() { return micPicker; }
     juce::ComboBox& listenBox() { return listenPicker; }
-    juce::String inputNote() const { return inNote.getText(); } // the Error: status (+ what to do if access is denied), else empty
+    juce::String inputNote() const { return inNote.getText(); } // the Error: status (+ what to do if access is denied) or why Default cannot be used, else empty
     AccentButton& micSettingsButton() { return micSettings; }    // only with an Error: status while access is denied
     static inline const juce::URL micSettingsUrl { "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" };
     std::function<void(juce::String)> onMicChanged;

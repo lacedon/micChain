@@ -54,6 +54,23 @@ struct Action
 // Usable input = numInputChannels > 0 and not the chosen sink. Monitor must differ from mic and sink. The preference is never rewritten.
 Action decideDevices(const DeviceSnapshot& now, const Wanted& wanted, const Active& active);
 
+// A failed start creates and destroys an aggregate device, which is itself a device event. This ends that loop.
+struct RestartLimit
+{
+    juce::String key;
+    int failures = 0;
+    // Another key forgets the failures, so going back to an earlier set of devices is a change too.
+    bool allows(const juce::String& k)
+    {
+        if (k != key) { key = k; failures = 0; }
+        return failures < 5;
+    }
+    void failed(const juce::String& k) { allows(k); ++failures; }
+    void reset() { failures = 0; }
+};
+// What a start depends on: the devices (without MicChain's own aggregates), the default input and the wanted devices.
+juce::String deviceKey(const DeviceSnapshot&, const Wanted&);
+
 // Output-capable devices except the mic (for the sink picker).
 std::vector<mac::DeviceInfo> sinkCandidates(const std::vector<mac::DeviceInfo>& all, const juce::String& micUid);
 // Auto listen only makes sense when other apps can read the sink: it has input channels (BlackHole/Loopback yes, speakers no).

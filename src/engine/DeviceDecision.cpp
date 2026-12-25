@@ -32,9 +32,14 @@ Action decideDevices(const DeviceSnapshot& now, const Wanted& wanted, const Acti
         if (!usable(m)) m = find(now, now.defaultInputUid);
         if (usable(m)) { sink = cand; mic = m; break; }
         if (sink == nullptr) sink = cand; // remember for error choice
+        if (wanted.preferredInputUid.isEmpty()) break; // Default never moves the output
     }
     if (sink == nullptr) return stop("No output device");
-    if (mic == nullptr) return stop("No microphone");
+    if (mic == nullptr)
+    {
+        if (wanted.preferredInputUid.isEmpty() && now.defaultInputUid == sink->uid) return stop("the Mac's default input is MicChain's output");
+        return stop("No microphone");
+    }
 
     // Optional: a missing/duplicate monitor is dropped, never an error.
     auto* mon = find(now, wanted.monitorUid);
@@ -43,6 +48,16 @@ Action decideDevices(const DeviceSnapshot& now, const Wanted& wanted, const Acti
     if (mic->uid == active.inputUid && sink->uid == active.sinkUid && monUid == active.monitorUid && active.aggregateAlive) return {};
     Action a; a.kind = Action::Kind::Rebuild; a.inputUid = mic->uid; a.sinkUid = sink->uid; a.monitorUid = monUid;
     return a;
+}
+
+juce::String deviceKey(const DeviceSnapshot& now, const Wanted& wanted)
+{
+    juce::StringArray parts;
+    for (auto& d : now.devices)
+        if (!d.uid.startsWith(mac::aggregateUidPrefix)) parts.add(d.uid + " " + juce::String(d.numInputChannels) + " " + juce::String(d.numOutputChannels));
+    parts.sort(false);
+    parts.addArray({ now.defaultInputUid, wanted.preferredInputUid, wanted.monitorUid, wanted.sinkUid });
+    return parts.joinIntoString("\n");
 }
 
 std::vector<mac::DeviceInfo> sinkCandidates(const std::vector<mac::DeviceInfo>& all, const juce::String& micUid)
