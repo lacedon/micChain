@@ -305,6 +305,7 @@ TEST_CASE("device key: changes with the devices, the default input and the wante
     // Only whether it has inputs and outputs: a count that flips on every failed start (a headset) must not reset the limit.
     CHECK(deviceKey({ { bh, micA, dev("B", "Mic B", 1) }, "A" }, w) == key);
     CHECK(deviceKey({ { bh, micA, dev("B", "Mic B", 0) }, "A" }, w) != key);
+    CHECK(deviceKey({ { bh, micA, dev("B", "Mic B", 1, 1) }, "A" }, w) == deviceKey({ { bh, micA, dev("B", "Mic B", 1, 2) }, "A" }, w));
     CHECK(deviceKey({ { bh, micA, dev("B", "Mic B", 2, 2) }, "A" }, w) != key);
     CHECK(deviceKey({ { bh, micA, micB }, "B" }, w) != key);
     CHECK(deviceKey(s, { "", "", "bh" }) != key);
