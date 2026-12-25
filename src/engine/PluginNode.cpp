@@ -56,8 +56,10 @@ juce::ValueTree PluginNode::getStateTree()
     juce::ValueTree t("Plugin");
     if (auto xml = desc.createXml()) t.setProperty("description", xml->toString(), nullptr);
     juce::MemoryBlock mb;
-    instance->getStateInformation(mb);
-    t.setProperty("state", mb.toBase64Encoding(), nullptr);
+    try { instance->getStateInformation(mb); }
+    catch (...) { mb.reset(); } // what was written before the throw is not a state
+    if (mb.getSize() > 0) lastState = mb.toBase64Encoding(); // empty: also how JUCE's Audio Unit host reports a plugin error
+    t.setProperty("state", lastState, nullptr);
     return t;
 }
 
@@ -70,7 +72,11 @@ bool PluginNode::setStateTree(const juce::ValueTree& t)
     juce::MemoryBlock mb;
     const auto s = t["state"].toString();
     if (s.isNotEmpty() && !mb.fromBase64Encoding(s)) return false;
-    if (mb.getSize() > 0) guarded(guard, getTypeId(), [&] { instance->setStateInformation(mb.getData(), (int) mb.getSize()); });
+    if (mb.getSize() > 0)
+    {
+        lastState = s;
+        guarded(guard, getTypeId(), [&] { instance->setStateInformation(mb.getData(), (int) mb.getSize()); });
+    }
     return true;
 }
 

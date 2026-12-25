@@ -8,7 +8,8 @@ namespace micchain
 {
 // Hosts a juce::AudioPluginInstance as a mono node. Prefers a mono/mono plugin layout, else stereo (mono input duplicated to
 // both channels, output = average of both). State tree: type "Plugin", properties "description" (PluginDescription XML string)
-// and "state" (base64 of plugin getStateInformation).
+// and "state" (base64 of plugin getStateInformation,
+// or the last state read or restored if that throws or gives nothing).
 class PluginNode : public NodeBase
 {
 public:
@@ -36,6 +37,7 @@ private:
     PluginLoadGuard* guard = nullptr;
     std::unique_ptr<juce::AudioPluginInstance> instance;
     juce::PluginDescription desc;
+    juce::String lastState; // base64, last read or restored: saved instead when the plugin's state cannot be read
     juce::AudioBuffer<float> scratch;
     juce::MidiBuffer midi;
     bool stereo = false, ready = false, layoutDone = false, layoutOk = false, prepared = false;
