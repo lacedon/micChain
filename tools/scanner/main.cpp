@@ -16,7 +16,20 @@ int main(int argc, char** argv)
 
     juce::OwnedArray<juce::PluginDescription> found;
     if (format == "AudioUnit") juce::AudioUnitPluginFormat().findAllTypesForFile(found, id);
-    else if (format == "VST3") juce::VST3PluginFormat().findAllTypesForFile(found, id);
+    else if (format == "VST3")
+    {
+        juce::VST3PluginFormat vst3;
+        vst3.findAllTypesForFile(found, id);
+        // JUCE takes these entries from moduleinfo.json, which has no channel counts: load the plugin to get them.
+        for (int i = found.size(); --i >= 0;)
+            if (auto* d = found[i]; !d->isInstrument && d->numInputChannels == 0 && d->numOutputChannels == 0)
+            {
+                juce::String error;
+                if (auto p = vst3.createInstanceFromDescription(*d, 48000.0, 512, error))
+                    p.release()->fillInPluginDescription(*d); // never destroyed: a crash in teardown must not lose the result
+                else found.remove(i);
+            }
+    }
     else return 2;
     if (found.isEmpty()) return 3;
 

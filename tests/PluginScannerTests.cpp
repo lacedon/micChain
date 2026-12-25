@@ -275,3 +275,25 @@ TEST_CASE("a hanging start check is killed and reaped, on cancel and on timeout"
         if (left) ::kill(pid, SIGKILL);
     }
 }
+
+TEST_CASE("a VST3 with a moduleinfo.json is loaded for its channel counts; an instrument is not", "[plugin][scanner]")
+{
+    // JUCE lists the plugin from moduleinfo.json alone, without channel counts. This bundle has no code, so loading it must fail.
+    const auto dir = juce::File::createTempFile("moduleinfo");
+    const juce::ScopeGuard cleanup { [&] { dir.deleteRecursively(); } };
+    auto scan = [&](const juce::String& kind)
+    {
+        const auto bundle = dir.getChildFile(kind + ".vst3");
+        const auto info = bundle.getChildFile("Contents/Resources/moduleinfo.json");
+        REQUIRE(info.create().wasOk());
+        REQUIRE(info.replaceWithText(juce::String(R"({ "Name": "X", "Version": "1.0", "Factory Info": { "Vendor": "V", "URL": "", "E-Mail": "",
+            "Flags": { "Unicode": true, "Classes Discardable": false, "Component Non Discardable": false } },
+            "Classes": [ { "CID": "ABCDEF019182FAEB50726F6250726230", "Category": "Audio Module Class", "Name": "X", "Vendor": "V", "Version": "1.0",
+            "SDKVersion": "VST 3.7", "Sub Categories": [ "KIND" ], "Class Flags": 0, "Cardinality": 2147483647, "Snapshots": [] } ] })").replace("KIND", kind)));
+        return PluginScanner(juce::File(MICCHAIN_SCANNER_PATH), 30000).runHelper("VST3", bundle.getFullPathName());
+    };
+    CHECK(scan("Fx").status == ScanResult::Status::Crashed); // was Ok with 0 channels, then dropped without a message
+    const auto synth = scan("Instrument");
+    REQUIRE(synth.status == ScanResult::Status::Ok); // proves that the file is read; skipped later by isUsableEffect
+    CHECK(synth.types[0].isInstrument);
+}
