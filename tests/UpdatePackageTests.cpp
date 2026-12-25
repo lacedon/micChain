@@ -1,5 +1,6 @@
 // Issue #6: download, verification and the swap of the app bundle.
 #include "FakeRelease.h"
+#include <signal.h>
 #include <unistd.h>
 #include "update/UpdatePackage.h"
 using namespace micchain::update;
@@ -103,21 +104,18 @@ TEST_CASE("install: waits for the app to quit, swaps the bundle and reopens it",
     TempDir t;
     const auto target = makeApp(t / "Apps", "0.1.0"), staged = makeApp(t / "staged", "0.2.0");
     const auto opener = recordingOpener(t);
-    juce::ChildProcess app;
-    REQUIRE(app.start(juce::StringArray { "/bin/sleep", "30" }));
-    juce::ChildProcess pidOf; // juce::ChildProcess hides the pid: ask the shell for one we can wait on
-    const auto pidFile = t / "pid";
-    REQUIRE(pidOf.start(juce::StringArray { "/bin/sh", "-c", "sleep 1 >/dev/null 2>&1 & echo $!" }));
+    juce::ChildProcess pidOf; // the "app": juce::ChildProcess hides the pid, so ask a shell for one. The test quits it.
+    REQUIRE(pidOf.start(juce::StringArray { "/bin/sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $!" }));
     const int pid = pidOf.readAllProcessOutput().getIntValue();
     REQUIRE(pid > 0);
     REQUIRE(startInstall(staged, target, pid, opener).isEmpty());
     juce::Thread::sleep(300);
     CHECK(verifyApp(target, bundleId, "0.1.0", hostArch()).isEmpty()); // still running: untouched
+    REQUIRE(::kill(pid, SIGKILL) == 0);
     REQUIRE(waitFor(t / "opener.sh.log"));
     CHECK(verifyApp(target, bundleId, "0.2.0", hostArch()).isEmpty());
     CHECK((t / "opener.sh.log").loadFileAsString() == "-n\n" + target.getFullPathName() + "\n");
     CHECK((t / "Apps").getNumberOfChildFiles(juce::File::findFilesAndDirectories) == 1); // nothing left behind
-    app.kill();
 }
 
 TEST_CASE("install: if the new app cannot be copied, the old one stays and is reopened", "[update]")
