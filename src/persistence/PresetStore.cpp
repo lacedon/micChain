@@ -1,4 +1,5 @@
 #include "PresetStore.h"
+#include <juce_audio_processors/juce_audio_processors.h>
 #include <filesystem>
 namespace micchain
 {
@@ -22,11 +23,15 @@ bool isMissing(const juce::File& f)
     return std::filesystem::status(toPath(f), ec).type() == std::filesystem::file_type::not_found;
 }
 bool readWhole(const juce::File& f, juce::MemoryBlock& bytes) { return f.loadFileAsData(bytes) && (juce::int64) bytes.getSize() == f.getSize(); }
-// What PluginNode::setStateTree() would refuse, and with it the plugin's settings.
+// JUCE also parses XML that was cut off: inside a closing tag it drops what follows, inside a tag it keeps the element.
+bool isCut(const juce::String& xml) { return xml.lastIndexOfChar('>') < xml.lastIndexOfChar('<'); }
+// Damage for which PluginNode::setStateTree() would leave the plugin with its default settings.
 // A state is empty or "<bytes>.<data>", with a data character for every 6 bits, rounded up.
 bool isDamaged(const juce::ValueTree& plugin)
 {
-    if (juce::parseXML(plugin["description"].toString()) == nullptr) return true;
+    const auto description = plugin["description"].toString();
+    const auto xml = juce::parseXML(description);
+    if (isCut(description) || xml == nullptr || !juce::PluginDescription().loadFromXml(*xml)) return true;
     const auto state = plugin["state"].toString();
     if (state.isEmpty()) return false;
     const auto size = state.getLargeIntValue();
@@ -36,9 +41,7 @@ bool isDamaged(const juce::ValueTree& plugin)
 }
 juce::ValueTree read(const juce::File& f)
 {
-    // JUCE also accepts a file that was cut off inside a closing tag, without the nodes after it.
-    const auto text = f.loadFileAsString();
-    if (text.lastIndexOfChar('>') < text.lastIndexOfChar('<')) return {};
+    if (isCut(f.loadFileAsString())) return {};
     const auto xml = juce::parseXML(f);
     if (xml == nullptr) return {};
     const auto tree = juce::ValueTree::fromXml(*xml);

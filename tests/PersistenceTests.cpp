@@ -932,7 +932,20 @@ TEST_CASE("restoreCurrent: a chain with damaged plugin data is reported and kept
     damaged(state.dropLastCharacters(1), good);
     damaged(three + "A", good); // one too many, which 3/4 of the length alone does not show
     damaged("-1.", good); // a size below 0 must not reach JUCE's decoder
+    damaged("abc", good); // no '.', and no size either
     damaged(state, good.replace("<PLUGIN", "PLUGIN"));
+    damaged(state, good.upToFirstOccurrenceOf("?>", true, false)); // only the declaration line
+    damaged(state, good.upToFirstOccurrenceOf("<PLUGIN", true, false));
+
+    for (int length = 0; length < good.trimEnd().length(); ++length)
+    {
+        INFO(good.substring(0, length));
+        juce::ValueTree root = savedWith({ "plugin:x" }), plugin("Plugin");
+        plugin.setProperty("description", good.substring(0, length), nullptr);
+        root.getChildWithName("Chain").getChild(0).addChild(plugin, -1, nullptr);
+        REQUIRE(s.savePreset("cut", root));
+        CHECK_FALSE(s.loadPreset("cut").isValid());
+    }
 }
 
 TEST_CASE("restoreCurrent: edits made before audio starts are saved and survive the start")
