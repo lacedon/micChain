@@ -437,8 +437,12 @@ TEST_CASE("canvas: animated slides end at the gap layout and do not restart whil
     CHECK(f.canvas->nodeTile(1)->getY() == before[1].getY()); // slide started, not jumped
     d.to(95);                                                 // same target: keeps the running slide
     CHECK(pumpUntil([&] { return f.canvas->nodeTile(1)->getY() == before[0].getY(); }));
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(50); // the slide's last step must not move it off again
+    CHECK(f.canvas->nodeTile(1)->getY() == before[0].getY());
     d.up();
     CHECK(pumpUntil([&] { return boundsOf(f) == before; }));
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+    CHECK(boundsOf(f) == before);
 }
 
 TEST_CASE("canvas: re-grabbing a tile during its drop slide cancels the slide; release lands at the shown gap")
