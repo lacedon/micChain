@@ -5,6 +5,7 @@
 #include <utility>
 #include "ChainHarness.h"
 #include "engine/ChainController.h"
+#include "engine/DeviceSetup.h"
 #include "nodes/BuiltInNodes.h"
 using namespace micchain;
 using namespace micchain::test;
@@ -454,4 +455,132 @@ TEST_CASE("engine: a device start with other values while a chain is prepared ap
     const int before = node(0)->prepares;
     f.rig.e.prepare(want.first, want.second);
     CHECK(node(0)->prepares == before + 1);
+}
+
+TEST_CASE("engine: reports that it is preparing until the outermost prepare ends", "[reentrant]")
+{
+    struct Busy : test::GainNode
+    {
+        std::function<void()>& hook;
+        explicit Busy(std::function<void()>& h) : GainNode(1.f), hook(h) {}
+        void prepareToPlay(double, int) override { if (auto h = std::exchange(hook, nullptr)) h(); }
+    };
+    Rig rig { 1.f };
+    std::function<void()> hook;
+    std::vector<std::unique_ptr<NodeBase>> v; v.push_back(std::make_unique<Busy>(hook));
+    rig.e.publishChain(std::make_unique<Chain>(std::move(v)));
+    bool inside = false, afterNested = false;
+    hook = [&] { inside = rig.e.isPreparing(); rig.e.prepare(kSr, kBlock); afterNested = rig.e.isPreparing(); };
+    CHECK_FALSE(rig.e.isPreparing());
+    rig.e.prepare(kSr, kBlock);
+    CHECK(inside);
+    CHECK(afterNested);
+    CHECK_FALSE(rig.e.isPreparing());
+}
+
+namespace
+{
+// A device that runs no audio, and a manager that offers only it.
+struct FakeDevice : juce::AudioIODevice
+{
+    FakeDevice() : AudioIODevice("Fake", "Fake") {}
+    juce::StringArray getOutputChannelNames() override { return { "1", "2" }; }
+    juce::StringArray getInputChannelNames() override { return { "1" }; }
+    juce::Array<double> getAvailableSampleRates() override { return { 48000.0, 96000.0 }; }
+    juce::Array<int> getAvailableBufferSizes() override { return { 32, 64 }; }
+    int getDefaultBufferSize() override { return 64; }
+    juce::String open(const juce::BigInteger&, const juce::BigInteger&, double r, int b) override { rate = r; block = b; return {}; }
+    void close() override { stop(); }
+    bool isOpen() override { return true; }
+    void start(juce::AudioIODeviceCallback* c) override { callback = c; if (c != nullptr) c->audioDeviceAboutToStart(this); }
+    void stop() override { if (auto* c = std::exchange(callback, nullptr)) c->audioDeviceStopped(); }
+    bool isPlaying() override { return callback != nullptr; }
+    juce::String getLastError() override { return {}; }
+    int getCurrentBufferSizeSamples() override { return block; }
+    double getCurrentSampleRate() override { return rate; }
+    int getCurrentBitDepth() override { return 32; }
+    juce::BigInteger getActiveOutputChannels() const override { return 3; }
+    juce::BigInteger getActiveInputChannels() const override { return 1; }
+    int getOutputLatencyInSamples() override { return 0; }
+    int getInputLatencyInSamples() override { return 0; }
+    // as JUCE's CoreAudio device does from its timer
+    void restart(double r, int b) { auto* c = callback; stop(); open({}, {}, r, b); start(c); }
+    juce::AudioIODeviceCallback* callback = nullptr;
+    double rate = 0; int block = 0;
+};
+struct FakeType : juce::AudioIODeviceType
+{
+    FakeType() : AudioIODeviceType("Fake") {}
+    void scanForDevices() override {}
+    juce::StringArray getDeviceNames(bool) const override { return { "Fake" }; }
+    int getDefaultDeviceIndex(bool) const override { return 0; }
+    int getIndexOfDevice(juce::AudioIODevice*, bool) const override { return 0; }
+    bool hasSeparateInputsAndOutputs() const override { return false; }
+    juce::AudioIODevice* createDevice(const juce::String&, const juce::String&) override { return new FakeDevice(); }
+};
+struct FakeManager : juce::AudioDeviceManager
+{
+    void createAudioDeviceTypes(juce::OwnedArray<juce::AudioIODeviceType>& l) override { l.add(new FakeType()); }
+};
+}
+
+TEST_CASE("addCallback: the engine gets the values of a device that restarts or closes while it is added", "[reentrant]")
+{
+    struct Node : test::GainNode
+    {
+        std::function<void()>& hook; std::pair<double, int> got; int prepares = 0;
+        explicit Node(std::function<void()>& h) : GainNode(1.f), hook(h) {}
+        void prepareToPlay(double sr, int block) override { got = { sr, block }; ++prepares; if (auto h = std::exchange(hook, nullptr)) h(); }
+    };
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    std::function<void()> hook;
+    Engine e;
+    auto owned = std::make_unique<Node>(hook);
+    auto& node = *owned;
+    std::vector<std::unique_ptr<NodeBase>> v; v.push_back(std::move(owned));
+    e.publishChain(std::make_unique<Chain>(std::move(v)));
+
+    FakeManager dm;
+    dm.initialise(1, 2, nullptr, true);
+    juce::AudioDeviceManager::AudioDeviceSetup s;
+    s.inputDeviceName = s.outputDeviceName = "Fake"; s.sampleRate = kSr; s.bufferSize = kBlock;
+    REQUIRE(dm.setAudioDeviceSetup(s, true).isEmpty());
+    auto* dev = dynamic_cast<FakeDevice*>(dm.getCurrentAudioDevice());
+    REQUIRE(dev != nullptr);
+    REQUIRE(dev->rate == kSr);
+    REQUIRE(dev->block == kBlock);
+    node.prepares = 0;
+
+    SECTION("no restart: prepared once, and the engine says so meanwhile")
+    {
+        bool preparing = false;
+        hook = [&] { preparing = e.isPreparing(); };
+        CHECK(addCallback(dm, e) == dev);
+        CHECK(preparing);
+        CHECK(node.prepares == 1);
+        CHECK(node.got == std::pair(kSr, kBlock));
+    }
+    SECTION("restart with other values")
+    {
+        hook = [&] { dev->restart(96000.0, 32); };
+        CHECK(addCallback(dm, e) == dev);
+        CHECK(node.got == std::pair(96000.0, 32));
+        CHECK(e.crossfadeSamples() == 480); // the engine itself too
+        dev->restart(kSr, kBlock);          // it is in JUCE's list now, and once only
+        CHECK(node.prepares == 3);
+        CHECK(node.got == std::pair(kSr, kBlock));
+    }
+    SECTION("restart again while it is added again")
+    {
+        hook = [&] { dev->restart(96000.0, 32); hook = [&] { dev->restart(96000.0, 64); }; };
+        CHECK(addCallback(dm, e) == dev);
+        CHECK(node.got == std::pair(96000.0, 64));
+        CHECK(node.prepares == 3);
+    }
+    SECTION("closed")
+    {
+        hook = [&] { dm.closeAudioDevice(); };
+        CHECK(addCallback(dm, e) == nullptr);
+    }
+    dm.removeAudioCallback(&e);
 }

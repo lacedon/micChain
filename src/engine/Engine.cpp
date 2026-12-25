@@ -33,6 +33,7 @@ Engine::~Engine()
 
 void Engine::prepare(double sampleRate, int block)
 {
+    const juce::ScopedValueSetter<bool> busy(preparing, true);
     sr = sampleRate; maxBlock = std::max(1, block);
     xfade = std::max(1, (int) std::lround(0.005 * sr));
     work.assign((size_t) maxBlock, 0.f);

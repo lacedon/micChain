@@ -28,6 +28,8 @@ public:
     // Message thread. Remembers sr/maxBlock (also called by audioDeviceAboutToStart for a real device; defaults 48000/512).
     // Re-prepares the current chain; call while the device is stopped.
     void prepare(double sampleRate, int maxBlock);
+    // Message thread. True while prepare() runs: plugin code may run a message loop in there, and the device must not be closed.
+    bool isPreparing() const { return preparing; }
 
     // Message thread. Engine prepares the chain itself (with the last prepare() values) before making it visible,
     // so any freshly built Chain may be passed. nullptr = pass-through. The audio thread crossfades (~5 ms, linear)
@@ -82,6 +84,7 @@ private:
     // so there is never a shared owner.
     std::vector<std::unique_ptr<Chain>> superseded; // message thread: chains the audio thread never adopted
     int holds = 0;                                  // message thread: number of GarbageHolds
+    bool preparing = false;                         // message thread: prepare() is on the stack
     std::atomic<Chain*> pending { nullptr };
     std::array<std::atomic<Chain*>, graveyardSize> graveyard {};
     Chain* current = nullptr;   // audio thread

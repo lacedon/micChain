@@ -42,4 +42,22 @@ bool openAggregate(juce::AudioDeviceManager& dm, const mac::AggregateDevice& agg
     }
     return true;
 }
+
+juce::AudioIODevice* addCallback(juce::AudioDeviceManager& dm, juce::AudioIODeviceCallback& callback)
+{
+    const auto values = [&dm]
+    {
+        auto* d = dm.getCurrentAudioDevice();
+        return d != nullptr ? std::pair(d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples()) : std::pair(0.0, 0);
+    };
+    // JUCE lists the callback only after preparing it, so a restart in a plugin's message loop until then does not reach it.
+    std::pair<double, int> before;
+    do
+    {
+        before = values();
+        dm.removeAudioCallback(&callback); // no-op the first time
+        dm.addAudioCallback(&callback);
+    } while (values() != before);
+    return dm.getCurrentAudioDevice();
+}
 }
