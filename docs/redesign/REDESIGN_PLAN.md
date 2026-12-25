@@ -291,7 +291,7 @@ Layout (tile-relative, 288×64): bg `surface`, radius 4, tile shadow.
 | Long name ➕ | ellipsis; tooltip = full name |
 
 Click on the tile (anything except remove/enabled/handle) or on the edit column selects the tile and opens its screen (4.3 / 4.4 / 4.7). Remove deletes it with no confirmation (as today). If the removed node was selected, the body goes back to Home.
-Accessible titles (keep today's pattern): `Remove <name>`, `Enable <name>`, `Edit <name>`, `Reorder <name>`, and `<name> (selected)` on the tile.
+Accessible titles (keep today's pattern): `Remove <name>`, `Enable <name>`, `Edit <name>`, `Move <name> up`, `Move <name> down`, and `<name> (selected)` on the tile.
 
 ### 5.5 Chain list: empty state ➕
 

@@ -239,8 +239,40 @@ void NodeCanvas::layoutFooter()
                           theme::HelpIcon::size, theme::HelpIcon::size);
 }
 
+void NodeCanvas::moveBy(ChainController::EntryId id, int delta)
+{
+    auto* tile = tileForEntry(id);
+    // moving: controller.move() runs plugin code, which may run a message loop that delivers a key repeat
+    if (tile == nullptr || moving) return;
+    const auto name = tile->getDisplayName();
+    const int to = controller.indexOf(id) + delta;
+    if (!juce::isPositiveAndBelow(to, controller.size())) return announce(name + (delta < 0 ? " is already first" : " is already last"));
+    const juce::ScopedValueSetter<bool> guard(moving, true);
+    controller.move(id, to); // broadcasts synchronously -> rebuild; the tile instance (and its focus) survives
+    auto* moved = tileForEntry(id);
+    if (moved == nullptr) return; // removed while the plugins were re-created
+    scrollTileIntoView(*moved);
+    announce(name + " moved to position " + juce::String(controller.indexOf(id) + 1) + " of " + juce::String(controller.size()));
+}
+
 bool NodeCanvas::handleShortcut(const juce::KeyPress& k)
 {
+    const bool up = k == juce::KeyPress(juce::KeyPress::upKey, juce::ModifierKeys::commandModifier, 0);
+    if (up || k == juce::KeyPress(juce::KeyPress::downKey, juce::ModifierKeys::commandModifier, 0))
+    {
+        auto* target = tileForEntry(selected);
+        for (auto& t : tiles)
+        {
+            if (t->isDragging()) return true; // the drop decides where it goes
+            if (t->hasKeyboardFocus(true)) target = t.get();
+        }
+        if (target == nullptr) return false;
+        const auto id = target->getEntryId();
+        moveBy(id, up ? -1 : 1);
+        // the move rebuilds the settings panel, which may have held the focus
+        if (auto* t = tileForEntry(id); t != nullptr && !t->hasKeyboardFocus(true)) t->focusEditFromKeyboard();
+        return true;
+    }
     if (k.getModifiers().isAnyModifierKeyDown() || k.getTextCharacter() != 'r') return false;
     processingToggle.setToggleState(!processingToggle.getToggleState(), juce::dontSendNotification);
     processingToggle.onClick(); // sync, unlike triggerClick()
@@ -307,6 +339,7 @@ void NodeCanvas::rebuild()
             t->onOpen = [this](ChainController::EntryId e) { select(e); };
             t->onBypassChanged = [this](ChainController::EntryId e, bool b) { controller.setBypassed(e, b); };
             t->onRemove = [this](ChainController::EntryId e) { controller.remove(e); };
+            t->onMove = [this](ChainController::EntryId e, int delta) { moveBy(e, delta); };
             t->onDropped = [this](NodeTile& tile, int y) { dropTile(tile.getEntryId(), y); };
             t->onDragMoved = [this](NodeTile& tile, int y)
             {

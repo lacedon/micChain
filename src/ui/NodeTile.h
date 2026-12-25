@@ -17,6 +17,10 @@ public:
     IconButton(theme::Icon on, theme::Icon off, bool column = false);
     void lookAndFeelChanged() override { onIcon = theme::icon(onId); offIcon = theme::icon(offId); } // icons carry the theme's ink
     explicit IconButton(theme::Icon i, bool column = false) : IconButton(i, i, column) {}
+    bool hasRing() const { return ring; } // focused from the keyboard; the tile paints the ring
+    void focusGained(FocusChangeType) override;
+    void focusLost(FocusChangeType) override;
+    void focusFromKeyboard() { byMouse = false; grabKeyboardFocus(); }
     void paintButton(juce::Graphics&, bool over, bool down) override;
     // hand while clickable; a disabled button (missing plugin's Enabled) keeps the arrow
     juce::MouseCursor getMouseCursor() override { return isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor; }
@@ -24,7 +28,19 @@ public:
 private:
     theme::Icon onId, offId;
     std::unique_ptr<juce::Drawable> onIcon, offIcon;
-    bool column;
+    bool column, ring = false, byMouse = false;
+};
+
+// A button for screen readers only: paints nothing, is no Tab stop, and leaves the mouse to the tile under it.
+class AccessibleAction : public juce::Button
+{
+public:
+    AccessibleAction() : juce::Button({})
+    {
+        setInterceptsMouseClicks(false, false);
+        setWantsKeyboardFocus(false);
+    }
+    void paintButton(juce::Graphics&, bool, bool) override {}
 };
 
 // One sidebar tile (REDESIGN_PLAN §5.1 / §5.4 / §5.7). Kind::node tiles carry a chain entry; Kind::input / Kind::output are the fixed
@@ -62,6 +78,9 @@ public:
     juce::Button& bypassButton() { return bypass; } // componentID "bypass"; toggle state = enabled = !bypassed (synced from the node)
     juce::Button& removeButton() { return remove; } // componentID "remove"
     juce::Button& editButton() { return edit; }     // componentID "edit"; click = onOpen
+    juce::Button& moveUpButton() { return moveUp; } // screen readers only ("Move <name> up"); node tiles
+    juce::Button& moveDownButton() { return moveDown; }
+    void focusEditFromKeyboard() { edit.focusFromKeyboard(); }
 
     // Reads the node's meters (no-op for fixed tiles). Called by the canvas timer; also callable directly.
     void updateMeters();
@@ -72,6 +91,7 @@ public:
     std::function<void(ChainController::EntryId)> onOpen;                   // click (not on handle/remove/enabled) or edit button
     std::function<void(ChainController::EntryId, bool)> onBypassChanged;    // enabled checkbox clicked: (id, bypassed)
     std::function<void(ChainController::EntryId)> onRemove;                 // remove button clicked
+    std::function<void(ChainController::EntryId, int delta)> onMove;        // Move up (-1) / down (+1) action
     std::function<void(NodeTile&, int yInParent)> onDragMoved;              // handle drag; y = tile centre
     std::function<void(NodeTile&, int yInParent)> onDropped;                // mouseUp after a handle drag
     bool isDragging() const { return dragging; }
@@ -98,7 +118,7 @@ private:
     NodeBase* node;
     Kind tileKind;
     IconButton bypass { theme::Icon::checkboxOn, theme::Icon::checkboxOff }, remove { theme::Icon::remove }, edit { theme::Icon::edit, true };
-    juce::Component handle; // accessibility only ("Reorder <name>"); mouse goes to the tile
+    AccessibleAction moveUp, moveDown; // over the drag handle
     std::unique_ptr<juce::Drawable> dots = theme::icon(theme::Icon::dragHandle);
     bool selected = false, bypassed = false, dragging = false, handleDown = false, unfaded = false;
     int grabY = 0; // mouse-down y within the tile

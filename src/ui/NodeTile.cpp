@@ -24,6 +24,20 @@ void fillEditColumn(juce::Graphics& g, juce::Rectangle<float> r)
 IconButton::IconButton(theme::Icon on, theme::Icon off, bool col)
     : juce::Button({}), onId(on), offId(off), onIcon(theme::icon(on)), offIcon(theme::icon(off)), column(col) {}
 
+void IconButton::focusGained(FocusChangeType cause)
+{
+    // "directly" is also how a window hands focus back when it is activated: keep what the last click or Tab decided
+    if (cause != focusChangedDirectly) byMouse = cause == focusChangedByMouseClick;
+    ring = !byMouse;
+    juce::Button::focusGained(cause);
+}
+
+void IconButton::focusLost(FocusChangeType cause)
+{
+    ring = false;
+    juce::Button::focusLost(cause);
+}
+
 void IconButton::paintButton(juce::Graphics& g, bool over, bool down)
 {
     const auto b = getLocalBounds().toFloat();
@@ -66,9 +80,11 @@ NodeTile::NodeTile(ChainController::EntryId id, const juce::String& n, NodeBase*
         remove.setTitle("Remove " + n);
         remove.setTooltip("Remove " + n);
         remove.onClick = [this] { if (onRemove) onRemove(entryId); };
-        handle.setTitle("Reorder " + n);
-        handle.setInterceptsMouseClicks(false, false);
-        for (auto* c : std::initializer_list<juce::Component*> { &handle, &bypass, &remove }) addAndMakeVisible(*c);
+        moveUp.setTitle("Move " + n + " up");
+        moveUp.onClick = [this] { if (onMove) onMove(entryId, -1); };
+        moveDown.setTitle("Move " + n + " down");
+        moveDown.onClick = [this] { if (onMove) onMove(entryId, 1); };
+        for (auto* c : std::initializer_list<juce::Component*> { &moveUp, &moveDown, &bypass, &remove }) addAndMakeVisible(*c);
         for (auto* b : { &bypass, &remove }) b->onStateChange = [this] { repaint(); };
     }
     setNode(nd);
@@ -235,12 +251,23 @@ void NodeTile::paintOverChildren(juce::Graphics& g)
         theme::drawSelection(g, b, theme::radius, bypassed && tileKind == Kind::node && !unfaded
                                                       ? juce::Colour(theme::current().sidebar).interpolatedWith(juce::Colour(theme::select), 0.5f)
                                                       : juce::Colour(theme::select));
+    // Keyboard focus rings are painted here, not by the buttons, so a bypassed tile does not fade them. Ink with a surface
+    // line inside stands out on every tile colour in both themes; select yellow hardly does on the light one.
+    for (auto* c : { &bypass, &remove, &edit })
+        if (c->hasRing())
+        {
+            const auto r = c == &edit ? c->getBounds().toFloat().reduced(2.f) : c->getBounds().toFloat().expanded(1.f);
+            theme::drawSelection(g, r, theme::radius, juce::Colour(theme::current().ink));
+            g.setColour(juce::Colour(theme::current().surface));
+            g.drawRoundedRectangle(r.reduced(2.5f), theme::radius - 2.f, 1.f);
+        }
 }
 
 void NodeTile::resized()
 {
     edit.setBounds(editX, 0, getWidth() - editX, getHeight());
-    handle.setBounds(0, 0, handleW, getHeight());
+    moveUp.setBounds(0, 0, handleW / 2, getHeight()); // side by side: read as up, then down
+    moveDown.setBounds(handleW / 2, 0, handleW / 2, getHeight());
     remove.setBounds(238, 2, 20, 20);
     bypass.setBounds(238, 22, 20, 20);
 }

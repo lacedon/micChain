@@ -97,10 +97,15 @@ public:
     ChainController::EntryId selectedEntry() const { return selected; }
     std::function<void(ChainController::EntryId)> onOpen;
 
+    void moveBy(ChainController::EntryId, int delta); // -1 up, +1 down: moves the node, scrolls it into view, announces the result
+    std::function<void(const juce::String&)> announce = [](const juce::String& s)
+    { juce::AccessibilityHandler::postAnnouncement(s, juce::AccessibilityHandler::AnnouncementPriority::high); };
+
     // Processing checkbox: checked = processed (= !rawCompare). User toggles (click or R) fire onProcessingChanged(processing).
     juce::ToggleButton processingToggle;
     std::function<void(bool)> onProcessingChanged;
-    bool handleShortcut(const juce::KeyPress&);       // "R" without modifiers toggles processing; true if handled
+    bool handleShortcut(const juce::KeyPress&);       // "R" toggles processing; Cmd+Up/Down moves the node whose tile has the
+                                                      // keyboard focus, else the selected one. True if handled
     MenuBox presetsBox;                               // set presetsBox.onShowMenu; disable with setPresetsEnabled
     void setPresetsEnabled(bool);
     AddChainButton addButton;                         // click selects addChainEntryId
@@ -143,7 +148,7 @@ private:
     ListContent content { *this };
     DragShadow dragShadow;
     int dragFrom = -1, dragTarget = -1;               // dragged tile's model index and its live landing index; -1 = no drag
-    bool animated = true;
+    bool animated = true, moving = false;
     struct Slide { int fromY, toY; double startMs; };
     std::map<NodeTile*, Slide> slides;                // cleared by layoutTiles (before rebuild destroys tiles)
     Slide ghostSlide { 0, 0, 0.0 };                   // fromY/startMs of the ghost's slide to the gap (toY unused)
