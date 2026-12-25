@@ -1212,3 +1212,31 @@ TEST_CASE("toValueTree: a chain edited while a plugin's state is read gives the 
     as.tick(2);
     CHECK(typesIn(s.loadCurrent()) == f.ids());
 }
+
+namespace
+{
+struct DyingFake : test::Fake // its destructor runs `action` once, as a message loop in there would
+{
+    std::function<void()>& action;
+    explicit DyingFake(std::function<void()>& a) : Fake("Dying"), action(a) {}
+    ~DyingFake() override { if (auto f = std::exchange(action, nullptr)) f(); }
+};
+}
+
+// Taking the hold collects garbage, so toValueTree() must take it before it lists the nodes.
+TEST_CASE("toValueTree: a chain edited while a removed plugin is destroyed is saved as it is after that", "[reentrant]")
+{
+    std::function<void()> action;
+    Fix f;
+    const auto d = test::desc("Dying", "Acme");
+    const auto type = test::typeOf(d);
+    f.r.registerNode(type, "Dying", [&] { return std::make_unique<PluginNode>(std::make_unique<DyingFake>(action), d); });
+    f.c.insert(0, type);
+    f.c.insert(1, "gain"); // the chain before this one is now garbage
+    action = [&] { f.c.loadEntries({ { "limiter" }, { "gate" } }); f.rig.e.collectGarbage(); };
+    const auto saved = toValueTree(f.c);
+    CHECK(action == nullptr);
+    std::vector<juce::String> types;
+    for (auto n : saved.getChildWithName("Chain")) types.push_back(n["typeId"].toString());
+    CHECK(types == f.ids());
+}
