@@ -21,12 +21,19 @@ int main(int argc, char** argv)
         juce::VST3PluginFormat vst3;
         vst3.findAllTypesForFile(found, id);
         // JUCE takes these entries from moduleinfo.json, which has no channel counts: load the plugin to get them.
-        for (int i = found.size(); --i >= 0;)
+        const auto contents = juce::File(id).getChildFile("Contents");
+        const bool fromJson = contents.getChildFile("Resources/moduleinfo.json").existsAsFile()
+                           || contents.getChildFile("moduleinfo.json").existsAsFile();
+        for (int i = found.size(); fromJson && --i >= 0;)
             if (auto* d = found[i]; !d->isInstrument && d->numInputChannels == 0 && d->numOutputChannels == 0)
             {
                 juce::String error;
                 if (auto p = vst3.createInstanceFromDescription(*d, 48000.0, 512, error))
-                    p.release()->fillInPluginDescription(*d); // never destroyed: a crash in teardown must not lose the result
+                {
+                    const auto path = d->fileOrIdentifier;
+                    p->fillInPluginDescription(*d);
+                    d->fileOrIdentifier = path; // on Linux JUCE puts the binary inside the bundle here (#2)
+                }
                 else found.remove(i);
             }
     }

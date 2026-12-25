@@ -281,10 +281,10 @@ TEST_CASE("a VST3 with a moduleinfo.json is loaded for its channel counts; an in
     // JUCE lists the plugin from moduleinfo.json alone, without channel counts. This bundle has no code, so loading it must fail.
     const auto dir = juce::File::createTempFile("moduleinfo");
     const juce::ScopeGuard cleanup { [&] { dir.deleteRecursively(); } };
-    auto scan = [&](const juce::String& kind)
+    auto scan = [&](const juce::String& kind, const juce::String& folder = "Contents/Resources")
     {
-        const auto bundle = dir.getChildFile(kind + ".vst3");
-        const auto info = bundle.getChildFile("Contents/Resources/moduleinfo.json");
+        const auto bundle = dir.getChildFile(kind + juce::String(folder.length()) + ".vst3");
+        const auto info = bundle.getChildFile(folder).getChildFile("moduleinfo.json");
         REQUIRE(info.create().wasOk());
         REQUIRE(info.replaceWithText(juce::String(R"({ "Name": "X", "Version": "1.0", "Factory Info": { "Vendor": "V", "URL": "", "E-Mail": "",
             "Flags": { "Unicode": true, "Classes Discardable": false, "Component Non Discardable": false } },
@@ -293,6 +293,7 @@ TEST_CASE("a VST3 with a moduleinfo.json is loaded for its channel counts; an in
         return PluginScanner(juce::File(MICCHAIN_SCANNER_PATH), 30000).runHelper("VST3", bundle.getFullPathName());
     };
     CHECK(scan("Fx").status == ScanResult::Status::Crashed); // was Ok with 0 channels, then dropped without a message
+    CHECK(scan("Fx", "Contents").status == ScanResult::Status::Crashed); // the older place JUCE also reads
     const auto synth = scan("Instrument");
     REQUIRE(synth.status == ScanResult::Status::Ok); // proves that the file is read; skipped later by isUsableEffect
     CHECK(synth.types[0].isInstrument);
