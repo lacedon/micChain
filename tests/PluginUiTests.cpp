@@ -689,3 +689,35 @@ TEST_CASE("Plugin editor: chain edited and window closed in loops while open() s
     CHECK_FALSE(f.ed.isOpen(f.a));
     CHECK(f.alive == 0);
 }
+
+TEST_CASE("Plugin editor: plugin removed while a click on its tile creates its editor", "[plugin][ui][reentrant]")
+{
+    Steps steps;
+    int alive = 0;
+    ContentRig f;
+    const auto d = desc("Step", "Acme");
+    f.r.registerNode(typeOf(d), "Step", [&] { return std::make_unique<PluginNode>(std::make_unique<StepFake>(steps, alive, 200), d); });
+    const auto a = f.c.insert(0, typeOf(d));
+    auto& content = f.build();
+    bool ran = false;
+    steps["create"] = [&] { ran = true; f.c.remove(a); f.rig.e.collectGarbage(); };
+    // The tile body, not its Edit button: the tile is destroyed inside its own mouseUp().
+    juce::Component& t = *content.canvas.tileForEntry(a);
+    const juce::Point<float> p { 100.f, 10.f };
+    const juce::MouseEvent e(juce::Desktop::getInstance().getMainMouseSource(), p, {}, 0.f, 0.f, 0.f, 0.f, 0.f, &t, &t, {}, p, {}, 1, false);
+    t.mouseDown(e);
+    t.mouseUp(e);
+    CHECK(ran);
+    CHECK(content.editors.numOpen() == 0);
+}
+
+TEST_CASE("Plugin editor: opened again while its editor is being created", "[plugin][ui][reentrant]")
+{
+    StepRig f;
+    bool ran = false;
+    f.on("create", [&] { ran = true; CHECK(f.ed.open(f.a)); });
+    CHECK(f.ed.open(f.a));
+    CHECK(ran);
+    CHECK(f.ed.numOpen() == 1);
+    CHECK(f.check(f.a, false) == 1);
+}
