@@ -372,6 +372,7 @@ private:
     juce::String bringUp(const micchain::Action& action)
     {
         using namespace micchain;
+        stopDue = rebuildDue = false; // this start does what waits; a request made while it runs sets them again
         micWatch.set(mac::micAccess());
         if (micWatch.ask()) mac::requestMicAccess();
         const auto gate = micGate(micWatch.access);
