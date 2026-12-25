@@ -1,5 +1,6 @@
 #include <chrono>
 #include <csignal>
+#include <utility>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <catch2/catch_approx.hpp>
@@ -1169,4 +1170,45 @@ TEST_CASE("restoreCurrent: a skipped plugin's saved state is kept verbatim, with
     CHECK(unknownNodes(c, saved).isEmpty()); // a missing plugin stays in the chain, so it is not "left out"
     CHECK(c.liveNode(c.entryId(0))->getStateTree().isEquivalentTo(plugin));
     CHECK(badFiles(t).isEmpty());
+}
+
+// ---------------- chain edited while a plugin's state is read ----------------
+namespace
+{
+struct StateFake : test::Fake // its next getStateInformation() first runs `action` once, as a message loop in there would
+{
+    std::function<void()>& action;
+    explicit StateFake(std::function<void()>& a) : Fake("State"), action(a) {}
+    void getStateInformation(juce::MemoryBlock& mb) override
+    {
+        if (auto f = std::exchange(action, nullptr)) f();
+        mb.append(name.toRawUTF8(), name.getNumBytesAsUTF8()); // touches the plugin after the loop
+    }
+};
+}
+
+TEST_CASE("toValueTree: a chain edited while a plugin's state is read gives the chain as it was", "[reentrant]")
+{
+    std::function<void()> action;
+    Fix f; TempDir t; PresetStore s(t.dir);
+    const auto d = test::desc("State", "Acme");
+    const auto type = test::typeOf(d);
+    f.r.registerNode(type, "State", [&] { return std::make_unique<PluginNode>(std::make_unique<StateFake>(action), d); });
+    const auto gain = f.c.insert(0, "gain");
+    const auto p = f.c.insert(1, type);
+    f.c.insert(2, "eq");
+    AutoSaver as(f.c, s, 0);
+    // The edit, then the app's garbage collection timer.
+    const auto during = [&](std::function<void()> edit) { action = [&f, edit] { edit(); f.rig.e.collectGarbage(); }; };
+    const auto typesIn = [](const juce::ValueTree& v) { std::vector<juce::String> r; for (auto n : v.getChildWithName("Chain")) r.push_back(n["typeId"].toString()); return r; };
+    const std::vector<juce::String> before { "gain", type, "eq" };
+    SECTION("moved") { during([&] { f.c.move(p, 0); }); CHECK(typesIn(toValueTree(f.c)) == before); }
+    SECTION("removed") { during([&] { f.c.remove(gain); }); CHECK(typesIn(toValueTree(f.c)) == before); }
+    SECTION("replaced, as a preset load does") { during([&] { f.c.loadEntries({ { "limiter" }, { "gate" } }); }); CHECK(typesIn(toValueTree(f.c)) == before); }
+    SECTION("moved during an autosave, which then saves the new chain") { during([&] { f.c.move(p, 0); }); as.tick(0); }
+    SECTION("replaced during the read that is written") { during([&] { f.c.loadEntries({ { "limiter" }, { "gate" } }); }); f.c.setBypassed(gain, true); as.flush(); CHECK(typesIn(s.loadCurrent()) == before); }
+    CHECK(action == nullptr);
+    as.tick(1);
+    as.tick(2);
+    CHECK(typesIn(s.loadCurrent()) == f.ids());
 }
