@@ -1244,7 +1244,7 @@ TEST_CASE("toValueTree: a chain edited while a removed plugin is destroyed is sa
 // ---------------- a plugin whose state cannot be read ----------------
 namespace
 {
-enum class Read { ok, throws, empty }; // empty: what JUCE's Audio Unit host returns when the plugin reports an error
+enum class Read { ok, throws, throwsInt, empty }; // empty: what JUCE's Audio Unit host returns when the plugin reports an error
 struct UnreadableFake : test::Fake
 {
     Read& read; juce::String state { "default" };
@@ -1252,6 +1252,7 @@ struct UnreadableFake : test::Fake
     void getStateInformation(juce::MemoryBlock& mb) override
     {
         if (read == Read::throws) { mb.append("half", 4); throw std::runtime_error("state"); } // what was written so far is not a state
+        if (read == Read::throwsInt) throw 1; // a plugin may throw anything, not only a std::exception
         if (read == Read::ok) mb.append(state.toRawUTF8(), state.getNumBytesAsUTF8());
     }
     void setStateInformation(const void* data, int size) override { state = juce::String::fromUTF8((const char*) data, size); }
@@ -1275,7 +1276,7 @@ TEST_CASE("a plugin whose state cannot be read keeps its last known state, and t
     const auto gain = f.c.insert(0, "gain");
     const auto p = f.c.insert(1, type);
     live(p)->state = "mine";
-    const auto failure = GENERATE(Read::throws, Read::empty);
+    const auto failure = GENERATE(Read::throws, Read::throwsInt, Read::empty);
 
     SECTION("read before")
     {
