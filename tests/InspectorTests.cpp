@@ -358,24 +358,61 @@ TEST_CASE("Inspector: input panel lists input devices without BlackHole, presele
 {
     HeaderBar::Model m;
     m.devices = { { "u1", "Maono Fairy", 1, 0 }, { "bh", "BlackHole 2ch", 2, 2 }, { "spk", "Speakers", 0, 2 }, { "u2", "Scarlett", 2, 0 } };
-    m.micUid = "u2"; m.sinkUid = "bh"; m.status = "Running";
+    m.micUid = "u2"; m.sinkUid = "bh"; m.status = "Running"; m.defaultInputUid = "u1";
     Inspector ins; ins.setSize(500, 300);
     juce::StringArray got;
     ins.onMicChanged = [&](juce::String u) { got.add(u); };
     ins.showInput(m);
     CHECK(ins.titleText() == "MicChain: Input");
     auto& cb = ins.micBox();
-    CHECK(cb.getNumItems() == 2);
-    CHECK(cb.getItemText(0) == "Maono Fairy");
+    CHECK(cb.getNumItems() == 3);
+    CHECK(cb.getItemText(0) == "Default (Maono Fairy)");
+    CHECK(cb.getItemText(1) == "Maono Fairy");
     CHECK(cb.getText() == "Scarlett");
     CHECK(cb.getBounds() == juce::Rectangle<int>(128, 63, 500 - 128 - 12, 18)); // first row y 62, dropdown 18 px centred
     m.micUid = "u1"; ins.setInputModel(m);
     CHECK(cb.getText() == "Maono Fairy");
     CHECK(got.isEmpty());
-    cb.setSelectedItemIndex(1, juce::sendNotificationSync);
-    CHECK(got == juce::StringArray { "u2" });
+    cb.setSelectedItemIndex(2, juce::sendNotificationSync);
+    cb.setSelectedItemIndex(0, juce::sendNotificationSync);
+    CHECK(got == juce::StringArray { "u2", "" });
     ins.setNode(nullptr);
     CHECK(ins.titleText().isEmpty());
+}
+
+TEST_CASE("Inspector: a note explains Default when the macOS input is MicChain's output, in every mode")
+{
+    HeaderBar::Model m;
+    m.devices = { { "u1", "Maono Fairy", 1, 0 }, { "bh", "BlackHole 2ch", 2, 2 } };
+    m.sinkUid = "bh"; m.defaultInputUid = "bh"; m.micFollowsDefault = true;
+    Inspector ins; ins.setSize(500, 300);
+    ins.showInput(m);
+    const juce::String note = "The Mac's default input is MicChain's output,\nso MicChain would hear itself. Choose a microphone here,\n"
+                              "or another input in System Settings > Sound.";
+    for (auto mode : { ListenMode::Off, ListenMode::Auto, ListenMode::On })
+    {
+        m.listenMode = mode;
+        m.status = mode == ListenMode::On ? "Error: the Mac's default input is MicChain's output" : "Stopped (mic released)";
+        ins.setInputModel(m);
+        CHECK(ins.inputNote() == note);
+    }
+    // Readable in the narrowest window (826 minus the 320 sidebar): every line fits, and the label is tall enough for all.
+    ins.setSize(506, 560);
+    std::function<juce::Label*(juce::Component&)> find = [&](juce::Component& c) -> juce::Label*
+    {
+        if (auto* l = dynamic_cast<juce::Label*>(&c)) if (l->getText() == note) return l;
+        for (auto* child : c.getChildren()) if (auto* l = find(*child)) return l;
+        return nullptr;
+    };
+    auto* label = find(ins);
+    REQUIRE(label != nullptr);
+    const auto lines = juce::StringArray::fromLines(label->getText());
+    CHECK(label->getHeight() >= lines.size() * 16);
+    for (auto& line : lines) CHECK(juce::GlyphArrangement::getStringWidth(label->getFont(), line) <= (float) label->getWidth());
+    m.micFollowsDefault = false; m.status = "Running"; ins.setInputModel(m);
+    CHECK(ins.inputNote().isEmpty());
+    m.micFollowsDefault = true; m.defaultInputUid = {}; m.sinkUid = {}; ins.setInputModel(m); // no devices at all is not this case
+    CHECK(ins.inputNote().isEmpty());
 }
 
 TEST_CASE("Inspector: Listening Mode items carry the live status, Auto disabled when unavailable, refresh never fires")

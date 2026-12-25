@@ -26,6 +26,7 @@ public:
     void notifyForTest();
     // True once after each system wake (the aggregate may be dead then); clears the flag.
     bool takeWoke();
+    bool woke() const; // the same without clearing it
 
 private:
     struct Impl; std::unique_ptr<Impl> impl;

@@ -172,7 +172,7 @@ void Inspector::showInput(const HeaderBar::Model& m)
 void Inspector::setInputModel(const HeaderBar::Model& m)
 {
     if (mode != Mode::input) return;
-    fillDevicePicker(micPicker, micUids, micCandidates(m.devices, m.sinkUid), {}, m.micUid);
+    fillMicPicker(micPicker, micUids, m.devices, m.sinkUid, m.micUid, m.defaultInputUid, m.micFollowsDefault);
     fillItems(listenPicker, listenItemLabels(m.listenMode, statusHead(m.status), m.autoAvailable), (int) m.listenMode + 1);
     listenPicker.setTooltip(listenTooltip(m.autoAvailable));
     const auto status = statusHead(m.status);
@@ -181,6 +181,9 @@ void Inspector::setInputModel(const HeaderBar::Model& m)
     auto noteText = error ? status : juce::String();
     if (offerSettings) noteText << "\nAllow MicChain in System Settings > Privacy & Security > Microphone."
                                    "\nIf it is already allowed, quit and reopen MicChain.";
+    else if (m.micFollowsDefault && m.sinkUid.isNotEmpty() && m.defaultInputUid == m.sinkUid) // in every Listening Mode
+        noteText = "The Mac's default input is MicChain's output,\nso MicChain would hear itself. Choose a microphone here,\n"
+                   "or another input in System Settings > Sound."; // noteAt() counts these lines, it does not wrap
     if (noteText == inNote.getText()) return; // the button only changes with the text
     inNote.setText(noteText, juce::dontSendNotification);
     micSettings.setVisible(offerSettings);

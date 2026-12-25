@@ -26,7 +26,7 @@ TEST_CASE("decideDevices: table")
         { "preferred missing -> fallback default", { { bh, micB }, "B" }, "A", none, Kind::Rebuild, "B", "bh", "" },
         { "no preference -> default", { { bh, micA }, "A" }, "", none, Kind::Rebuild, "A", "bh", "" },
         { "preferred is BlackHole is not usable -> default", { { bh, micB }, "B" }, "bh", none, Kind::Rebuild, "B", "bh", "" },
-        { "default is BlackHole -> no fallback", { { bh, micA }, "bh" }, "", none, Kind::Stop, "", "", "No microphone" },
+        { "default is BlackHole -> no fallback", { { bh, micA }, "bh" }, "", none, Kind::Stop, "", "", "the Mac's default input is MicChain's output" },
         { "default has no inputs -> no fallback", { { bh, spk }, "spk" }, "", none, Kind::Stop, "", "", "No microphone" },
         { "no default, preferred gone -> no mic", { { bh, spk }, "" }, "A", none, Kind::Stop, "", "", "No microphone" },
         { "BlackHole missing -> stop", { { micA }, "A" }, "A", onA, Kind::Stop, "", "", "No output device" },
@@ -121,7 +121,10 @@ TEST_CASE("decideDevices: user-selectable sink")
         { "preferred sink == only mic -> BlackHole", { { bh, micA }, "A" }, { "A", "", "A" }, {}, Kind::Rebuild, "A", "bh", "", "" },
         { "no sink at all -> stop", { { micA }, "A" }, { "", "", "" }, {}, Kind::Stop, "", "", "", "No output device" },
         { "BlackHole may be the mic when sink is other", { { bhMic, hp }, "bh" }, { "", "", "hp" }, {}, Kind::Rebuild, "bh", "hp", "", "" },
-        { "BlackHole default mic, BlackHole is sink -> no mic", { { bhMic }, "bh" }, { "", "", "" }, {}, Kind::Stop, "", "", "", "No microphone" },
+        { "BlackHole default mic, BlackHole is sink -> no mic", { { bhMic }, "bh" }, { "", "", "" }, {}, Kind::Stop, "", "", "", "the Mac's default input is MicChain's output" },
+        { "Default never moves the output", { { bh, dev("io", "Interface", 2, 2) }, "io" }, { "", "", "io" }, {}, Kind::Stop, "", "", "", "the Mac's default input is MicChain's output" },
+        { "a chosen mic with the output as default input", { { bh, micA, dev("io", "Interface", 2, 2) }, "io" }, { "A", "", "io" }, {}, Kind::Rebuild, "A", "io", "", "" },
+        { "chosen mic missing, default input is the output", { { bh }, "bh" }, { "A", "", "" }, {}, Kind::Stop, "", "", "", "No microphone" },
         { "monitor == sink dropped", { { bh, micA, hp }, "A" }, { "", "hp", "hp" }, {}, Kind::Rebuild, "A", "hp", "", "" },
         { "monitor distinct kept", { { bh, micA, hp, mon }, "A" }, { "", "mon", "hp" }, {}, Kind::Rebuild, "A", "hp", "mon", "" },
         { "same pair alive -> none", { { bh, micA, hp }, "A" }, { "", "", "hp" }, { "A", "hp", true, "" }, Kind::None, "", "", "", "" },
@@ -273,4 +276,39 @@ TEST_CASE("mic watch: asks once, and again only after a mode change")
     w.set(MicAccess::denied);
     w.askAgain();
     CHECK_FALSE(w.ask());
+}
+
+TEST_CASE("restart limit: stops after 5 failures with the same devices")
+{
+    RestartLimit limit;
+    CHECK(limit.allows("a"));
+    for (int i = 0; i < 4; ++i) limit.failed("a");
+    CHECK(limit.allows("a"));
+    limit.failed("a");
+    CHECK_FALSE(limit.allows("a"));
+    limit.reset();
+    CHECK(limit.allows("a"));
+    for (int i = 0; i < 5; ++i) limit.failed("a");
+    CHECK(limit.allows("b")); // the devices changed
+    CHECK(limit.allows("a")); // and changed back: that is a change too
+}
+
+TEST_CASE("device key: changes with the devices, the default input and the wanted devices only")
+{
+    const DeviceSnapshot s { { bh, micA, micB }, "A" };
+    const Wanted w { "A", "", "bh" };
+    const auto key = deviceKey(s, w);
+    CHECK(deviceKey({ { micB, bh, micA }, "A" }, w) == key);
+    // MicChain's own aggregate is listed to this process while audio runs: a start must not count as a change.
+    CHECK(deviceKey({ { bh, micA, micB, dev("com.micchain.aggregate.1", "MicChain Aggregate 1", 2, 2) }, "A" }, w) == key);
+    CHECK(deviceKey({ { bh, micA }, "A" }, w) != key);
+    // Only whether it has inputs and outputs: a count that flips on every failed start (a headset) must not reset the limit.
+    CHECK(deviceKey({ { bh, micA, dev("B", "Mic B", 1) }, "A" }, w) == key);
+    CHECK(deviceKey({ { bh, micA, dev("B", "Mic B", 0) }, "A" }, w) != key);
+    CHECK(deviceKey({ { bh, micA, dev("B", "Mic B", 1, 1) }, "A" }, w) == deviceKey({ { bh, micA, dev("B", "Mic B", 1, 2) }, "A" }, w));
+    CHECK(deviceKey({ { bh, micA, dev("B", "Mic B", 2, 2) }, "A" }, w) != key);
+    CHECK(deviceKey({ { bh, micA, micB }, "B" }, w) != key);
+    CHECK(deviceKey(s, { "", "", "bh" }) != key);
+    CHECK(deviceKey(s, { "A", "B", "bh" }) != key);
+    CHECK(deviceKey(s, { "A", "", "" }) != key);
 }

@@ -30,7 +30,7 @@ struct Fix
         m.devices = { { "MIC-1", "USB Mic", 1, 0 }, { "BH", "BlackHole 2ch", 2, 2 }, { "SPK", "Speakers", 0, 2 },
                       { "HP-BT", "AirPods", 1, 2 }, { "MIC-2", "Scarlett", 2, 2 } };
         m.bluetoothUids = { "HP-BT" };
-        m.micUid = "MIC-1"; m.sinkUid = "BH";
+        m.micUid = "MIC-1"; m.sinkUid = "BH"; m.defaultInputUid = "MIC-1";
     }
     static juce::StringArray items(const juce::ComboBox& b)
     {
@@ -48,8 +48,31 @@ LatencyInputs base()
 TEST_CASE("header: mic picker lists input-capable devices except the sink")
 {
     Fix f; f.bar.setModel(f.m);
-    CHECK(Fix::items(f.bar.micPicker) == juce::StringArray { "USB Mic", "AirPods", "Scarlett" });
+    CHECK(Fix::items(f.bar.micPicker) == juce::StringArray { "Default (USB Mic)", "USB Mic", "AirPods", "Scarlett" });
     CHECK(f.bar.micPicker.getText() == "USB Mic");
+}
+TEST_CASE("header: Default comes first, names the macOS input and saves as an empty uid")
+{
+    Fix f; f.m.micFollowsDefault = true; f.bar.setModel(f.m);
+    auto& box = f.bar.micPicker;
+    CHECK(box.getSelectedItemIndex() == 0);
+    CHECK(box.getText() == "Default (USB Mic)");
+    CHECK(box.getTooltip() == "Default (USB Mic)"); // a long name is cut off in the list
+    f.m.micFollowsDefault = false; f.bar.setModel(f.m);
+    CHECK(box.getSelectedItemIndex() == 1);
+    f.m.micUid = "gone"; f.bar.setModel(f.m); // a missing chosen microphone is not Default
+    CHECK(box.getSelectedItemIndex() == -1);
+    f.m.micUid = {}; f.bar.setModel(f.m);
+    CHECK(box.getSelectedItemIndex() == -1);
+    CHECK(f.c.total() == 0);
+    f.bar.setModel(f.m);
+    box.setSelectedItemIndex(1, juce::sendNotificationSync);
+    box.setSelectedItemIndex(0, juce::sendNotificationSync);
+    CHECK(f.c.mic == std::vector<juce::String> { "MIC-1", "" });
+    f.m.defaultInputUid = {}; f.bar.setModel(f.m);
+    CHECK(box.getItemText(0) == "Default (no microphone)");
+    f.m.defaultInputUid = "BH"; f.bar.setModel(f.m); // named even when it is the output, which is not in the list
+    CHECK(box.getItemText(0) == "Default (BlackHole 2ch)");
 }
 TEST_CASE("header: monitor picker = None first, output-capable, no sink, no mic, Bluetooth suffixed")
 {
@@ -63,7 +86,7 @@ TEST_CASE("header: monitor picker = None first, output-capable, no sink, no mic,
 TEST_CASE("header: user selections fire callbacks with UIDs")
 {
     Fix f; f.bar.setModel(f.m);
-    f.bar.micPicker.setSelectedItemIndex(2, juce::sendNotificationSync);
+    f.bar.micPicker.setSelectedItemIndex(3, juce::sendNotificationSync);
     REQUIRE(f.c.mic.size() == 1); CHECK(f.c.mic[0] == "MIC-2");
     f.bar.monitorPicker.setSelectedItemIndex(2, juce::sendNotificationSync); // list as of last setModel: None, Speakers, AirPods
     REQUIRE(f.c.mon.size() == 1); CHECK(f.c.mon[0] == "HP-BT");
@@ -188,7 +211,7 @@ TEST_CASE("header: user picking a listen mode fires onListenModeChanged with tha
 TEST_CASE("header: BlackHole may be the mic when the sink is another device; mic and sink exclude each other")
 {
     Fix f; f.m.sinkUid = "SPK"; f.m.micUid = "BH"; f.bar.setModel(f.m);
-    CHECK(Fix::items(f.bar.micPicker) == juce::StringArray { "USB Mic", "BlackHole 2ch", "AirPods", "Scarlett" });
+    CHECK(Fix::items(f.bar.micPicker) == juce::StringArray { "Default (USB Mic)", "USB Mic", "BlackHole 2ch", "AirPods", "Scarlett" });
     CHECK(f.bar.micPicker.getText() == "BlackHole 2ch");
     CHECK(Fix::items(f.bar.outputPicker) == juce::StringArray { "Speakers", "AirPods (Bluetooth)", "Scarlett" }); // excludes the mic BH
     f.m.micUid = "MIC-1"; f.bar.setModel(f.m);

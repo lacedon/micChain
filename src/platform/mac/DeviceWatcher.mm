@@ -84,6 +84,7 @@ DeviceWatcher::~DeviceWatcher() = default;
 void DeviceWatcher::watchSubDevices(const std::vector<unsigned int>& ids) { impl->watch(ids); }
 void DeviceWatcher::notifyForTest() { postNotify(impl->core); }
 bool DeviceWatcher::takeWoke() { return impl->core->woke.exchange(false); }
+bool DeviceWatcher::woke() const { return impl->core->woke; }
 
 std::vector<unsigned int> objectIdsForUids(const std::vector<std::string>& uids)
 {

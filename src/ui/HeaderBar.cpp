@@ -64,6 +64,17 @@ void fillDevicePicker(juce::ComboBox& box, juce::StringArray& uids, const std::v
     const auto i = uids.indexOf(selectedUid);
     fillBox(box, labels, withNone ? juce::jmax(0, i) : i);
 }
+void fillMicPicker(juce::ComboBox& box, juce::StringArray& uids, const std::vector<mac::DeviceInfo>& all, const juce::String& sinkUid,
+                   const juce::String& micUid, const juce::String& defaultInputUid, bool followsDefault)
+{
+    juce::String defaultName = "no microphone";
+    for (auto& d : all) if (d.uid == defaultInputUid) defaultName = d.name;
+    juce::StringArray labels { "Default (" + defaultName + ")" };
+    uids = { juce::String() };
+    for (auto& d : micCandidates(all, sinkUid)) { uids.add(d.uid); labels.add(d.name); }
+    fillBox(box, labels, followsDefault ? 0 : micUid.isEmpty() ? -1 : uids.indexOf(micUid));
+    box.setTooltip(box.getText()); // a long name is cut off in the list
+}
 void fillChannelPicker(juce::ComboBox& box, const std::vector<mac::DeviceInfo>& all, const juce::String& sinkUid, int firstChannel)
 {
     int n = 0;
@@ -105,7 +116,7 @@ HeaderBar::~HeaderBar() = default;
 void HeaderBar::setModel(const Model& m)
 {
     lastModel = m;
-    fillDevicePicker(micPicker, micUids, micCandidates(m.devices, m.sinkUid), {}, m.micUid);
+    fillMicPicker(micPicker, micUids, m.devices, m.sinkUid, m.micUid, m.defaultInputUid, m.micFollowsDefault);
     fillDevicePicker(outputPicker, sinkUids, sinkCandidates(m.devices, m.micUid), m.bluetoothUids, m.sinkUid);
     fillChannelPicker(channelPicker, m.devices, m.sinkUid, m.sinkChannel);
     fillDevicePicker(monitorPicker, monitorUids, monitorCandidates(m.devices, m.micUid, m.sinkUid), m.bluetoothUids, m.monitorUid, true);

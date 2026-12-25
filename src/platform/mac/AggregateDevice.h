@@ -21,6 +21,7 @@ DeviceLatency queryLatency(const juce::String& uid, bool input);
 // True if the device's transport type is Bluetooth/BluetoothLE; false for unknown uids.
 bool isBluetooth(const juce::String& uid);
 
+inline constexpr const char* aggregateUidPrefix = "com.micchain.aggregate."; // then a unique id
 struct Config { juce::String inputUid, sinkUid, monitorUid; /* monitorUid optional (empty = none) */ };
 
 struct SubDeviceSpec { juce::String uid; bool driftCompensation = false; };

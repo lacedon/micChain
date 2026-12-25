@@ -151,7 +151,7 @@ Description buildDescription(const Config& c)
 {
     Description d;
     const auto id = juce::Uuid().toString();
-    d.uid = "com.micchain.aggregate." + id;
+    d.uid = aggregateUidPrefix + id;
     d.name = "MicChain Aggregate " + id.substring(0, 8); // unique: JUCE looks devices up by name
     d.isPrivate = true;
     d.masterUid = c.inputUid;

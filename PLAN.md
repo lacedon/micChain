@@ -88,7 +88,7 @@ Default chain: Gain → Gate → EQ → Compressor → Limiter.
 ## Persistence
 - `~/Library/Application Support/MicChain/current.xml` (debounced autosave ~1 s after a change) and `presets/<name>.xml`.
 - Format: ValueTree XML that stores node type IDs and parameter values. For hosted plugins it also stores the plugin descriptor and base64 `getStateInformation`. If a plugin is missing on load, its node becomes a disabled placeholder, so the chain still loads.
-- Store device UIDs, not names, and fall back to the default input if the mic is missing.
+- Store device UIDs, not names, and fall back to the default input if the mic is missing. No saved input UID means **Default**: follow the macOS input, and never use the output as the mic.
 
 ## Project layout
 ```
