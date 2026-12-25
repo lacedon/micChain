@@ -1,5 +1,6 @@
 #include "ui/NodeTile.h"
 #include "engine/PlaceholderNode.h"
+#include <utility>
 
 namespace micchain
 {
@@ -152,13 +153,13 @@ void NodeTile::mouseDrag(const juce::MouseEvent& e)
 
 void NodeTile::mouseUp(const juce::MouseEvent& e)
 {
+    const bool fromHandle = std::exchange(handleDown, false); // now: the callbacks below may destroy this tile
     if (dragging)
     {
         dragging = false;
         if (onDropped) onDropped(*this, getBounds().getCentreY());
     }
-    else if (!handleDown && !e.mouseWasDraggedSinceMouseDown() && onOpen) onOpen(entryId);
-    handleDown = false;
+    else if (!fromHandle && !e.mouseWasDraggedSinceMouseDown() && onOpen) onOpen(entryId);
 }
 
 void NodeTile::paint(juce::Graphics& g)
