@@ -21,6 +21,7 @@ public:
     // Non-RT. Negotiated once (cached; later calls never touch the instance). Prefers the plugin's default main-bus layout (stereo if default is stereo, else mono). Negotiates the main-bus layout (mono, else stereo; other buses disabled). False = plugin unusable (node then passes audio through).
     bool configureLayout();
     juce::AudioPluginInstance* plugin() noexcept { return instance.get(); }
+    bool creatingEditor = false; // message thread: set while plugin()'s editor is being created
     juce::ValueTree getStateTree() override;
     bool setStateTree(const juce::ValueTree&) override;
     // Forwards to the plugin and calls setLatencySamples(plugin->getLatencySamples()) so Chain::totalLatencySamples() sees it.

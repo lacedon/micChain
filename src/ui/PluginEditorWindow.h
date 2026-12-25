@@ -24,6 +24,7 @@ public:
     juce::AudioProcessor* boundProcessor() const; // plugin() of the bound node, nullptr if none
     juce::AudioProcessorEditor* editor() const;   // current content editor
     void closeButtonPressed() override;           // calls onClose
+    juce::AudioProcessor* inEditorCall = nullptr; // plugin whose editor code, run by this window, is on the stack (innermost)
 private:
     std::function<void()> onClose;
     juce::AudioProcessor* bound = nullptr;
@@ -38,6 +39,7 @@ public:
     explicit PluginEditorManager(ChainController&, bool showWindows = true);
     ~PluginEditorManager() override;
     // True if the entry is a live PluginNode (window created or brought to front); false for built-ins / placeholders / unknown ids (no window).
+    // True without a window while that plugin's editor is still being created: closed and asked for again in there.
     bool open(ChainController::EntryId);
     bool isOpen(ChainController::EntryId) const;
     PluginEditorWindow* window(ChainController::EntryId) const;

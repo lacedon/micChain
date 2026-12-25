@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <map>
 #include "ChainHarness.h"
 #include "engine/PlaceholderNode.h"
 #include "nodes/BuiltInNodes.h"
@@ -464,4 +465,186 @@ TEST_CASE("Plugin editor: chain edited while an editor is taken out of its windo
         REQUIRE(w->editor() != nullptr);
         CHECK(w->editor()->getAudioProcessor() == live);
     }
+}
+
+namespace
+{
+using Steps = std::map<juce::String, std::function<void()>>;
+// A plugin whose UI code runs a one-off action at a named step, as a message loop in there would. Like a JUCE-built VST3
+// it refuses a second editor while one is alive; its editors leave unregistering to the host.
+struct StepFake : Fake
+{
+    struct Editor : juce::AudioProcessorEditor
+    {
+        explicit Editor(StepFake& p) : juce::AudioProcessorEditor(p), owner(p) { ++owner.views; ++owner.alive; setSize(p.width, 100); ready = true; }
+        ~Editor() override { at("dtor"); --owner.views; --owner.alive; }
+        void at(const char* step)
+        {
+            if (ready && owner.run(step)) owner.name << "!" << getWidth(); // touches both after the loop
+        }
+        void visibilityChanged() override { if (isVisible()) at("visible"); }
+        void resized() override { at("resized"); }
+        void parentHierarchyChanged() override
+        {
+            if (findParentComponentOfClass<juce::DocumentWindow>() != nullptr) at("attach");
+            else { at("detach"); setSize(100, 100); } // so that laying it out again calls resized()
+        }
+        StepFake& owner;
+        bool ready = false;
+    };
+    Steps& steps;
+    int& alive;
+    int views = 0, width;
+    bool creating = false;
+    StepFake(Steps& s, int& n, int w) : Fake("Step"), steps(s), alive(n), width(w) {}
+    bool run(const char* step)
+    {
+        auto it = steps.find(step);
+        if (it == steps.end()) return false;
+        const auto f = std::move(it->second);
+        steps.erase(it);
+        f();
+        return true;
+    }
+    bool hasEditor() const override { return views == 0 || getActiveEditor() != nullptr; }
+    juce::AudioProcessorEditor* createEditor() override
+    {
+        if (views > 0) return nullptr;
+        CHECK_FALSE(creating); // real plugins crash when createEditor() is entered again
+        creating = true;
+        run("create");
+        creating = false;
+        name << "!";
+        return new Editor(*this);
+    }
+};
+
+// Entries a and b are StepFakes; only a's run the steps.
+struct StepRig
+{
+    Steps steps, none;
+    int alive = 0, width = 200;
+    NodeRegistry r = [] { NodeRegistry x; registerBuiltInNodes(x); return x; }();
+    Rig rig { 1.f };
+    ChainController c { rig.e, r };
+    ChainController::EntryId gain, a, b;
+    PluginEditorManager ed { c, false };
+    explicit StepRig(int w = 200) : width(w)
+    {
+        const auto add = [this](const char* name, Steps& s)
+        {
+            const auto d = desc(name, "Acme");
+            r.registerNode(typeOf(d), name, [this, &s, d] { return std::make_unique<PluginNode>(std::make_unique<StepFake>(s, alive, width), d); });
+            return c.insert(c.size(), typeOf(d));
+        };
+        gain = c.insert(0, "gain");
+        a = add("A", steps);
+        b = add("B", none);
+    }
+    ~StepRig() { steps.clear(); }
+    void on(const juce::String& step, std::function<void()> f) { steps[step] = [this, f] { f(); rig.e.collectGarbage(); }; }
+    void move() { c.move(gain, c.indexOf(gain) == 0 ? 2 : 0); }
+    void act(const juce::String& what)
+    {
+        if (what == "move") move();
+        else if (what == "remove") c.remove(a);
+        else if (what == "close") ed.close(a);
+        else if (what == "reopen") { ed.close(a); ed.open(a); }
+        else if (what == "move and reopen") { move(); ed.close(a); ed.open(a); } // the editor whose code runs is an old one
+        else if (what == "reopen other") { ed.close(b); ed.open(b); }
+    }
+    // Every open window shows the editor of the plugin that is in the chain, and the plugin knows which one that is.
+    int check(ChainController::EntryId id, bool genericOk)
+    {
+        auto* w = ed.window(id);
+        auto* n = dynamic_cast<PluginNode*>(c.liveNode(id));
+        if (n == nullptr) { CHECK(w == nullptr); return 0; }
+        auto* live = n->plugin();
+        if (w == nullptr) { CHECK(live->getActiveEditor() == nullptr); return 0; }
+        CHECK(w->boundProcessor() == live);
+        CHECK(w->editor() != nullptr);
+        if (w->editor() == nullptr) return 0;
+        CHECK(w->editor()->getAudioProcessor() == live);
+        const bool generic = dynamic_cast<juce::GenericAudioProcessorEditor*>(w->editor()) != nullptr;
+        if (!genericOk) CHECK_FALSE(generic);
+        CHECK(live->getActiveEditor() == (generic ? nullptr : w->editor()));
+        return generic ? 0 : 1;
+    }
+};
+}
+
+TEST_CASE("Plugin editor: every editor step against every action one and two loops deep", "[plugin][ui][reentrant]")
+{
+    const juce::StringArray outers { "open", "move", "close" }, steps { "create", "attach", "resized", "visible", "detach", "dtor" },
+                            actions { "move", "remove", "close", "reopen", "move and reopen", "reopen other" };
+    const auto run = [](int width, const juce::String& outer, const juce::String& step, const juce::String& action,
+                        const juce::String& step2, const juce::String& action2)
+    {
+        const juce::ScopedAutoReleasePool pool; // each case makes and drops native window peers
+        CAPTURE(width, outer, step, action, step2, action2);
+        StepRig f(width);
+        REQUIRE(f.ed.open(f.b));
+        if (outer != "open") REQUIRE(f.ed.open(f.a));
+        bool fired = false;
+        f.on(step, [&]
+        {
+            fired = true;
+            if (action2.isNotEmpty()) f.on(step2, [&] { f.act(action2); });
+            f.act(action);
+        });
+        if (outer == "open") f.ed.open(f.a); else if (outer == "move") f.move(); else f.ed.close(f.a);
+        f.steps.clear();
+        f.rig.e.collectGarbage();
+        // shortcut: reopened while its own editor code runs, a plugin may only get the generic editor.
+        const bool genericA = action == "reopen" || (action == "move and reopen" && step2 == "attach" && action2 == "close");
+        if (action2.isEmpty())
+        {
+            bool aOpen = outer != "close";
+            if (fired && (action == "remove" || action == "close")) aOpen = false;
+            if (fired && action == "reopen") aOpen = step != "create"; // open() does nothing inside createEditor()
+            if (fired && action == "move and reopen") aOpen = true;
+            CHECK(f.ed.isOpen(f.a) == aOpen);
+            CHECK(f.ed.isOpen(f.b));
+        }
+        auto shown = f.check(f.a, genericA) + f.check(f.b, false);
+        CHECK(f.alive == shown);
+        f.c.insert(0, "gate");
+        f.rig.e.collectGarbage();
+        shown = f.check(f.a, genericA) + f.check(f.b, false);
+        CHECK(f.alive == shown);
+    };
+    for (auto& outer : outers)
+        for (auto& step : steps)
+            for (auto& action : actions)
+            {
+                for (int width : { 200, 20000 }) run(width, outer, step, action, {}, {}); // the larger one goes into a viewport
+                if (outer == "move")
+                    for (auto& step2 : steps)
+                        for (auto action2 : { "move", "close" })
+                            run(200, outer, step, action, step2, action2);
+            }
+}
+
+TEST_CASE("Plugin editor: a window closed inside a loop is hidden at once", "[plugin][ui][reentrant]")
+{
+    StepRig f;
+    REQUIRE(f.ed.open(f.a));
+    auto* w = f.ed.window(f.a);
+    w->removeFromDesktop(); // "visible" without putting anything on the screen
+    w->setVisible(true);
+    bool ran = false;
+    f.on("create", [&] { ran = true; f.ed.close(f.a); CHECK_FALSE(w->isVisible()); });
+    f.move();
+    CHECK(ran);
+}
+
+TEST_CASE("Plugin editor: a createEditor() that throws leaves no window and opening again retries", "[plugin][ui][reentrant]")
+{
+    StepRig f;
+    f.on("create", [] { throw std::runtime_error("plugin"); });
+    CHECK_THROWS(f.ed.open(f.a));
+    CHECK_FALSE(f.ed.isOpen(f.a));
+    static_cast<StepFake*>(static_cast<PluginNode*>(f.c.liveNode(f.a))->plugin())->creating = false; // the fake's own flag
+    CHECK(f.ed.open(f.a));
+    CHECK(f.check(f.a, false) == 1);
 }
