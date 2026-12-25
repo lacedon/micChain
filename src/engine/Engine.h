@@ -94,6 +94,7 @@ private:
     std::vector<float> work, oldWork; // preallocated in prepare()
 
     bool retire(Chain* c) noexcept;   // audio thread, lock-free; false if graveyard full
+    void prepareChain(Chain&);        // message thread: with the current sr / maxBlock, also if they change meanwhile
     void processChunk(const float* in, float* dst, int n) noexcept;
 };
 }
