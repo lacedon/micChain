@@ -1,6 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "ChainHarness.h"
+#include "PumpUntil.h"
 #include "nodes/BuiltInNodes.h"
 #include "ui/NodeCanvas.h"
 using namespace micchain;
@@ -401,8 +402,12 @@ TEST_CASE("canvas: animated ghost slides with the gap and ends on it")
     d.to(10);
     CHECK(f.canvas->dragGhostBounds() == f.canvas->dragGapBounds()); // first gap: appears in place
     const auto from = f.canvas->dragGhostBounds();
+    const auto start = juce::Time::getMillisecondCounterHiRes();
     d.to(90);
-    CHECK(f.canvas->dragGhostBounds() == from); // slide just started
+    const int moved = f.canvas->dragGhostBounds().getY() - from.getY();
+    // It slides 80 px in 120 ms and starts at twice the average speed: it can be no further than the time since the drag allows.
+    CHECK(moved >= 0);
+    CHECK(moved <= 1 + 2 * 80 * (juce::Time::getMillisecondCounterHiRes() - start) / 120);
     juce::Thread::sleep(150);
     CHECK(f.canvas->dragGhostBounds() == f.canvas->dragGapBounds());
     d.up();
@@ -431,13 +436,9 @@ TEST_CASE("canvas: animated slides end at the gap layout and do not restart whil
     d.to(90);
     CHECK(f.canvas->nodeTile(1)->getY() == before[1].getY()); // slide started, not jumped
     d.to(95);                                                 // same target: keeps the running slide
-    juce::Thread::sleep(150);
-    juce::MessageManager::getInstance()->runDispatchLoopUntil(80);
-    CHECK(f.canvas->nodeTile(1)->getY() == before[0].getY());
+    CHECK(pumpUntil([&] { return f.canvas->nodeTile(1)->getY() == before[0].getY(); }));
     d.up();
-    juce::Thread::sleep(150);
-    juce::MessageManager::getInstance()->runDispatchLoopUntil(80);
-    CHECK(boundsOf(f) == before);
+    CHECK(pumpUntil([&] { return boundsOf(f) == before; }));
 }
 
 TEST_CASE("canvas: re-grabbing a tile during its drop slide cancels the slide; release lands at the shown gap")

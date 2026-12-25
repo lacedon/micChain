@@ -3,6 +3,7 @@
 #include <atomic>
 #include <thread>
 #include <unistd.h>
+#include "PumpUntil.h"
 #include "platform/mac/BlackHoleConsumers.h"
 
 using namespace micchain::mac;
@@ -42,7 +43,8 @@ TEST_CASE("ConsumerWatcher: burst of events -> one re-check, delivered on the me
     int base = probes;
     std::thread([&] { for (int i = 0; i < 10; ++i) w.notifyForTest(); }).join();
     CHECK(got.empty());                  // debounced
-    pump(400);
+    CHECK(pumpUntil([&] { return !got.empty(); }));
+    pump(200);                           // a second re-check would come now
     REQUIRE(got.size() == 1);
     CHECK(got[0] == true);
     CHECK(probes - base == 1);
@@ -51,22 +53,23 @@ TEST_CASE("ConsumerWatcher: burst of events -> one re-check, delivered on the me
 
 TEST_CASE("ConsumerWatcher: fires only when the value changes")
 {
-    std::atomic<bool> present { false }; std::vector<bool> got;
-    ConsumerWatcher w("none", [&](bool c) { got.push_back(c); }, { 50, 60000, [&] { return present.load(); } });
-    w.notifyForTest(); pump(250);
+    std::atomic<bool> present { false }; std::atomic<int> probes { 0 }; std::vector<bool> got;
+    ConsumerWatcher w("none", [&](bool c) { got.push_back(c); }, { 50, 60000, [&] { ++probes; return present.load(); } });
+    auto recheck = [&] { const int n = probes; w.notifyForTest(); REQUIRE(pumpUntil([&] { return probes > n; })); };
+    recheck();
     CHECK(got.empty());                  // false -> false
-    present = true;  w.notifyForTest(); pump(250);
-    w.notifyForTest(); pump(250);        // true -> true
-    present = false; w.notifyForTest(); pump(250);
+    present = true;  recheck();
+    recheck();                           // true -> true
+    present = false; recheck();
     CHECK(got == std::vector<bool> { true, false });
 }
 
 TEST_CASE("ConsumerWatcher: safety timer re-checks without any event")
 {
-    std::atomic<bool> present { false }; std::vector<bool> got;
-    ConsumerWatcher w("none", [&](bool c) { got.push_back(c); }, { 50, 200, [&] { return present.load(); } });
+    std::atomic<bool> present { false }; std::atomic<int> probes { 0 }; std::vector<bool> got;
+    ConsumerWatcher w("none", [&](bool c) { got.push_back(c); }, { 50, 200, [&] { ++probes; return present.load(); } });
     present = true;
-    pump(800);
+    CHECK(pumpUntil([&] { return probes >= 3; })); // it keeps re-checking, and reports the change once
     CHECK(got == std::vector<bool> { true });
 }
 
