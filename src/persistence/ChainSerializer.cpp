@@ -1,17 +1,21 @@
 #include "ChainSerializer.h"
 #include "nodes/ParamUnits.h"
+#include <utility>
+#include <vector>
 namespace micchain
 {
 juce::ValueTree toValueTree(const ChainController& c)
 {
     juce::ValueTree root("MicChain"), chain("Chain");
     root.setProperty("version", 1, nullptr);
-    for (int i = 0; i < c.size(); ++i)
+    // getStateTree() may run a message loop that edits the chain: save the nodes it has now, and keep them alive.
+    const auto hold = c.holdGarbage();
+    std::vector<std::pair<juce::String, NodeBase*>> nodes;
+    for (int i = 0; i < c.size(); ++i) nodes.emplace_back(c.typeId(i), c.liveNode(c.entryId(i)));
+    for (auto& [typeId, n] : nodes)
     {
-        auto* n = c.liveNode(c.entryId(i));
-        if (n == nullptr) continue;
         juce::ValueTree node("Node");
-        node.setProperty("typeId", c.typeId(i), nullptr);
+        node.setProperty("typeId", typeId, nullptr);
         node.setProperty("bypassed", n->isBypassed(), nullptr);
         node.addChild(n->getStateTree(), -1, nullptr);
         chain.addChild(node, -1, nullptr);

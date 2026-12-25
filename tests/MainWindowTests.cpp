@@ -465,11 +465,11 @@ TEST_CASE("Content: Save as notices a preset loaded while a plugin state is read
     auto& w = f.build();
     f.c.insert(0, "gate");
     w.prepareSave()("Other");
-    f.c.insert(1, "pumping");
-    const Engine::GarbageHold hold(f.rig.e); // keeps the node being read alive (#32)
-    onRead = [&] { w.loadPreset("Other"); };
+    f.c.insert(0, "pumping"); // first: the preset loads before the rest of the chain is read
+    onRead = [&] { w.loadPreset("Other"); f.rig.e.collectGarbage(); };
     w.prepareSave()("Mine");
     CHECK(w.current == "Other");
+    CHECK(typesIn(f.store.loadPreset("Mine")) == juce::StringArray { "pumping", "gate" });
 }
 
 // Which names are the same preset depends on the volume: "Other" and "other" are one file on a normal Mac volume, two on Linux.
