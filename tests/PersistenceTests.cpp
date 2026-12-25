@@ -1240,3 +1240,72 @@ TEST_CASE("toValueTree: a chain edited while a removed plugin is destroyed is sa
     for (auto n : saved.getChildWithName("Chain")) types.push_back(n["typeId"].toString());
     CHECK(types == f.ids());
 }
+
+// ---------------- a plugin whose state cannot be read ----------------
+namespace
+{
+enum class Read { ok, throws, throwsInt, empty }; // empty: what JUCE's Audio Unit host returns when the plugin reports an error
+struct UnreadableFake : test::Fake
+{
+    Read& read; juce::String state { "default" };
+    explicit UnreadableFake(Read& r) : Fake("State"), read(r) {}
+    void getStateInformation(juce::MemoryBlock& mb) override
+    {
+        if (read == Read::throws) { mb.append("half", 4); throw std::runtime_error("state"); } // what was written so far is not a state
+        if (read == Read::throwsInt) throw 1; // a plugin may throw anything, not only a std::exception
+        if (read == Read::ok) mb.append(state.toRawUTF8(), state.getNumBytesAsUTF8());
+    }
+    void setStateInformation(const void* data, int size) override { state = juce::String::fromUTF8((const char*) data, size); }
+};
+}
+
+TEST_CASE("a plugin whose state cannot be read keeps its last known state, and the rest is saved", "[plugin][persistence]")
+{
+    auto read = Read::ok;
+    Fix f; TempDir t; PresetStore s(t.dir);
+    const auto d = test::desc("State", "Acme");
+    const auto type = test::typeOf(d);
+    f.r.registerNode(type, "State", [&] { return std::make_unique<PluginNode>(std::make_unique<UnreadableFake>(read), d); });
+    const auto live = [&](ChainController::EntryId id) { return dynamic_cast<UnreadableFake*>(dynamic_cast<PluginNode*>(f.c.liveNode(id))->plugin()); };
+    const auto savedState = [&]
+    {
+        juce::MemoryBlock mb;
+        mb.fromBase64Encoding(s.loadCurrent().getChildWithName("Chain").getChild(1).getChild(0)["state"].toString());
+        return mb.toString();
+    };
+    const auto gain = f.c.insert(0, "gain");
+    const auto p = f.c.insert(1, type);
+    live(p)->state = "mine";
+    const auto failure = GENERATE(Read::throws, Read::throwsInt, Read::empty);
+
+    SECTION("read before")
+    {
+        AutoSaver as(f.c, s, 0);
+        read = failure;
+        f.c.setBypassed(gain, true);
+        SECTION("autosave") { REQUIRE_NOTHROW(as.tick(0)); }
+        SECTION("quit") { REQUIRE_NOTHROW(as.flush()); }
+        CHECK((bool) s.loadCurrent().getChildWithName("Chain").getChild(0)["bypassed"]);
+        CHECK(savedState() == "mine");
+    }
+    SECTION("only restored before, then the chain is edited")
+    {
+        const auto tree = toValueTree(f.c);
+        read = failure;
+        juce::StringArray warnings;
+        REQUIRE(restore(f.c, tree, warnings));
+        const auto id = f.c.entryId(1);
+        REQUIRE_NOTHROW(f.c.move(f.c.entryId(0), 0)); // re-creates the plugin
+        CHECK(live(id)->state == "mine");
+        s.saveCurrent(toValueTree(f.c));
+        CHECK(savedState() == "mine");
+    }
+    SECTION("never read and nothing restored: saved empty, and it starts with its defaults")
+    {
+        read = failure;
+        REQUIRE_NOTHROW(f.c.move(p, 0));
+        CHECK(live(p)->state == "default");
+        s.saveCurrent(toValueTree(f.c));
+        CHECK(s.loadCurrent().getChildWithName("Chain").getChild(0).getChild(0)["state"].toString().isEmpty());
+    }
+}
