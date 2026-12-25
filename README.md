@@ -56,7 +56,7 @@ Hover the latency readout for the breakdown (buffers, device latency and safety 
 
 - Click a tile (or its sliders icon) to open its settings on the right. Hosted plugins open their own editor window.
 - Drag a tile by its handle (the dots on the left) to reorder it. Release to drop it in the nearest slot.
-- Without a mouse: **Cmd+Up** / **Cmd+Down** moves the focused or selected node. With VoiceOver, use **Move <name> up** / **Move <name> down** on the tile.
+- Without a mouse: **Cmd+Up** / **Cmd+Down** moves the focused or selected node. With VoiceOver, use `Move <name> up` / `Move <name> down` on the tile.
 - **+ Add Chain** lists the built-in nodes and the scanned plugins (grouped by manufacturer). A click appends the node before Output.
 
 ![Add Chain](docs/screenshots/add-chain.png)

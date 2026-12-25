@@ -20,7 +20,8 @@ public:
     bool hasRing() const { return ring; } // focused from the keyboard; the tile paints the ring
     void focusGained(FocusChangeType) override;
     void focusLost(FocusChangeType) override;
-    void focusFromKeyboard() { byMouse = false; grabKeyboardFocus(); }
+    void focusFromKeyboard() { byKeyboard = true; grabKeyboardFocus(); }
+    void forgetKeyboardFocus() { byKeyboard = ring = false; repaint(); } // the mouse took over
     void paintButton(juce::Graphics&, bool over, bool down) override;
     // hand while clickable; a disabled button (missing plugin's Enabled) keeps the arrow
     juce::MouseCursor getMouseCursor() override { return isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor; }
@@ -28,7 +29,7 @@ public:
 private:
     theme::Icon onId, offId;
     std::unique_ptr<juce::Drawable> onIcon, offIcon;
-    bool column, ring = false, byMouse = false;
+    bool column, ring = false, byKeyboard = false;
 };
 
 // A button for screen readers only: paints nothing, is no Tab stop, and leaves the mouse to the tile under it.
@@ -81,6 +82,7 @@ public:
     juce::Button& moveUpButton() { return moveUp; } // screen readers only ("Move <name> up"); node tiles
     juce::Button& moveDownButton() { return moveDown; }
     void focusEditFromKeyboard() { edit.focusFromKeyboard(); }
+    bool hasKeyboardRing() const { return bypass.hasRing() || remove.hasRing() || edit.hasRing(); } // focused from the keyboard
 
     // Reads the node's meters (no-op for fixed tiles). Called by the canvas timer; also callable directly.
     void updateMeters();

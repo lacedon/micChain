@@ -26,15 +26,18 @@ IconButton::IconButton(theme::Icon on, theme::Icon off, bool col)
 
 void IconButton::focusGained(FocusChangeType cause)
 {
-    // "directly" is also how a window hands focus back when it is activated: keep what the last click or Tab decided
-    if (cause != focusChangedDirectly) byMouse = cause == focusChangedByMouseClick;
-    ring = !byMouse;
+    // "directly" also hands focus back when the window is activated, and on to a neighbour when a focused tile is removed:
+    // only a button that was tabbed to (or focused by the shortcut) gets the ring then.
+    if (cause != focusChangedDirectly) byKeyboard = cause == focusChangedByTabKey;
+    ring = byKeyboard;
     juce::Button::focusGained(cause);
 }
 
 void IconButton::focusLost(FocusChangeType cause)
 {
     ring = false;
+    // Focus moved to another component: forget. None at all: the window was deactivated and will give it back.
+    if (getCurrentlyFocusedComponent() != nullptr) byKeyboard = false;
     juce::Button::focusLost(cause);
 }
 
@@ -152,6 +155,7 @@ juce::MouseCursor NodeTile::getMouseCursor()
 
 void NodeTile::mouseDown(const juce::MouseEvent& e)
 {
+    for (auto* b : { &bypass, &remove, &edit }) b->forgetKeyboardFocus();
     handleDown = !isFixed() && e.x < handleW;
     grabY = e.getMouseDownY();
 }

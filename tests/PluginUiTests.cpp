@@ -748,3 +748,43 @@ TEST_CASE("Plugin editor: plugin removed while a drop of its tile re-creates its
     CHECK(ran);
     CHECK(content.editors.numOpen() == 0);
 }
+
+namespace
+{
+struct SizedPlugin : Fake
+{
+    bool resizable;
+    explicit SizedPlugin(bool r) : Fake("Sized"), resizable(r) {}
+    struct Ed : juce::AudioProcessorEditor
+    {
+        Ed(juce::AudioProcessor& p, bool r) : AudioProcessorEditor(p) { setResizable(r, false); setSize(200, 100); }
+    };
+    bool hasEditor() const override { return true; }
+    juce::AudioProcessorEditor* createEditor() override { return new Ed(*this, resizable); }
+};
+struct CountingWindow : PluginEditorWindow
+{
+    using PluginEditorWindow::PluginEditorWindow;
+    mutable int recreations = 0; // JUCE asks for the style flags each time it recreates the desktop window
+    int getDesktopWindowStyleFlags() const override { ++recreations; return PluginEditorWindow::getDesktopWindowStyleFlags(); }
+};
+}
+
+TEST_CASE("Plugin editor: a re-bind does not recreate the window, which would front it and take the focus", "[plugin][ui][reentrant]")
+{
+    PluginNode fixed(std::make_unique<SizedPlugin>(false), desc("Sized", "T"));
+    PluginNode same(std::make_unique<SizedPlugin>(false), desc("Sized", "T"));
+    PluginNode resizable(std::make_unique<SizedPlugin>(true), desc("Sized", "T"));
+    CountingWindow w("Sized", [] {}); // on the desktop, never made visible
+    REQUIRE(w.isOnDesktop());
+    w.bind(fixed);
+    w.recreations = 0;
+    for (auto* n : { &same, &resizable })
+    {
+        w.release();
+        w.bind(*n);
+        CHECK(w.recreations == 0);
+        CHECK_FALSE(w.isVisible());
+    }
+    w.release();
+}

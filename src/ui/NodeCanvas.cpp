@@ -239,20 +239,25 @@ void NodeCanvas::layoutFooter()
                           theme::HelpIcon::size, theme::HelpIcon::size);
 }
 
-void NodeCanvas::moveBy(ChainController::EntryId id, int delta)
+bool NodeCanvas::moveBy(ChainController::EntryId id, int delta)
 {
     auto* tile = tileForEntry(id);
     // moving: controller.move() runs plugin code, which may run a message loop that delivers a key repeat
-    if (tile == nullptr || moving) return;
+    const int from = controller.indexOf(id), to = from + delta; // -1: removed, the tile not rebuilt yet
+    if (tile == nullptr || moving || from < 0) return false;
     const auto name = tile->getDisplayName();
-    const int to = controller.indexOf(id) + delta;
-    if (!juce::isPositiveAndBelow(to, controller.size())) return announce(name + (delta < 0 ? " is already first" : " is already last"));
+    if (!juce::isPositiveAndBelow(to, controller.size()))
+    {
+        announce(name + (delta < 0 ? " is already first" : " is already last"));
+        return false;
+    }
     const juce::ScopedValueSetter<bool> guard(moving, true);
-    controller.move(id, to); // broadcasts synchronously -> rebuild; the tile instance (and its focus) survives
+    if (!controller.move(id, to)) return false; // broadcasts synchronously -> rebuild; the tile instance (and its focus) survives
     auto* moved = tileForEntry(id);
-    if (moved == nullptr) return; // removed while the plugins were re-created
+    if (moved == nullptr) return false; // removed while the plugins were re-created
     scrollTileIntoView(*moved);
     announce(name + " moved to position " + juce::String(controller.indexOf(id) + 1) + " of " + juce::String(controller.size()));
+    return true;
 }
 
 bool NodeCanvas::handleShortcut(const juce::KeyPress& k)
@@ -264,13 +269,13 @@ bool NodeCanvas::handleShortcut(const juce::KeyPress& k)
         for (auto& t : tiles)
         {
             if (t->isDragging()) return true; // the drop decides where it goes
-            if (t->hasKeyboardFocus(true)) target = t.get();
+            if (t->hasKeyboardRing()) target = t.get(); // not one a mouse click left focused
         }
         if (target == nullptr) return false;
         const auto id = target->getEntryId();
-        moveBy(id, up ? -1 : 1);
         // the move rebuilds the settings panel, which may have held the focus
-        if (auto* t = tileForEntry(id); t != nullptr && !t->hasKeyboardFocus(true)) t->focusEditFromKeyboard();
+        if (moveBy(id, up ? -1 : 1))
+            if (auto* t = tileForEntry(id); t != nullptr && !t->hasKeyboardFocus(true)) focusTile(*t);
         return true;
     }
     if (k.getModifiers().isAnyModifierKeyDown() || k.getTextCharacter() != 'r') return false;

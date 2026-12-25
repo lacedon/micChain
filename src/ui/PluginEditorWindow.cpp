@@ -1,4 +1,5 @@
 #include "ui/PluginEditorWindow.h"
+#include <utility>
 namespace micchain
 {
 ClampedEditor clampEditorBounds(juce::Point<int> e, juce::Rectangle<int> a)
@@ -49,7 +50,9 @@ void PluginEditorWindow::bind(PluginNode& n)
     auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
     area = area.withTrimmedTop(getTitleBarHeight()); // window frame; content must fit under the title bar
     const auto c = clampEditorBounds({ ed->getWidth(), ed->getHeight() }, area);
-    setResizable(ed->isResizable() || c.needsViewport, false);
+    // Once, while the window is still hidden: setResizable() also fronts a visible window and takes the keyboard focus,
+    // which a re-bind (every chain edit) must not do.
+    if (!std::exchange(resizableSet, true)) setResizable(ed->isResizable() || c.needsViewport, false);
     if (gone()) return;
     if (c.needsViewport)
     {

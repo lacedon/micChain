@@ -97,7 +97,9 @@ public:
     ChainController::EntryId selectedEntry() const { return selected; }
     std::function<void(ChainController::EntryId)> onOpen;
 
-    void moveBy(ChainController::EntryId, int delta); // -1 up, +1 down: moves the node, scrolls it into view, announces the result
+    // -1 up, +1 down: moves the node, scrolls it into view, announces the result. False if nothing moved.
+    bool moveBy(ChainController::EntryId, int delta);
+    std::function<void(NodeTile&)> focusTile = [](NodeTile& t) { t.focusEditFromKeyboard(); };
     std::function<void(const juce::String&)> announce = [](const juce::String& s)
     { juce::AccessibilityHandler::postAnnouncement(s, juce::AccessibilityHandler::AnnouncementPriority::high); };
 
