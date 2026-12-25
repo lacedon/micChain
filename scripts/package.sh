@@ -28,7 +28,7 @@ while IFS= read -r bin; do
     have=$(tr ' ' '\n' <<<"$have" | grep . | sort | xargs)
     [[ "$have" == "$want" ]] || { echo "error: $bin is '$have', the $arch zip needs '$want'" >&2; exit 1; }
 done <<<"$files"
-# Plugins built with JUCE bind to exported C++ symbols of the app, which can crash it (#74).
+# JUCE plugins with visible symbols bind to exported C++ symbols of the app, which can crash it (#74).
 for bin in "$app/Contents/MacOS/MicChain" "$app/Contents/MacOS/micchain_scanner"; do
     for a in $want; do
         exported=$(nm -gU -arch "$a" "$bin")
