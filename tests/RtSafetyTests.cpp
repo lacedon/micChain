@@ -73,3 +73,37 @@ TEST_CASE("rt-safety: Engine input/output meters track mic and final block, allo
     CHECK(r.e.inputMeter().peak.load() == 0.f);
     CHECK(r.e.outputMeter().rms.load() == 0.f);
 }
+TEST_CASE("rt-safety: stopping clears the meters of every node, a restart fills them again (#56)")
+{
+    Tracking::reset();
+    Rig r(0.5f);
+    r.e.audioDeviceStopped(); // no chain yet: nothing to clear
+    auto chain = gains({ 1.f, 1.f });
+    NodeBase* nodes[] { chain->node(0), chain->node(1) };
+    nodes[1]->setBypassed(true);
+    r.e.publishChain(std::move(chain));
+    r.blocks(10);
+    for (auto* n : nodes)
+    {
+        REQUIRE(n->inputMeter.peak.load() == 0.5f);
+        n->gainReductionMeter.gainReduction = 6.f; // the test node has no gain reduction of its own
+    }
+
+    r.e.audioDeviceStopped();
+    for (auto* n : nodes)
+    {
+        CHECK(n->inputMeter.peak.load() == 0.f);
+        CHECK(n->inputMeter.rms.load() == 0.f);
+        CHECK(n->outputMeter.peak.load() == 0.f);
+        CHECK(n->outputMeter.rms.load() == 0.f);
+        CHECK(n->gainReductionMeter.gainReduction.load() == 0.f);
+    }
+
+    r.e.audioDeviceAboutToStart(nullptr);
+    r.block();
+    for (auto* n : nodes)
+    {
+        CHECK(n->inputMeter.peak.load() == 0.5f);
+        CHECK(n->outputMeter.peak.load() == 0.5f);
+    }
+}
