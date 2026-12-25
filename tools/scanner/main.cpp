@@ -24,12 +24,15 @@ int main(int argc, char** argv)
         const auto contents = juce::File(id).getChildFile("Contents");
         const bool fromJson = contents.getChildFile("Resources/moduleinfo.json").existsAsFile()
                            || contents.getChildFile("moduleinfo.json").existsAsFile();
+        // Kept until the next one exists, so a bundle with many classes loads its module only once.
+        std::unique_ptr<juce::AudioPluginInstance> p;
         for (int i = found.size(); fromJson && --i >= 0;)
             if (auto* d = found[i]; !d->isInstrument && d->numInputChannels == 0 && d->numOutputChannels == 0)
             {
                 juce::String error;
-                if (auto p = vst3.createInstanceFromDescription(*d, 48000.0, 512, error))
+                if (auto next = vst3.createInstanceFromDescription(*d, 48000.0, 512, error))
                 {
+                    p = std::move(next);
                     const auto path = d->fileOrIdentifier;
                     p->fillInPluginDescription(*d);
                     d->fileOrIdentifier = path; // on Linux JUCE puts the binary inside the bundle here (#2)
