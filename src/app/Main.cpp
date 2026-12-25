@@ -361,12 +361,12 @@ private:
     {
         using namespace micchain;
         saved = store.loadCurrent();
-        preferredUid = saved["inputDeviceUid"].toString();
-        if (saved.hasProperty("monitorDeviceUid")) monitorUid = saved["monitorDeviceUid"].toString();
+        preferredUid = savedDeviceUid(saved["inputDeviceUid"]);
+        if (saved.hasProperty("monitorDeviceUid")) monitorUid = savedDeviceUid(saved["monitorDeviceUid"]);
         if (saved.hasProperty("bufferSize")) bufferSize = (int) saved["bufferSize"] == 128 ? 128 : 64;
         monitorDb = savedMonitorGainDb(saved);
         engine.setMonitorGain(juce::Decibels::decibelsToGain(monitorDb, -60.f));
-        sinkPref = saved["sinkDeviceUid"].toString();
+        sinkPref = savedDeviceUid(saved["sinkDeviceUid"]);
         sinkChannel = juce::jmax(0, (int) saved["sinkChannel"]);
         mode = listenModeFromSaved(saved);
         { const auto devs = mac::listDevices(); autoOk = autoAvailable(devs, resolveSink(devs, sinkPref, preferredUid)); }

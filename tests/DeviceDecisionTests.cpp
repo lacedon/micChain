@@ -312,3 +312,10 @@ TEST_CASE("device key: changes with the devices, the default input and the wante
     CHECK(deviceKey(s, { "A", "B", "bh" }) != key);
     CHECK(deviceKey(s, { "A", "", "" }) != key);
 }
+
+TEST_CASE("saved device id: one of MicChain's own aggregates counts as not set")
+{
+    CHECK(savedDeviceUid(juce::String(mac::aggregateUidPrefix) + "1234").isEmpty());
+    CHECK(savedDeviceUid(juce::var()).isEmpty());
+    CHECK(savedDeviceUid("mic") == "mic"); // connected or not, any other id is kept
+}

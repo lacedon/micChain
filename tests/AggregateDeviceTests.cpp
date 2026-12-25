@@ -117,6 +117,15 @@ TEST_CASE("AggregateDevice::create: duplicate UIDs are rejected", "[hardware]")
     }
 }
 
+TEST_CASE("withoutOwnAggregates drops MicChain's own devices only")
+{
+    const auto out = withoutOwnAggregates({ { "mic", "Mic" }, { juce::String(aggregateUidPrefix) + "1234", "MicChain Aggregate 1234" },
+                                            { "userAggregate", "MicChain Aggregate of mine" } });
+    REQUIRE(out.size() == 2);
+    CHECK(out[0].uid == "mic");
+    CHECK(out[1].uid == "userAggregate");
+}
+
 TEST_CASE("listDevices / findBlackHoleUid see BlackHole", "[hardware]")
 {
     if (! hasBlackHole()) SKIP("BlackHole not installed");
@@ -146,11 +155,12 @@ TEST_CASE("AggregateDevice: create appears in device list, destroy removes it", 
     REQUIRE(uid.isNotEmpty());
     REQUIRE(dev->audioObjectId() != 0);
 
-    auto devs = listDevices();
+    auto devs = listAllDevices();
     auto* info = find(devs, uid);
     REQUIRE(info != nullptr);
     REQUIRE(info->numInputChannels > 0);
     REQUIRE(info->numOutputChannels > 0);
+    REQUIRE(find(listDevices(), uid) == nullptr); // never offered to the user
 
     auto subs = dev->subDeviceUids();
     REQUIRE(subs.contains(mic));
@@ -167,5 +177,5 @@ TEST_CASE("AggregateDevice: create appears in device list, destroy removes it", 
     REQUIRE(juce::String::fromUTF8(mbuf) == mic);
 
     dev.reset();
-    REQUIRE(find(listDevices(), uid) == nullptr);
+    REQUIRE(find(listAllDevices(), uid) == nullptr);
 }
