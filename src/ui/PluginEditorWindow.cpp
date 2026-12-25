@@ -130,7 +130,7 @@ bool PluginEditorManager::open(ChainController::EntryId id)
     }
     if (auto* w = window(id); w != nullptr && show)
     {
-        const juce::ScopedValueSetter<juce::AudioProcessor*> inCall(w->inEditorCall, w->boundProcessor());
+        const juce::ScopedValueSetter<bool> inCall(w->showing, true);
         if (isNew) w->centreWithSize(w->getWidth(), w->getHeight());
         w->setVisible(true);
         if (window(id) == w) w->toFront(true); // showing it may have closed it
@@ -157,7 +157,7 @@ void PluginEditorManager::close(ChainController::EntryId id)
     auto old = w.release();
     w.setVisible(false); // the user closed it: gone now, even if it is deleted later
     // Unless its code is on the stack, delete the editor now: a plugin may refuse a second one while it lives.
-    if (w.inEditorCall == p) dying.push_back(std::move(old));
+    if (w.showing || w.inEditorCall == p) dying.push_back(std::move(old));
 }
 void PluginEditorManager::closeAll()
 {

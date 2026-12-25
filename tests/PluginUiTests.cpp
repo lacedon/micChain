@@ -486,7 +486,7 @@ struct StepFake : Fake
         void resized() override { at("resized"); }
         void parentHierarchyChanged() override
         {
-            if (findParentComponentOfClass<juce::DocumentWindow>() != nullptr) at("attach");
+            if (auto* w = findParentComponentOfClass<juce::DocumentWindow>()) at(w->isVisible() ? "shown" : "attach");
             else { at("detach"); setSize(100, 100); } // so that laying it out again calls resized()
         }
         StepFake& owner;
@@ -528,8 +528,8 @@ struct StepRig
     Rig rig { 1.f };
     ChainController c { rig.e, r };
     ChainController::EntryId gain, a, b;
-    PluginEditorManager ed { c, false };
-    explicit StepRig(int w = 200) : width(w)
+    PluginEditorManager ed;
+    explicit StepRig(int w = 200, bool show = false) : width(w), ed(c, show)
     {
         const auto add = [this](const char* name, Steps& s)
         {
@@ -647,4 +647,45 @@ TEST_CASE("Plugin editor: a createEditor() that throws leaves no window and open
     static_cast<StepFake*>(static_cast<PluginNode*>(f.c.liveNode(f.a))->plugin())->creating = false; // the fake's own flag
     CHECK(f.ed.open(f.a));
     CHECK(f.check(f.a, false) == 1);
+}
+
+TEST_CASE("Plugin editor: chain edited and window closed in loops while open() shows the window", "[plugin][ui][reentrant]")
+{
+    // Really shown, so transparent and moved off screen (macOS keeps a strip on it). centreWithSize() moves the window:
+    // the chain edit re-binds it there, and setVisible() then runs the new editor's code.
+    struct Mover : juce::ComponentListener
+    {
+        std::function<void()> moved;
+        void componentMovedOrResized(juce::Component& w, bool wasMoved, bool) override
+        {
+            if (!wasMoved) return;
+            w.removeComponentListener(this);
+            w.setTopLeftPosition(-20000, 100);
+            moved();
+        }
+    } mover;
+    StepRig f(200, true);
+    bool closed = false;
+    mover.moved = [&]
+    {
+        f.on("shown", [&]
+        {
+            closed = true;
+            CHECK(f.ed.window(f.a)->getAlpha() == 0.f);
+            CHECK_FALSE(juce::Process::isForegroundProcess()); // no focus taken from the user
+            f.ed.close(f.a);
+            CHECK(f.alive == 2); // the replaced editor and the one whose code is running
+        });
+        f.move();
+        f.rig.e.collectGarbage();
+    };
+    f.on("attach", [&]
+    {
+        f.ed.window(f.a)->setAlpha(0.f);
+        f.ed.window(f.a)->addComponentListener(&mover);
+    });
+    CHECK(f.ed.open(f.a));
+    CHECK(closed);
+    CHECK_FALSE(f.ed.isOpen(f.a));
+    CHECK(f.alive == 0);
 }

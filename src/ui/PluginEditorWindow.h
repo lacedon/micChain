@@ -24,7 +24,8 @@ public:
     juce::AudioProcessor* boundProcessor() const; // plugin() of the bound node, nullptr if none
     juce::AudioProcessorEditor* editor() const;   // current content editor
     void closeButtonPressed() override;           // calls onClose
-    juce::AudioProcessor* inEditorCall = nullptr; // plugin whose editor code, run by this window, is on the stack (innermost)
+    juce::AudioProcessor* inEditorCall = nullptr; // plugin whose editor code, run by bind(), is on the stack (innermost)
+    bool showing = false; // open() is showing the window: runs the code of whichever editor is in it by then
 private:
     std::function<void()> onClose;
     juce::AudioProcessor* bound = nullptr;
