@@ -336,6 +336,17 @@ TEST_CASE("cli: a preset can be selected by its name as it is listed", "[cli]")
     CHECK(f.w.current == "Calls");
 }
 
+TEST_CASE("cli: an empty preset name selects nothing", "[cli]") // an unset variable in a script
+{
+    CliRig f;
+    f.save("Voice", { "gate" });
+    f.save(String::charToString(0x200b), { "gain", "eq" }); // is listed without a name
+    f.check({ "preset", "select", "Voice" }, 0, "");
+    CHECK(f.run({ "preset", "select", "" }).code == 1);
+    CHECK(f.w.current == "Voice");
+    CHECK(f.c.size() == 1);
+}
+
 TEST_CASE("cli: a huge preset name is refused at once", "[cli]")
 {
     CliRig f;
@@ -404,6 +415,61 @@ TEST_CASE("cli: a command during a chain change is refused and does not disturb 
     CHECK(f.w.current == "A");
 }
 
+TEST_CASE("cli: mute works while the chain is busy", "[cli]") // as the shortcut does: a plugin can keep a dialog open in there
+{
+    struct Slow : Fake
+    {
+        std::function<void()>& inside;
+        explicit Slow(std::function<void()>& f) : Fake("Slow"), inside(f) {}
+        void prepareToPlay(double, int) override { if (inside) std::exchange(inside, nullptr)(); }
+    };
+    CliRig f;
+    std::function<void()> whenCreated, whenPrepared;
+    const auto d = desc("Slow", "Maker");
+    f.r.registerNode(typeOf(d), "Slow", [&]
+    {
+        if (whenCreated) std::exchange(whenCreated, nullptr)();
+        return std::make_unique<PluginNode>(std::make_unique<Slow>(whenPrepared), d);
+    });
+    f.c.insert(0, "gain");
+    f.w.header.pollModel = [&] // as Main.cpp: reads the engine and the live nodes
+    {
+        f.model.muted = f.rig.e.isMuted();
+        f.model.latency.nodeLatencySamples = f.c.totalLatencySamples();
+        f.w.setModel(f.model);
+        return f.model;
+    };
+    f.w.header.onMutedChanged = [&](bool on) { f.rig.e.setMuted(on); f.settings.setMuted(on); f.w.header.refresh(); };
+    f.rig.blocks(100);
+    REQUIRE(f.rig.out1.back() > 0.9f);
+
+    int runs = 0;
+    const auto mute = [&]
+    {
+        ++runs;
+        CHECK(f.rig.e.isBusy());
+        const auto ask = [&](const StringArray& args) { return codeOf(answerCommand(commandRequest(args, inTime()), f.rig.e.isBusy(), [&](const StringArray& a) { return f.run(a); })); };
+        CHECK(ask({ "mute", "on" }) == 0);
+        CHECK(ask({ "mute" }) == 0);
+        CHECK(ask({ "latency" }) == 1); // still refused, like every other command
+        CHECK(ask({}) == 1);
+    };
+    SECTION("while a plugin is created") { whenCreated = mute; f.w.appendNode(typeOf(d)); }
+    SECTION("while the new chain is prepared") { whenPrepared = mute; f.w.appendNode(typeOf(d)); }
+    SECTION("while the audio starts")
+    {
+        f.w.appendNode(typeOf(d));
+        whenPrepared = mute;
+        f.rig.e.prepare(kSr, kBlock);
+    }
+    CHECK(runs == 1);
+    CHECK(f.c.size() == 2);
+    CHECK(f.w.muteToggle.getToggleState());
+    CHECK(f.settings.muted());
+    f.rig.blocks(100);
+    CHECK(f.rig.out1.back() == 0.f);
+}
+
 TEST_CASE("cli: names are printed without control characters", "[cli]")
 {
     CliRig f;
@@ -463,23 +529,25 @@ TEST_CASE("cli: wrong usage gives 2 and the help text", "[cli]")
     CHECK(f.w.current.isEmpty());
 }
 
-TEST_CASE("cli: the app's own name starts the app, unless a command follows", "[cli]")
+TEST_CASE("cli: the app's own path starts the app, unless a command follows", "[cli]")
 {
-    for (auto* program : { "/Applications/MicChain.app/Contents/MacOS/MicChain", "./MicChain", "MicChain", "/tmp/micchain/MicChain", "" })
+    for (auto* program : { "/Applications/MicChain.app/Contents/MacOS/MicChain", "./MicChain", "/tmp/micchain/MicChain", "/tmp/micchain.app/Contents/MacOS/MicChain", "" })
     {
         CAPTURE(program);
         CHECK_FALSE(isCommand(program, {}));
         CHECK_FALSE(isCommand(program, { "-psn_0_1" }));
         CHECK_FALSE(isCommand(program, { "-NSDocumentRevisionsDebugMode", "YES" }));
         CHECK(isCommand(program, { "--help" }));
+        CHECK(isCommand(program, { "-h" }));
+        CHECK(isCommand(program, { "--version" }));
         CHECK(isCommand(program, { "help" }));
         CHECK(isCommand(program, { "nonsense" }));
     }
 }
 
-TEST_CASE("cli: every call by the name of the installed link is a command", "[cli]")
+TEST_CASE("cli: every call by the installed link or by a bare name is a command", "[cli]") // bare: found by a shell in PATH
 {
-    for (auto* program : { "micchain", "./micchain", "/usr/local/bin/micchain" })
+    for (auto* program : { "micchain", "./micchain", "/usr/local/bin/micchain", "MicChain", "MICCHAIN", "mc" })
     {
         CAPTURE(program);
         for (auto& args : { StringArray {}, StringArray { "-h" }, StringArray { "--version" }, StringArray { "-psn_0_1" }, StringArray { "" }, StringArray { "preset" } })

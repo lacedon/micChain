@@ -16,14 +16,14 @@ struct CliHooks // what MainWindow::Content does not know
     std::function<juce::String()> muteProblem;         // why the mute state is not saved; empty if it is
 };
 
-// Whether this call is a command; else the app starts. `program` is argv[0], `args` what follows it. Under the name of the link
-// that README.md installs, every call is one; macOS itself starts the app by its full path, .../MacOS/MicChain.
+// Whether this call is a command; else the app starts. `program` is argv[0], `args` what follows it. Every call by the link
+// that README.md installs or by a name without a path (from a shell) is one; macOS itself starts the app by its full path.
 bool isCommand(const juce::String& program, const juce::StringArray& args);
 // The command's side: returns the exit code. Uses nothing that needs JUCE or AppKit to be started.
 int commandMain(const juce::StringArray& args, FILE* out, FILE* err, const juce::String& portName, double timeoutSeconds = 60);
 
 // The app's side, message thread only. answerCommand() checks the request, which can come from any program of the user, and
-// calls `run` only for one that is whole, in time, from this version, and not `busy` or inside another command.
+// calls `run` only for one that is whole, in time, from this version, not inside another command, and not while `busy` (except mute).
 inline constexpr size_t maxRequestBytes = 2 * 1024 * 1024; // macOS allows 1 MB of arguments
 juce::MemoryBlock answerCommand(const juce::MemoryBlock& request, bool busy, const std::function<CliReply(const juce::StringArray&)>& run);
 CliReply runCommand(const juce::StringArray& args, MainWindow::Content&, const CliHooks&); // never opens a window or an alert

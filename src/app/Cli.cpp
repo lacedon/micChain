@@ -36,7 +36,7 @@ CliReply selectPreset(MainWindow::Content& content, const juce::String& wanted)
     // Looked up, because loadPreset() makes its argument the current name. No name is over 1 KB, and the store takes seconds for a huge one.
     const auto names = content.store.presetNames();
     auto name = wanted.getNumBytesAsUTF8() > 1024 ? juce::String() : content.store.listedName(wanted);
-    if (name.isEmpty()) // typed as `preset` lists it: without the characters that cannot be seen
+    if (name.isEmpty() && wanted.isNotEmpty()) // typed as `preset` lists it: without the characters that cannot be seen
     {
         juce::StringArray alike;
         for (auto& n : names) if (shownName(n) == wanted) alike.add(n);
@@ -119,8 +119,9 @@ CliReply ask(const juce::StringArray& args, const juce::String& portName, double
 
 bool isCommand(const juce::String& program, const juce::StringArray& args)
 {
-    if (program.fromLastOccurrenceOf("/", false, false) == "micchain") return true;
-    return !args.isEmpty() && (args[0] == "--help" || !args[0].startsWithChar('-')); // macOS and Xcode start apps with -options
+    if (program.endsWith("/micchain") || (program.isNotEmpty() && !program.containsChar('/'))) return true;
+    const juce::StringArray options { "-h", "--help", "--version" }; // no others: macOS and Xcode start apps with -options
+    return !args.isEmpty() && (options.contains(args[0]) || !args[0].startsWithChar('-'));
 }
 
 int commandMain(const juce::StringArray& args, FILE* out, FILE* err, const juce::String& portName, double timeoutSeconds)
@@ -163,7 +164,8 @@ juce::MemoryBlock answerCommand(const juce::MemoryBlock& request, bool busy, con
         }
         if (count < 0 || !in.isExhausted()) return unreadable;
         if (!(juce::Time::getMillisecondCounterHiRes() < deadline)) return { 3, "MicChain got the command too late and did not start it." };
-        if (busy || running) return { 1, "MicChain is busy with another command, a change of the chain or the start of the audio. Nothing was changed. Try again." };
+        const bool mute = !args.isEmpty() && args[0] == "mute"; // changes no node, and must not wait, like the shortcut
+        if ((busy && !mute) || running) return { 1, "MicChain is busy with another command, a change of the chain or the start of the audio. Nothing was changed. Try again." };
         const juce::ScopedValueSetter<bool> now(running, true, false);
         return run(args);
     };
