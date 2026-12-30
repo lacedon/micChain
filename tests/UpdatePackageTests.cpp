@@ -93,6 +93,8 @@ TEST_CASE("package: a tool passes only if it ends normally with exit code 0", "[
     CHECK_FALSE(runTool({ "/usr/bin/false" }));
     CHECK_FALSE(runTool({ "/bin/sh", "-c", "exit 10" }));
     CHECK_FALSE(runTool({ "/no/such/tool" }));
+    CHECK_FALSE(runTool({}));
+    CHECK_FALSE(runTool({ "" }));
     for (const char* name : { "KILL", "SEGV", "TERM" })
     {
         INFO(name);

@@ -26,6 +26,7 @@ rm -rf "$staging"
 
 bool runTool(const juce::StringArray& args)
 {
+    if (args[0].isEmpty()) return false; // the shell would succeed at running nothing
     juce::ChildProcess p;
     // Success is not 0: JUCE also reports 0 for a child that died from a signal. The shell reports that as a failure.
     juce::StringArray wrapped { "/bin/sh", "-c", "\"$@\" && exit 10; exit 1", "sh" };
