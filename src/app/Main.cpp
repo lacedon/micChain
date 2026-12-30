@@ -65,12 +65,12 @@ public:
         if (settingsProblem.isNotEmpty()) launchProblem = settingsProblem + (launchProblem.isNotEmpty() ? "\n\n" : "") + launchProblem;
         if (launchProblem.isNotEmpty()) window->showError(launchProblem);
         // last: no command may arrive before the chain is loaded
-        commandPort = std::make_unique<micchain::platform::CommandPort>(cliPortName, micchain::maxRequestBytes, [this](const juce::MemoryBlock& request)
+        commandPort = std::make_unique<micchain::platform::CommandPort>(cliPortName, micchain::maxRequestBytes, [this](juce::MemoryBlock request)
         {
-            return micchain::answerCommand(request, engine.isBusy(), [this](const juce::StringArray& args)
+            return micchain::answerCommand(std::move(request), engine.isBusy(), [this](const juce::StringArray& args, const juce::MemoryBlock& input)
             {
                 using namespace micchain;
-                return runCommand(args, window->body(), { mac::loginItemEnabled, mac::setLoginItemEnabled, mac::loginItemNeedsApproval,
+                return runCommand(args, input, window->body(), { mac::loginItemEnabled, mac::setLoginItemEnabled, mac::loginItemNeedsApproval,
                                                           [this] { return settings.problem(); } });
             });
         });
@@ -619,7 +619,7 @@ int main(int argc, char* argv[])
 {
     juce::StringArray args;
     for (int i = 1; i < argc; ++i) args.add(juce::CharPointer_UTF8(argv[i]));
-    if (micchain::isCommand(juce::CharPointer_UTF8(argc > 0 ? argv[0] : ""), args)) return micchain::commandMain(args, stdout, stderr, cliPortName);
+    if (micchain::isCommand(juce::CharPointer_UTF8(argc > 0 ? argv[0] : ""), args)) return micchain::commandMain(args, stdin, stdout, stderr, cliPortName);
     juce::JUCEApplicationBase::createInstance = &juce_CreateApplication;
     return juce::JUCEApplicationBase::main(argc, (const char**) argv);
 }

@@ -1,5 +1,9 @@
 #include "platform/CommandPort.h"
 #include <juce_events/juce_events.h>
+#include <cerrno>
+#include <cmath>
+#include <poll.h>
+#include <unistd.h>
 #import <CoreFoundation/CoreFoundation.h>
 
 namespace micchain::platform
@@ -73,7 +77,7 @@ Sent sendCommand(const juce::String& name, const juce::MemoryBlock& request, juc
     const auto port = connect(name);
     if (port == nullptr) return Sent::notRunning;
 
-    const auto data = CFDataCreate(nullptr, static_cast<const UInt8*>(request.getData()), (CFIndex) request.getSize());
+    const auto data = CFDataCreateWithBytesNoCopy(nullptr, static_cast<const UInt8*>(request.getData()), (CFIndex) request.getSize(), kCFAllocatorNull);
     CFDataRef answer = nullptr;
     SInt32 status;
     do // Sending waits only if the app is hung and its queue is full. In short steps: the two time limits would add up.
@@ -85,5 +89,35 @@ Sent sendCommand(const juce::String& name, const juce::MemoryBlock& request, juc
     reply.replaceAll(CFDataGetBytePtr(answer), (size_t) CFDataGetLength(answer));
     CFRelease(answer);
     return reply.isEmpty() ? Sent::noAnswer : Sent::answered; // empty: the request was dropped
+}
+
+bool isServed(const juce::String& name)
+{
+    const auto port = connect(name);
+    if (port != nullptr) CFRelease(port);
+    return port != nullptr;
+}
+
+bool isTerminal(FILE* f) { return isatty(fileno(f)) != 0; }
+
+Input readInput(FILE* f, size_t maxBytes, double seconds, juce::MemoryBlock& data)
+{
+    const auto end = juce::Time::getMillisecondCounterHiRes() + seconds * 1000.0;
+    data.setSize(maxBytes + 1); // only the pages that are written to take memory
+    size_t size = 0;
+    while (size < data.getSize())
+    {
+        const auto left = end - juce::Time::getMillisecondCounterHiRes();
+        pollfd waiting { fileno(f), POLLIN, 0 };
+        if (left <= 0 || poll(&waiting, 1, (int) std::ceil(left)) == 0) return Input::late;
+        // an error of poll() is ignored: read() reports it, and works for a file that poll() does not know
+        const auto n = read(fileno(f), static_cast<char*>(data.getData()) + size, data.getSize() - size);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) return Input::failed;
+        if (n == 0) break;
+        size += (size_t) n;
+    }
+    data.setSize(size);
+    return Input::complete;
 }
 }
