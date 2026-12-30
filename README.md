@@ -104,7 +104,7 @@ The file is JSON (UTF-8):
 }
 ```
 
-`chain` is the tree that `presets/<name>.xml` holds, with every value as a string; `plugins` is there for the reader, and an import goes by the chain. An import refuses a file that is over 64 MB, has more than 100 nodes or more than 32 objects and arrays inside each other. In `chain` it also refuses more than 100 properties on one tree, a name or value over 16 KB, more than 1 MB of them in all, and `<!` anywhere (a plugin's base64 `state` counts for none of these three). Export says so if the chain is over one of these limits, and writes nothing.
+`chain` is the tree that `presets/<name>.xml` holds, with every value as a string; `plugins` is there for the reader, and an import goes by the chain. An import refuses a file that is over 64 MB, has more than 100 nodes, more than 20,000 commas (far above what 100 built-in nodes need) or more than 32 objects and arrays inside each other. In `chain` it also refuses more than 100 properties on one tree, a name or value over 16 KB, more than 1 MB of them in all, and `<!` anywhere (a plugin's base64 `state` counts for none of these three). Export says so if the chain is over one of these limits, and writes nothing.
 
 ### Settings
 

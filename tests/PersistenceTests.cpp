@@ -1,13 +1,12 @@
 #include <chrono>
-#include <csignal>
 #include <utility>
-#include <sys/resource.h>
 #include <sys/stat.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include "ChainHarness.h"
 #include "FakePlugin.h"
+#include "FileSizeLimit.h"
 #include "engine/ChainController.h"
 #include "engine/PluginNode.h"
 #include "engine/PlaceholderNode.h"
@@ -980,19 +979,6 @@ TEST_CASE("store: a second backup in the same second keeps the first backup")
 // ---------------- current.xml under failures ----------------
 namespace
 {
-// A full disk for this process: no file can grow past `bytes`, so writes stop part way.
-struct FileSizeLimit
-{
-    rlimit old {};
-    void (*handler)(int);
-    explicit FileSizeLimit(juce::int64 bytes) : handler(std::signal(SIGXFSZ, SIG_IGN))
-    {
-        getrlimit(RLIMIT_FSIZE, &old);
-        rlimit r { (rlim_t) bytes, old.rlim_max };
-        setrlimit(RLIMIT_FSIZE, &r);
-    }
-    ~FileSizeLimit() { setrlimit(RLIMIT_FSIZE, &old); std::signal(SIGXFSZ, handler); }
-};
 const juce::String damaged = "<MicChain version=\"1\"><Chain> precious";
 juce::String unknownNodeFile() { return savedWith({ "gate", "future" }).toXmlString(); }
 void edit(Fix& f) { f.c.insert(0, "limiter"); }
@@ -1461,4 +1447,27 @@ TEST_CASE("PresetStore: JUCE's limits for XML files are in place (8.0.17 and lat
 
     REQUIRE(s.presetsDir().getChildFile("other.txt").replaceWithText("<!ENTITY e \"from another file\">"));
     CHECK(preset("<!DOCTYPE MicChain SYSTEM \"other.txt\"><MicChain marker=\"&e;\"/>")["marker"].toString() != "from another file");
+}
+
+TEST_CASE("a chosen file: a disk without room leaves it alone, and a write that stops part way is told", "[persistence]")
+{
+    TempDir t;
+    const auto file = t.dir.getChildFile("out.json");
+    REQUIRE(file.replaceWithText("old"));
+    const auto noRoom = (size_t) file.getBytesFreeOnVolume() + 1024 * 1024 * 1024;
+    CHECK(writeInto(file, "new", noRoom) == Written::nothing); // nothing of "new" is read
+    CHECK(file.loadFileAsString() == "old");
+    // small and large writes go different ways in JUCE, and neither reports a partial one
+    for (const size_t size : { size_t (100), size_t (100000) })
+    {
+        const std::vector<char> data(size, 'x');
+        Written got;
+        {
+            const FileSizeLimit full(10);
+            got = writeInto(file, data.data(), data.size());
+        }
+        CHECK(got == Written::part);
+    }
+    CHECK(writeInto(file, "new", 3) == Written::all);
+    CHECK(file.loadFileAsString() == "new");
 }

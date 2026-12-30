@@ -395,9 +395,13 @@ public:
             }
             chooseFile(true, name + ".json", [safe = juce::Component::SafePointer<Content>(this), bytes](juce::File file)
             {
-                if (safe != nullptr && file != juce::File() && !micchain::writeInto(file, bytes.getData(), bytes.getSize()))
-                    safe->showError("Could not export the preset to " + file.getFullPathName()
-                                    + ". Check the free disk space, and that the file and its folder are not read-only.");
+                if (safe == nullptr || file == juce::File()) return;
+                const auto written = micchain::writeInto(file, bytes.getData(), bytes.getSize());
+                if (written == micchain::Written::all) return;
+                safe->showError("Could not export the preset to " + file.getFullPathName()
+                                + (written == micchain::Written::part
+                                       ? ". The file is now incomplete: free some disk space and export again."
+                                       : ". Check the free disk space, and that the file and its folder are not read-only."));
             });
         }
         // The tests replace these three: they open windows or go to the network.

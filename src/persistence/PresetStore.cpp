@@ -82,16 +82,18 @@ bool writeWhole(const juce::File& f, const void* data, size_t size)
     return false;
 }
 
-bool writeInto(const juce::File& f, const void* data, size_t size)
+Written writeInto(const juce::File& f, const void* data, size_t size)
 {
+    // Asked before the file is emptied. What the old content takes is not counted: a snapshot or a copy of it can keep it.
+    if ((juce::int64) size > f.getBytesFreeOnVolume()) return Written::nothing;
     {
         juce::FileOutputStream out(f);
-        if (!out.openedOk() || !out.setPosition(0) || out.truncate().failed()) return false;
+        if (!out.openedOk() || !out.setPosition(0) || out.truncate().failed()) return Written::nothing;
         out.write(data, size);
         out.flush();
-        if (out.getStatus().failed()) return false;
+        if (out.getStatus().failed()) return Written::part;
     }
-    return f.getSize() == (juce::int64) size;
+    return f.getSize() == (juce::int64) size ? Written::all : Written::part;
 }
 
 PresetStore::PresetStore(juce::File b) : base(std::move(b)) {}

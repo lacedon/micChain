@@ -51,6 +51,32 @@ bool restore(ChainController& c, const juce::ValueTree& t, juce::StringArray& wa
     return true;
 }
 
+juce::String visibleText(const juce::String& text, int maxLength)
+{
+    juce::String out;
+    juce::juce_wchar last = ' ', joiner = 0; // a joiner waits for something visible to follow it
+    int length = 0; // counted here: the text can be millions of characters that are left out
+    for (auto p = text.getCharPointer(); !p.isEmpty() && length < maxLength;)
+    {
+        auto c = p.getAndAdvance();
+        if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+        if (c == 0x200c || c == 0x200d) // they join emoji and shape words of some scripts
+        {
+            if (last != ' ') joiner = c;
+            continue;
+        }
+        // Then three that look blank though they are letters or marks, and the emoji selector where it cannot pick an emoji.
+        const bool picksEmoji = last > 127 || juce::CharacterFunctions::isDigit(last) || last == '#' || last == '*';
+        if (platform::isInvisible(c) || c == 0x3164 || c == 0x34f || c == 0x2800 || (c == 0xfe0f && !picksEmoji)) continue;
+        if (joiner != 0 && c != ' ') { out << joiner; ++length; }
+        joiner = 0;
+        out << c;
+        last = c;
+        ++length;
+    }
+    return out;
+}
+
 namespace
 {
 // The id comes from a file, and JUCE's text layout in the message can take seconds for one very long word (before JUCE 8.0.11
@@ -59,13 +85,13 @@ namespace
 juce::String shown(const juce::String& id, bool anyScript)
 {
     juce::String text;
-    for (auto p = id.getCharPointer(); !p.isEmpty() && text.length() <= 60;)
-    {
-        auto c = p.getAndAdvance();
-        if (anyScript && (c == '\t' || c == '\n' || c == '\r')) c = ' ';
-        else if (anyScript && platform::isInvisible(c)) continue;
-        text << (anyScript || (c >= 32 && c <= 126) ? c : (juce::juce_wchar) '?');
-    }
+    if (anyScript) text = visibleText(id, 61);
+    else
+        for (auto p = id.getCharPointer(); !p.isEmpty() && text.length() <= 60;)
+        {
+            const auto c = p.getAndAdvance();
+            text << (c >= 32 && c <= 126 ? c : (juce::juce_wchar) '?');
+        }
     if (text.trim().isEmpty()) return "a node without a name";
     return (text.length() > 60 ? text.substring(0, 57) + "..." : text).quoted();
 }

@@ -1,7 +1,7 @@
 #include "PresetFile.h"
 #include <algorithm>
+#include "ChainSerializer.h"
 #include "PresetStore.h"
-#include "platform/Text.h"
 
 namespace micchain
 {
@@ -9,8 +9,8 @@ namespace
 {
 constexpr int maxNodes = 100, maxDepth = 32, maxProperties = 100;
 constexpr size_t maxText = 16 * 1024, maxAllText = 1024 * 1024; // one name or value, and all of them together
-// JUCE's JSON reader takes quadratic time in the entries of one object; every entry needs a comma. 100 EQ nodes have about 12000.
-constexpr auto maxCommas = 50000;
+// JUCE's JSON reader takes quadratic time in the entries of one object; every entry needs a comma. 100 EQ nodes have about 9700.
+constexpr auto maxCommas = 20000;
 const juce::String formatName = "MicChain preset";
 const juce::String systemPlugins = "/Library/Audio/Plug-Ins/";
 
@@ -147,18 +147,9 @@ const char* excessIn(const juce::var& v, size_t& total)
 juce::String shortName(const juce::var& v)
 {
     if (!v.isString()) return {};
-    juce::String name;
-    int length = 0; // counted here: the text can be millions of characters that are left out
-    for (auto p = v.toString().getCharPointer(); !p.isEmpty() && length < 200;)
-    {
-        auto c = p.getAndAdvance();
-        if (c == '\t' || c == '\n' || c == '\r') c = ' ';
-        else if (platform::isInvisible(c)) continue; // it could make two names look the same
-        name << c;
-        ++length;
-    }
+    auto name = visibleText(v.toString(), 200); // else two names could look the same
     while (name.getNumBytesAsUTF8() > 200) name = name.dropLastCharacters(1); // the longest name that can be saved
-    return name.trim();
+    return visibleText(name, 200).trim(); // again: the cut can leave a joiner at the end
 }
 
 ImportedPreset refused(const juce::String& why) { return { {}, why, {} }; }

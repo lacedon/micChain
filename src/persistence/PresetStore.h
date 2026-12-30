@@ -5,9 +5,10 @@ namespace micchain
 {
 // f ends up holding all of `data`, flushed to disk, or is left as it was. Creates the folder. Never waits to retry.
 bool writeWhole(const juce::File& f, const void* data, size_t size);
-// For a file the user chose: writes into it (and into the target of a link) and touches nothing else. After a failure it
-// may hold only a part.
-bool writeInto(const juce::File& f, const void* data, size_t size);
+enum class Written { all, nothing, part };
+// For a file the user chose: writes into it (and into the target of a link) and touches nothing else. `nothing`: it is as it
+// was, e.g. the disk has no room. `part`: it was emptied and is now incomplete.
+Written writeInto(const juce::File& f, const void* data, size_t size);
 // Copies `f` to <name>.bad-<timestamp>.xml beside it, once per content; `copy` gets the file that holds it.
 // True also if there is no `f`; false if it could not be kept.
 bool keepCopy(const juce::File& f, juce::File* copy = nullptr);

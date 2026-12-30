@@ -9,6 +9,9 @@ namespace micchain
 juce::ValueTree toValueTree(const ChainController&);
 // Returns false if the tree is not a valid MicChain v1 tree (controller untouched). Otherwise loads via loadEntries (one rebuild).
 bool restore(ChainController&, const juce::ValueTree&, juce::StringArray& warnings);
+// At most `maxLength` characters of what can be seen in `text`: a tab or line break becomes a space, and a joiner stays only
+// between two visible characters.
+juce::String visibleText(const juce::String& text, int maxLength);
 // Names from a file, made safe to show in a message (quoted, short, one line, at most 10). Printable ASCII only, unless
 // `anyScript`: then what can be seen is kept.
 juce::String shownList(const juce::StringArray& names, bool anyScript = false);

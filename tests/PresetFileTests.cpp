@@ -218,7 +218,9 @@ TEST_CASE("preset file: deep nesting, too many nodes and too much data are refus
     CHECK(parse(R"({"a": 'x"', "b": )" + juce::String::repeatedString("[", 200000)).error.isNotEmpty());
     CHECK(parse(file(nodes(100))).error.isEmpty());
     CHECK(parse(file(nodes(101))).error.contains("100 nodes"));
-    CHECK(parse(file({}, "\"extra\": [" + juce::String::repeatedString("1,", 60000) + "1]")).error.isNotEmpty()); // JUCE's reader slows down badly
+    // JUCE's reader slows down badly with many entries
+    CHECK(parse(file({}, "\"extra\": [" + juce::String::repeatedString("1,", 19000) + "1]")).error == "");
+    CHECK(parse(file({}, "\"extra\": [" + juce::String::repeatedString("1,", 20000) + "1]")).error.contains("too much data"));
     juce::MemoryBlock big(maxPresetFileBytes + 1, false);
     big.fillWith(' ');
     big.copyFrom(file().toRawUTF8(), 0, file().getNumBytesAsUTF8());
@@ -392,7 +394,7 @@ TEST_CASE("preset file: more than 100 properties on one tree are refused", "[pre
 {
     CHECK(parse(file(stateNode(values(100, "1")))).error == "");
     CHECK(parse(file(stateNode(values(101, "1")))).error.contains("100 values"));
-    checkRefusedFast(file(stateNode(values(20000, {}))));
+    checkRefusedFast(file(stateNode(values(10000, {}))));
 }
 
 TEST_CASE("preset file: a plugin with a very long name is refused, and export says why", "[preset]")
@@ -428,6 +430,25 @@ TEST_CASE("preset file: long plugin descriptions and 100 of every built-in node 
     CHECK(parse(presetToJson("Voice", root)).error == "");
 }
 
+// With small reads a fast server stays ahead of the reader, and what JUCE holds for it grows without limit.
+TEST_CASE("preset file: the whole limit is asked for in one read", "[preset]")
+{
+    struct Recording : juce::MemoryInputStream
+    {
+        using juce::MemoryInputStream::MemoryInputStream;
+        int first = 0;
+        int read(void* dest, int size) override
+        {
+            if (first == 0) first = size;
+            return juce::MemoryInputStream::read(dest, size);
+        }
+    };
+    const auto data = bytes(file());
+    Recording in(data, false);
+    CHECK(readPreset(in).error == "");
+    CHECK(in.first == (int) maxPresetFileBytes + 1);
+}
+
 TEST_CASE("preset file: invisible and direction characters are not part of a name", "[preset]")
 {
     auto named = [](const char* name) { return parse(file().replace("\"Voice\"", "\"" + juce::String::fromUTF8(name) + "\"")).name; };
@@ -436,6 +457,17 @@ TEST_CASE("preset file: invisible and direction characters are not part of a nam
     CHECK(named("\xe2\x80\x8b").isEmpty());
     const auto other = "Caf\xc3\xa9 \xd7\x90 \xe6\x97\xa5 \xf0\x9f\x8e\xa4";
     CHECK(named(other) == juce::String::fromUTF8(other));
+    // joiners stay between visible characters: joined emoji and Persian words keep their shape
+    const auto joined = "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9 \xd9\x85\xdb\x8c\xe2\x80\x8c\xd8\xae";
+    CHECK(named(joined) == juce::String::fromUTF8(joined));
+    CHECK(named("\xe2\x80\x8d" "a \xe2\x80\x8c b\xe2\x80\x8d \xe2\x80\x8c\xe2\x80\x8d") == "a  b");
+    const auto longest = juce::String::repeatedString("n", 196);
+    CHECK(named((longest + juce::String::fromUTF8("\xe2\x80\x8d\xc3\xa9\xc3\xa9")).toRawUTF8()) == longest); // cut after a joiner
+    // blank although not format characters
+    CHECK(named("Vo\xe3\x85\xa4i\xcd\x8f\xe2\xa0\x80" "ce\xef\xb8\x8f") == "Voice");
+    // the emoji selector stays where it picks the emoji look
+    const auto emoji = "\xe2\x9d\xa4\xef\xb8\x8f 1\xef\xb8\x8f\xe2\x83\xa3";
+    CHECK(named(emoji) == juce::String::fromUTF8(emoji));
     // the limit counts what is kept
     const auto hidden = juce::String::repeatedString(juce::String::fromUTF8("\xe2\x80\x8b"), 100000);
     const auto start = juce::Time::getMillisecondCounter();
@@ -788,6 +820,18 @@ TEST_CASE("preset link: a redirect with a small compressed body is followed", "[
     const auto got = loaded(link, server.url("/a.json"));
     CHECK(got.error == "");
     CHECK(got.name == "Voice");
+}
+
+TEST_CASE("preset link: a cancelled load calls nothing, also when its answer is already there", "[preset]")
+{
+    Server server([](const juce::String&) { return ok(file()); });
+    PresetLink link(local());
+    int calls = 0;
+    link.load(server.url("/a.json"), [&](ImportedPreset) { ++calls; });
+    juce::Thread::sleep(500); // the message loop has not run, so nothing is delivered
+    link.cancel();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(500);
+    CHECK(calls == 0);
 }
 
 // The system opens only 6 connections to one server at a time, for the whole app: a cancel has to give its one back.

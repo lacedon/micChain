@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include "ContentFixture.h"
+#include "FileSizeLimit.h"
 #include "nodes/GainNode.h"
 #include "ui/MicChainLookAndFeel.h"
 #include "persistence/AutoSaver.h"
@@ -1064,7 +1065,7 @@ TEST_CASE("Content: cancelling a link closes its connection", "[ui][window][pres
 TEST_CASE("Content: plugin names in other scripts are readable in the import dialog, hidden characters are not", "[ui][window][preset]")
 {
     ContentRig f;
-    const auto name = juce::String::fromUTF8("\xe6\x97\xa5\xe6\x9c\xac \xd7\x90 \xc3\xa9");
+    const auto name = juce::String::fromUTF8("\xe6\x97\xa5\xe6\x9c\xac \xd7\x90 \xc3\xa9 \xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9");
     auto d = desc(name + juce::String::fromUTF8("\xe2\x80\xae\xe2\x80\x8b\n") + "x", "Maker");
     auto root = chainOf(typeOf(d));
     juce::ValueTree plugin("Plugin");
@@ -1078,7 +1079,7 @@ TEST_CASE("Content: plugin names in other scripts are readable in the import dia
     CHECK(ui.message.contains("\"" + name + " x\""));
     for (auto c : { 0x202e, 0x200b }) CHECK_FALSE(ui.message.containsChar((juce::juce_wchar) c));
     // ids in the message for an unknown node stay as before
-    CHECK(shownList({ name }) == "\"?? ? ?\"");
+    CHECK(shownList({ name }) == "\"?? ? ? ???\"");
 }
 
 TEST_CASE("Content: the text field of a dialog has a title for VoiceOver", "[ui][window][preset]")
@@ -1183,9 +1184,27 @@ TEST_CASE("Content: export writes into the chosen file and leaves its neighbours
         REQUIRE(chmod(file.getFullPathName().toRawUTF8(), 0400) == 0);
         w.exportPreset();
         ui.choose(file);
-        CHECK(ui.errors.size() == 1);
+        REQUIRE(ui.errors.size() == 1);
+        CHECK_FALSE(ui.errors[0].contains("incomplete"));
         CHECK(file.loadFileAsString() == "old");
     }
+}
+
+TEST_CASE("Content: an export that stops part way says that the file is incomplete", "[ui][window][preset]")
+{
+    ContentRig f;
+    auto& w = f.build();
+    Dialogs ui(w);
+    const auto file = f.dir.getChildFile("out.json");
+    REQUIRE(file.replaceWithText("old"));
+    w.exportPreset();
+    {
+        const FileSizeLimit full(10);
+        ui.choose(file);
+    }
+    REQUIRE(ui.errors.size() == 1);
+    CHECK(ui.errors[0].contains("out.json"));
+    CHECK(ui.errors[0].contains("incomplete"));
 }
 
 TEST_CASE("Content: export says why a chain cannot be exported", "[ui][window][preset]")
