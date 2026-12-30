@@ -17,6 +17,8 @@ LatencyText formatLatency(const LatencyInputs& in);
 juce::String latencyBreakdown(const LatencyInputs& in);
 // "0.3%": cpu is the AudioDeviceManager::getCpuUsage() fraction (0..1) x 100, 1 decimal (the "CPU:" key is drawn separately).
 juce::String formatCpu(double cpuFraction);
+// "Running: mic -> BlackHole 2ch, 48.0 kHz, buffer 64 | computed >= 2.67 ms (...)", and notes if there are any.
+juce::String runningStatus(const juce::String& sinkName, const LatencyInputs& in, int wantedBuffer, bool bluetoothMonitor);
 
 // Listening Mode dropdown items Off / On / Auto (REDESIGN_PLAN §4.2): the current mode's item carries the live status, the others
 // just the mode name. Auto is disabled (and says why) when !autoAvailable.
@@ -97,4 +99,6 @@ private:
     Model lastModel;
     juce::StringArray micUids, sinkUids, monitorUids; // UIDs behind the picker items, by index
 };
+// What the window warns about for the chosen output, one text each; empty if nothing.
+juce::StringArray outputWarnings(const HeaderBar::Model&);
 }

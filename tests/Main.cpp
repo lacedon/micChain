@@ -26,7 +26,7 @@ int main(int argc, char* argv[])
         alarm(10);
         juce::StringArray args;
         for (int i = 4; i < argc; ++i) args.add(juce::CharPointer_UTF8(argv[i]));
-        return micchain::commandMain(args, stdout, stderr, argv[2], std::atof(argv[3]));
+        return micchain::commandMain(args, stdin, stdout, stderr, argv[2], std::atof(argv[3]));
     }
     juce::ScopedJuceInitialiser_GUI juceInit;
     // The second process of "command port: a port takes over ...": answers "first" on <port> for a moment.

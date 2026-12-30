@@ -65,12 +65,12 @@ public:
         if (settingsProblem.isNotEmpty()) launchProblem = settingsProblem + (launchProblem.isNotEmpty() ? "\n\n" : "") + launchProblem;
         if (launchProblem.isNotEmpty()) window->showError(launchProblem);
         // last: no command may arrive before the chain is loaded
-        commandPort = std::make_unique<micchain::platform::CommandPort>(cliPortName, micchain::maxRequestBytes, [this](const juce::MemoryBlock& request)
+        commandPort = std::make_unique<micchain::platform::CommandPort>(cliPortName, micchain::maxRequestBytes, [this](juce::MemoryBlock request)
         {
-            return micchain::answerCommand(request, engine.isBusy(), [this](const juce::StringArray& args)
+            return micchain::answerCommand(std::move(request), engine.isBusy(), [this](const juce::StringArray& args, const juce::MemoryBlock& input)
             {
                 using namespace micchain;
-                return runCommand(args, window->body(), { mac::loginItemEnabled, mac::setLoginItemEnabled, mac::loginItemNeedsApproval,
+                return runCommand(args, input, window->body(), { mac::loginItemEnabled, mac::setLoginItemEnabled, mac::loginItemNeedsApproval,
                                                           [this] { return settings.problem(); } });
             });
         });
@@ -360,12 +360,11 @@ private:
             m.latency = lat;
             m.latency.nodeLatencySamples = controller.totalLatencySamples();
             m.cpu = deviceManager.getCpuUsage();
-            const auto warn = micchain::sinkWarning(m.devices, m.sinkUid, micchain::mac::isBluetooth(m.sinkUid));
-            const juce::String autoNote = mode == micchain::ListenMode::Auto && !autoOk ? "Auto needs a virtual output like BlackHole - running as On" : "";
-            m.status = statusText;
-            for (auto& extra : { autoNote, warn }) if (extra.isNotEmpty()) m.status << " | " << extra;
-            window->setOutputNote((autoNote.isNotEmpty() && warn.isNotEmpty() ? autoNote + "\n" : autoNote) + warn);
             m.listenMode = mode;
+            const auto warnings = micchain::outputWarnings(m);
+            m.status = statusText;
+            for (auto& extra : warnings) m.status << " | " << extra;
+            window->setOutputNote(warnings.joinIntoString("\n"));
             m.micAccess = micWatch.access;
             m.rawCompare = engine.isRawCompare(); // shown by the sidebar's Processing checkbox
             m.muted = engine.isMuted();
@@ -488,11 +487,7 @@ private:
         auto in = mac::queryLatency(action.inputUid, true), out = mac::queryLatency(action.sinkUid, false);
         l.inputDeviceLatency = in.latency; l.inputSafetyOffset = in.safetyOffset;
         l.outputDeviceLatency = out.latency; l.outputSafetyOffset = out.safetyOffset;
-        return "Running: mic -> " + sinkName + ", " + juce::String(l.sampleRate / 1000.0, 1) + " kHz, buffer "
-               + juce::String(l.bufferSize) + (l.bufferSize != bufferSize ? " (requested " + juce::String(bufferSize) + ")" : "")
-               + " | computed >= " + juce::String(l.totalMs(), 2) + " ms (excludes aggregate drift-correction latency)"
-               + (l.overBudget() ? " (OVER 10 ms)" : "")
-               + (action.monitorUid.isNotEmpty() && mac::isBluetooth(action.monitorUid) ? " | Bluetooth monitor adds latency to the monitor path only" : "");
+        return runningStatus(sinkName, l, bufferSize, action.monitorUid.isNotEmpty() && mac::isBluetooth(action.monitorUid));
     }
     // A choice of the user always tries again, also after too many failed starts. Off and a waiting Auto stay released.
     void onUserChange()
@@ -619,7 +614,7 @@ int main(int argc, char* argv[])
 {
     juce::StringArray args;
     for (int i = 1; i < argc; ++i) args.add(juce::CharPointer_UTF8(argv[i]));
-    if (micchain::isCommand(juce::CharPointer_UTF8(argc > 0 ? argv[0] : ""), args)) return micchain::commandMain(args, stdout, stderr, cliPortName);
+    if (micchain::isCommand(juce::CharPointer_UTF8(argc > 0 ? argv[0] : ""), args)) return micchain::commandMain(args, stdin, stdout, stderr, cliPortName);
     juce::JUCEApplicationBase::createInstance = &juce_CreateApplication;
     return juce::JUCEApplicationBase::main(argc, (const char**) argv);
 }

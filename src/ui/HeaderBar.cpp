@@ -10,6 +10,22 @@ juce::String latencyBreakdown(const LatencyInputs& in)
          + " samples @ " + juce::String(in.sampleRate / 1000.0, 1) + " kHz";
 }
 juce::String formatCpu(double f) { return juce::String(f * 100.0, 1) + "%"; }
+juce::String runningStatus(const juce::String& sinkName, const LatencyInputs& l, int wantedBuffer, bool bluetoothMonitor)
+{
+    return "Running: mic -> " + sinkName + ", " + juce::String(l.sampleRate / 1000.0, 1) + " kHz, buffer "
+           + juce::String(l.bufferSize) + (l.bufferSize != wantedBuffer ? " (requested " + juce::String(wantedBuffer) + ")" : "")
+           + " | computed >= " + juce::String(l.totalMs(), 2) + " ms (excludes aggregate drift-correction latency)"
+           + (l.overBudget() ? " (OVER 10 ms)" : "")
+           + (bluetoothMonitor ? " | Bluetooth monitor adds latency to the monitor path only" : "");
+}
+juce::StringArray outputWarnings(const HeaderBar::Model& m)
+{
+    juce::StringArray out;
+    if (m.listenMode == ListenMode::Auto && !m.autoAvailable) out.add("Auto needs a virtual output like BlackHole - running as On");
+    out.add(sinkWarning(m.devices, m.sinkUid, std::find(m.bluetoothUids.begin(), m.bluetoothUids.end(), m.sinkUid) != m.bluetoothUids.end()));
+    out.removeEmptyStrings();
+    return out;
+}
 std::array<ListenItem, 3> listenItemLabels(ListenMode mode, const juce::String& status, bool autoAvailable)
 {
     std::array<ListenItem, 3> out { { { "Off" }, { "On" }, { "Auto" } } };
