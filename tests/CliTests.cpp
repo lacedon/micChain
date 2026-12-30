@@ -647,10 +647,12 @@ TEST_CASE("cli: output that cannot be written gives 1", "[cli]")
     CHECK(contents(err) == "Could not write the whole output.\n");
 
     auto *full = std::tmpfile(), *problem = std::tmpfile();
+    const auto code = [&]
     {
         const FileSizeLimit limit(10); // a full disk: noticed only when the buffer is written out
-        CHECK(commandMain({ "help" }, full, problem, randomName()) == 1);
-    }
+        return commandMain({ "help" }, full, problem, randomName());
+    }();
+    CHECK(code == 1); // out here, where a failure can be written
     std::fclose(full);
     std::fclose(problem);
 }
