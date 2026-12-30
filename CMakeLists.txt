@@ -51,7 +51,7 @@ juce_add_binary_data(micchain_assets HEADER_NAME MicChainAssets.h NAMESPACE MicC
 
 # The app's identity: Info.plist, code signature, updater and status item. scripts/package.sh checks it independently.
 set(MICCHAIN_BUNDLE_ID com.lacedon.micchain.app)
-add_library(micchain_core STATIC src/core/Placeholder.cpp src/platform/mac/AggregateDevice.mm src/platform/mac/LoginItem.mm src/platform/mac/MicAccess.mm src/platform/mac/StatusItem.mm src/platform/mac/DeviceWatcher.mm src/platform/mac/BlackHoleConsumers.mm src/engine/AutoListen.cpp src/engine/DeviceDecision.cpp src/app/MenuBar.cpp
+add_library(micchain_core STATIC src/core/Placeholder.cpp src/platform/mac/AggregateDevice.mm src/platform/mac/LoginItem.mm src/platform/mac/MicAccess.mm src/platform/mac/HotKey.mm src/platform/mac/StatusItem.mm src/platform/mac/DeviceWatcher.mm src/platform/mac/BlackHoleConsumers.mm src/engine/AutoListen.cpp src/engine/DeviceDecision.cpp src/app/MenuBar.cpp
     src/engine/Engine.cpp src/engine/Latency.cpp src/engine/Routing.cpp src/engine/DeviceSetup.cpp src/engine/Onset.cpp
     src/engine/Meter.cpp src/engine/NodeBase.cpp src/engine/NodeRegistry.cpp src/engine/Chain.cpp src/engine/ChainController.cpp
     src/nodes/GainNode.cpp src/nodes/GateNode.cpp src/nodes/CompressorNode.cpp src/nodes/LimiterNode.cpp src/nodes/EqNode.cpp src/nodes/DeEsserNode.cpp src/nodes/PitchNode.cpp src/nodes/BuiltInNodes.cpp
@@ -63,7 +63,7 @@ target_compile_definitions(micchain_core PUBLIC ${MICCHAIN_JUCE_DEFS} PRIVATE MI
 target_link_libraries(micchain_core PUBLIC
     juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_gui_extra juce::juce_cryptography
     PRIVATE micchain_assets juce::juce_recommended_config_flags)
-target_link_libraries(micchain_core PUBLIC "-framework CoreAudio" "-framework CoreFoundation" "-framework ServiceManagement" "-framework AppKit" "-framework CoreAudioKit" "-framework AVFoundation")
+target_link_libraries(micchain_core PUBLIC "-framework CoreAudio" "-framework CoreFoundation" "-framework ServiceManagement" "-framework AppKit" "-framework CoreAudioKit" "-framework AVFoundation" "-framework Carbon")
 
 juce_add_gui_app(MicChain
     PRODUCT_NAME "MicChain"
@@ -111,7 +111,7 @@ target_link_options(micchain_scanner PRIVATE "LINKER:-no_exported_symbols")
 enable_testing()
 add_executable(micchain_tests tests/SmokeTests.cpp tests/AggregateDeviceTests.cpp
     tests/LatencyTests.cpp tests/RoutingTests.cpp tests/EngineTests.cpp tests/OnsetTests.cpp tests/NodeTests.cpp
-    tests/AllocHook.cpp tests/ChainTests.cpp tests/RtSafetyTests.cpp tests/ChainSwapTests.cpp tests/GainNodeTests.cpp tests/GateNodeTests.cpp tests/CompressorNodeTests.cpp tests/LimiterNodeTests.cpp tests/EqNodeTests.cpp tests/DeEsserNodeTests.cpp tests/PitchNodeTests.cpp tests/DefaultChainTests.cpp tests/ChainControllerTests.cpp tests/NodeCanvasTests.cpp tests/InspectorTests.cpp tests/PersistenceTests.cpp tests/MenuBarTests.cpp tests/DeviceDecisionTests.cpp tests/DeviceWatcherTests.cpp tests/AutoListenTests.cpp tests/BlackHoleConsumersTests.cpp tests/PluginScannerTests.cpp tests/PluginNodeTests.cpp tests/PluginLoadGuardTests.cpp tests/PluginUiTests.cpp tests/HeaderBarTests.cpp tests/LookAndFeelTests.cpp tests/ThemePaletteTests.cpp tests/SettingsStoreTests.cpp tests/ThemedUiTests.cpp tests/AppMenuTests.cpp tests/AddChainTests.cpp tests/MainWindowTests.cpp src/app/MainWindow.cpp tests/SnapshotTests.cpp tests/UpdateLogicTests.cpp tests/UpdatePackageTests.cpp tests/UpdaterTests.cpp tests/Main.cpp)
+    tests/AllocHook.cpp tests/ChainTests.cpp tests/RtSafetyTests.cpp tests/ChainSwapTests.cpp tests/GainNodeTests.cpp tests/GateNodeTests.cpp tests/CompressorNodeTests.cpp tests/LimiterNodeTests.cpp tests/EqNodeTests.cpp tests/DeEsserNodeTests.cpp tests/PitchNodeTests.cpp tests/DefaultChainTests.cpp tests/ChainControllerTests.cpp tests/NodeCanvasTests.cpp tests/InspectorTests.cpp tests/PersistenceTests.cpp tests/MenuBarTests.cpp tests/DeviceDecisionTests.cpp tests/DeviceWatcherTests.cpp tests/AutoListenTests.cpp tests/BlackHoleConsumersTests.cpp tests/PluginScannerTests.cpp tests/PluginNodeTests.cpp tests/PluginLoadGuardTests.cpp tests/PluginUiTests.cpp tests/HeaderBarTests.cpp tests/LookAndFeelTests.cpp tests/ThemePaletteTests.cpp tests/SettingsStoreTests.cpp tests/HotKeyTests.cpp tests/ThemedUiTests.cpp tests/AppMenuTests.cpp tests/AddChainTests.cpp tests/MainWindowTests.cpp src/app/MainWindow.cpp tests/SnapshotTests.cpp tests/UpdateLogicTests.cpp tests/UpdatePackageTests.cpp tests/UpdaterTests.cpp tests/Main.cpp)
 target_link_libraries(micchain_tests PRIVATE micchain_core Catch2::Catch2)
 add_dependencies(micchain_tests micchain_scanner)
 target_compile_definitions(micchain_tests PRIVATE MICCHAIN_SCANNER_PATH="$<TARGET_FILE:micchain_scanner>")
