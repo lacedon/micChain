@@ -8,6 +8,7 @@
 #include "platform/mac/DeviceWatcher.h"
 #include "platform/mac/BlackHoleConsumers.h"
 #include "engine/AutoListen.h"
+#include <cstdlib>
 #include <unistd.h>
 #include "engine/DeviceDecision.h"
 #include "engine/DeviceSetup.h"
@@ -62,6 +63,7 @@ public:
     }
     void shutdown() override
     {
+        if (window == nullptr) std::_Exit(getApplicationReturnValue()); // a second quit from a plugin's event loop: all is saved, and JUCE would delete this object twice
         stopTimer();
         hotKey.reset(); // first: a press must not reach a window or status item that is being torn down
         tray.reset(); // before the window: its menu uses it, and a plugin closing below can run a message loop
