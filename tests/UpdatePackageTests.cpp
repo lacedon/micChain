@@ -87,6 +87,23 @@ TEST_CASE("package: a bundle changed after signing is refused", "[update]")
     CHECK(verifyApp(app, bundleId, "0.2.0", hostArch()).containsIgnoreCase("signature"));
 }
 
+TEST_CASE("package: a tool passes only if it ends normally with exit code 0", "[update]")
+{
+    CHECK(runTool({ "/usr/bin/true" }));
+    CHECK_FALSE(runTool({ "/usr/bin/false" }));
+    CHECK_FALSE(runTool({ "/bin/sh", "-c", "exit 10" }));
+    CHECK_FALSE(runTool({ "/no/such/tool" }));
+    for (const char* name : { "KILL", "SEGV", "TERM" })
+    {
+        INFO(name);
+        CHECK_FALSE(runTool({ "/bin/sh", "-c", juce::String("kill -") + name + " $$" }));
+    }
+    TempDir t;
+    const auto odd = t / "a  \"$HOME\" `id` ';*\\b"; // the path must reach the tool unchanged
+    CHECK(runTool({ "/usr/bin/touch", odd.getFullPathName() }));
+    CHECK(odd.existsAsFile());
+}
+
 TEST_CASE("package: says why an app cannot replace itself", "[update]")
 {
     TempDir t;

@@ -7,14 +7,6 @@ namespace micchain::update
 {
 namespace
 {
-bool runTool(const juce::StringArray& args)
-{
-    juce::ChildProcess p;
-    if (!p.start(args)) return false;
-    p.readAllProcessOutput();
-    return p.waitForProcessToFinish(120000) && p.getExitCode() == 0;
-}
-
 // $1 pid to wait for, $2 new app, $3 app to replace, $4 opener. The new copy is made next to the target first, so the swap is two renames.
 const char* const installScript = R"sh(
 i=0
@@ -30,6 +22,17 @@ fi
 rm -rf "$staging"
 "$4" -n "$3"
 )sh";
+}
+
+bool runTool(const juce::StringArray& args)
+{
+    juce::ChildProcess p;
+    // Success is not 0: JUCE also reports 0 for a child that died from a signal. The shell reports that as a failure.
+    juce::StringArray wrapped { "/bin/sh", "-c", "\"$@\" && exit 10; exit 1", "sh" };
+    wrapped.addArray(args);
+    if (!p.start(wrapped)) return false;
+    p.readAllProcessOutput();
+    return p.waitForProcessToFinish(120000) && p.getExitCode() == 10;
 }
 
 juce::String download(const juce::String& address, const juce::File& dest, const Progress& progress)
