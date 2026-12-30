@@ -790,13 +790,30 @@ TEST_CASE("preset link: a redirect with a small compressed body is followed", "[
     CHECK(got.name == "Voice");
 }
 
+// The system opens only 6 connections to one server at a time, for the whole app: a cancel has to give its one back.
+TEST_CASE("preset link: cancelled links to a server that never answers do not hold up the next one", "[preset]")
+{
+    Server server([](const juce::String& path) { return path == "/hang" ? juce::String() : ok(file()); });
+    PresetLink link(local(60000));
+    auto seen = [&] { const juce::ScopedLock lock(server.seen); return server.paths.size(); };
+    for (int i = 1; i <= 12; ++i)
+    {
+        link.load(server.url("/hang"), [](ImportedPreset) {});
+        const auto end = juce::Time::getMillisecondCounter() + 5000;
+        while (seen() < i && juce::Time::getMillisecondCounter() < end) juce::MessageManager::getInstance()->runDispatchLoopUntil(5);
+        REQUIRE(seen() == i); // it holds a connection
+        link.cancel();
+    }
+    CHECK(loaded(link, server.url("/a.json")).name == "Voice");
+}
+
 // Parsing cannot be interrupted, so cancel() and a second link must not wait for it.
 TEST_CASE("preset link: cancel and a second link return at once at any stage, and nothing arrives after", "[preset]")
 {
     const auto large = presetToJson("Large", rootOf({ pluginNode(desc("A", "Maker"), juce::MemoryBlock(30 * 1024 * 1024, true).toBase64Encoding()) }));
     const auto largeAnswer = ok(large), smallAnswer = ok(file()); // made once: megabytes per connection are slow in some builds
     Server server([&](const juce::String& path) { return path == "/large" ? largeAnswer : smallAnswer; });
-    PresetLink link({ 60000, 60000, 3, true }); // the connections before are still being served
+    PresetLink link(local(60000));
     juce::uint32 slowest = 0;
     auto timed = [&](const std::function<void()>& call)
     {
