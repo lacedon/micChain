@@ -9,6 +9,8 @@ namespace micchain
 juce::ValueTree toValueTree(const ChainController&);
 // Returns false if the tree is not a valid MicChain v1 tree (controller untouched). Otherwise loads via loadEntries (one rebuild).
 bool restore(ChainController&, const juce::ValueTree&, juce::StringArray& warnings);
+// Names from a file, made safe to show in a message (quoted, short, one line, printable ASCII, at most 10).
+juce::String shownList(const juce::StringArray& names);
 // The type ids restore() leaves out, made safe to show in a message (short, one line, at most 10); empty if none.
 // Not for replaced values: those lose nothing usable.
 juce::String unknownNodes(const ChainController&, const juce::ValueTree&);

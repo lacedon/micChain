@@ -67,16 +67,22 @@ juce::String shown(const juce::String& id)
 }
 }
 
-juce::String unknownNodes(const ChainController& c, const juce::ValueTree& t)
+juce::String shownList(const juce::StringArray& ids)
 {
-    juce::StringArray ids, names; // duplicates go by the id itself: different ids can look the same once shortened
-    for (auto node : t.getChildWithName("Chain"))
-        if (const auto id = node["typeId"].toString(); !c.isKnownType(id)) ids.addIfNotAlreadyThere(id);
+    juce::StringArray names;
     for (auto& id : ids) names.add(shown(id));
     const int more = names.size() - 10;
     if (more <= 0) return names.joinIntoString(", ");
     names.removeRange(10, more);
     return names.joinIntoString(", ") + " and " + juce::String(more) + " more";
+}
+
+juce::String unknownNodes(const ChainController& c, const juce::ValueTree& t)
+{
+    juce::StringArray ids; // duplicates go by the id itself: different ids can look the same once shortened
+    for (auto node : t.getChildWithName("Chain"))
+        if (const auto id = node["typeId"].toString(); !c.isKnownType(id)) ids.addIfNotAlreadyThere(id);
+    return shownList(ids);
 }
 
 float savedMonitorGainDb(const juce::ValueTree& root)

@@ -43,10 +43,15 @@ juce::ValueTree read(const juce::File& f)
     const auto xml = juce::parseXML(f);
     if (xml == nullptr) return {};
     const auto tree = juce::ValueTree::fromXml(*xml);
-    for (auto node : tree.getChildWithName("Chain"))
-        if (const auto plugin = node.getChildWithName("Plugin"); plugin.isValid() && isDamaged(plugin)) return {};
-    return tree;
+    return hasDamagedPlugin(tree) ? juce::ValueTree() : tree;
 }
+}
+
+bool hasDamagedPlugin(const juce::ValueTree& root)
+{
+    for (auto node : root.getChildWithName("Chain"))
+        if (const auto plugin = node.getChildWithName("Plugin"); plugin.isValid() && isDamaged(plugin)) return true;
+    return false;
 }
 
 bool isCut(const juce::String& xml) { return xml.lastIndexOfChar('>') < xml.lastIndexOfChar('<'); }
@@ -56,7 +61,8 @@ bool writeWhole(const juce::File& f, const void* data, size_t size)
 {
     if (!f.getParentDirectory().createDirectory()) return false;
     // Not juce::TemporaryFile: its destructor sleeps between retries when the temp file cannot be deleted.
-    const auto tmp = f.getSiblingFile(f.getFileName() + ".tmp"); // not *.xml, so never listed
+    // Not getSiblingFile(), which takes a name that starts with '~' for a home folder.
+    const juce::File tmp(f.getFullPathName() + ".tmp"); // not *.xml, so never listed
     std::error_code ec;
     std::filesystem::remove(toPath(tmp), ec); // a crash may have left one, and the stream appends
     if (ec) return false;
@@ -102,7 +108,9 @@ juce::String PresetStore::sanitizeName(const juce::String& name)
     auto n = name.trim();
     juce::String safe;
     for (auto c : n) safe << (c < 32 || c == 127 || juce::String("/\\:*?\"<>|").containsChar(c) ? (juce::juce_wchar) '_' : c);
-    return safe.isEmpty() || safe.startsWithChar('.') || safe.getNumBytesAsUTF8() > 200 ? juce::String() : safe;
+    // '~': juce::File takes such a child name for a home folder, not for a file in the folder
+    const bool usable = safe.isNotEmpty() && !safe.startsWithChar('.') && !safe.startsWithChar('~') && safe.getNumBytesAsUTF8() <= 200;
+    return usable ? safe : juce::String();
 }
 static juce::File presetFile(const PresetStore& s, const juce::String& name)
 {

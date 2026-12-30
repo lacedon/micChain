@@ -340,6 +340,8 @@ TEST_CASE("store: sanitize keeps Unicode, is deterministic, rejects leading dot 
     CHECK(PresetStore::sanitizeName("a?b") == PresetStore::sanitizeName("a?b"));
     CHECK(PresetStore::sanitizeName("x\"<>|\\:y") == "x______y");
     CHECK(PresetStore::sanitizeName(".hidden").isEmpty());
+    CHECK(PresetStore::sanitizeName("~root").isEmpty()); // juce::File would take it for a home folder
+    CHECK(PresetStore::sanitizeName("a~b") == "a~b");
     CHECK(PresetStore::sanitizeName(juce::String::repeatedString("a", 201)).isEmpty());
     CHECK(PresetStore::sanitizeName(juce::String::repeatedString("a", 200)).isNotEmpty());
     CHECK(PresetStore::sanitizeName(juce::String::repeatedString(juce::CharPointer_UTF8("声"), 70)).isEmpty()); // 210 bytes
