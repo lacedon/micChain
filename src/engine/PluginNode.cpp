@@ -38,9 +38,12 @@ bool PluginNode::configureLayout()
     if (instance->getBusCount(true) < 1 || instance->getBusCount(false) < 1) return false;
     const bool defaultStereo = instance->getMainBusNumInputChannels() == 2 && instance->getMainBusNumOutputChannels() == 2;
     // Other buses off; only if the plugin refuses that in both layouts (every Audio Unit does), keep them and feed them silence.
+    // Not for Audio Unit mixers, splitters and mergers: they stay refused (a mixer starts silent).
+    const bool mayKeep = desc.pluginFormatName != "AudioUnit" || desc.category == "Effect";
     for (bool keepOthers : { false, true })
         for (bool wantStereo : { defaultStereo, !defaultStereo })
         {
+            if (keepOthers && !mayKeep) return false;
             auto l = instance->getBusesLayout();
             const auto cs = wantStereo ? CS::stereo() : CS::mono();
             l.inputBuses.set(0, cs); l.outputBuses.set(0, cs);

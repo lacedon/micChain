@@ -267,15 +267,51 @@ TEST_CASE("PluginNode: only the main output of a plugin with a second output is 
     }
 }
 
-TEST_CASE("PluginNode: a sidechain that can be switched off is switched off", "[plugin][node]")
+TEST_CASE("PluginNode: extra buses that can be switched off are switched off", "[plugin][node]")
 {
     for (bool stereo : { false, true })
     {
-        auto f = std::make_unique<Fake>(stereo, juce::AudioChannelSet(), 2); auto* fp = f.get();
+        auto f = std::make_unique<Fake>(stereo, juce::AudioChannelSet(), 2, true); auto* fp = f.get();
         PluginNode n(std::move(f), juce::PluginDescription());
         n.setPlayConfigDetails(1, 1, kSr, kBlock); n.prepareToPlay(kSr, kBlock);
         std::vector<float> x(kBlock, 0.25f); run(n, x);
         CHECK(fp->channelsSeen == (stereo ? 2 : 1));
+        CHECK(fp->getTotalNumOutputChannels() == (stereo ? 2 : 1));
+    }
+}
+
+TEST_CASE("PluginNode: an Audio Unit that is not an effect keeps being refused if it cannot switch buses off", "[plugin][node]")
+{
+    auto configures = [](const char* format, const char* category, bool refuses)
+    {
+        auto f = std::make_unique<Fake>(true, juce::AudioChannelSet(), 2); f->refusesBusOff = refuses;
+        juce::PluginDescription d; d.pluginFormatName = format; d.category = category;
+        PluginNode n(std::move(f), d);
+        return n.configureLayout();
+    };
+    CHECK(configures("AudioUnit", "Effect", true));
+    CHECK(configures("VST3", "Fx|Dynamics", true));
+    CHECK_FALSE(configures("AudioUnit", "Mixer", true));
+    CHECK_FALSE(configures("AudioUnit", "", true)); // format converters: splitters, mergers
+    CHECK(configures("AudioUnit", "Mixer", false)); // as before
+}
+
+TEST_CASE("PluginNode: a layout that no longer fits at prepare time passes audio through", "[plugin][node]")
+{
+    // {bus to change after negotiation, its new channel count, still processed}
+    for (auto [bus, channels, processed] : { std::tuple { 0, 1, false }, std::tuple { 1, 29, true }, std::tuple { 1, 30, false } })
+    {
+        auto f = std::make_unique<Fake>(true, juce::AudioChannelSet(), 2); auto* fp = f.get(); fp->refusesBusOff = true;
+        PluginNode n(std::move(f), juce::PluginDescription());
+        REQUIRE(n.configureLayout());
+        auto l = fp->getBusesLayout();
+        l.inputBuses.set(bus, juce::AudioChannelSet::canonicalChannelSet(channels));
+        if (bus == 0) { l.outputBuses.set(0, l.inputBuses[0]); fp->stereoOnly = false; }
+        REQUIRE(fp->setBusesLayout(l));
+        n.setPlayConfigDetails(1, 1, kSr, kBlock); n.prepareToPlay(kSr, kBlock);
+        std::vector<float> x(kBlock, 0.25f); run(n, x);
+        INFO("bus " << bus << ", " << channels << " channels");
+        CHECK(x[0] == Catch::Approx(processed ? 0.5f : 0.25f));
     }
 }
 
