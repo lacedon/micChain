@@ -25,6 +25,10 @@ public:
     // the chain keeps processing so switching back is instant and node bypass flags are untouched.
     void setRawCompare(bool on) { rawCompare.store(on); }
     bool isRawCompare() const { return rawCompare.load(); }
+    // Mute, any thread, RT-safe. true: every output carries digital silence (~10 ms linear ramp); the chain keeps processing.
+    // Already on when audio (re)starts: silent from the first sample.
+    void setMuted(bool on) { muted.store(on); }
+    bool isMuted() const { return muted.load(); }
     // Message thread. Remembers sr/maxBlock (also called by audioDeviceAboutToStart for a real device; defaults 48000/512).
     // Re-prepares the current chain; call while the device is stopped.
     void prepare(double sampleRate, int maxBlock);
@@ -76,6 +80,9 @@ private:
     std::array<std::atomic<int>, maxOut> outCh {};
     std::atomic<bool> rawCompare { false };
     float rawMix = 0.f, rawStep = 1.f / 480.f; // audio thread: 0 = processed, 1 = raw
+    std::atomic<bool> muted { false };
+    // audio thread: 0 = silent, 1 = through; negative = nothing played since prepare(), so take the target at once
+    float muteGain = -1.f;
     std::atomic<long long> count { 0 };
     Meter inMeter, outMeter; // updated on the audio thread (atomics only)
 

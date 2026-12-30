@@ -41,6 +41,7 @@ void Engine::prepare(double sampleRate, int block)
     rawStep = 1.f / (float) std::max(1, (int) std::lround(0.01 * sr));
     monSmooth.reset(sr, 0.02);
     monSmooth.setCurrentAndTargetValue(monGain.load());
+    muteGain = -1.f; // read `muted` at the first block: it may still change until then
     const GarbageHold hold(*this); // a node's prepareToPlay() may run a message loop that replaces and collects its chain
     for (Chain* c : { current, fading, pending.load() })
         if (c != nullptr) prepareChain(*c);
@@ -158,6 +159,15 @@ void Engine::audioDeviceIOCallbackWithContext(const float* const* in, int numIn,
             {
                 rawMix = rawMix < rawTarget ? std::min(rawTarget, rawMix + rawStep) : std::max(rawTarget, rawMix - rawStep);
                 work[(size_t) i] += (in[ic][start + i] - work[(size_t) i]) * rawMix;
+            }
+        // Mute comes last, so it covers the raw mic too, and every output below.
+        const float muteTarget = muted.load() ? 0.f : 1.f;
+        if (muteGain < 0.f) muteGain = muteTarget;
+        if (muteGain != 1.f || muteTarget != 1.f)
+            for (int i = 0; i < len; ++i)
+            {
+                muteGain = muteGain < muteTarget ? std::min(muteTarget, muteGain + rawStep) : std::max(muteTarget, muteGain - rawStep);
+                work[(size_t) i] = muteGain > 0.f ? work[(size_t) i] * muteGain : 0.f; // exact zeros, also for NaN/inf
             }
         outMeter.update(work.data(), len);
         for (int i = 0; i < n; ++i)

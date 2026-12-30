@@ -5,6 +5,7 @@
 #include <limits>
 #include <cmath>
 #include <cstring>
+#include <atomic>
 #include <thread>
 #include <chrono>
 #include <CoreAudio/CoreAudio.h>
@@ -272,4 +273,119 @@ TEST_CASE("engine: monitor gain can never exceed unity, and an invalid gain mute
     CHECK(r.b.out[2][N - 1] == Catch::Approx(gain > 0.f ? 1.f : 0.f));
     r.e.setMonitorGain(0.5f); r.blocks(80); // the ramp is not stuck
     CHECK(r.b.out[2][N - 1] == Catch::Approx(0.5f));
+}
+
+namespace
+{
+// Appends `blocks` blocks of sink channel 0.
+std::vector<float> sinkOver(MonRig& r, int blocks)
+{
+    std::vector<float> y;
+    for (int b = 0; b < blocks; ++b) { r.b.run(r.e); y.insert(y.end(), r.b.out[0].begin(), r.b.out[0].end()); }
+    return y;
+}
+}
+
+TEST_CASE("engine: mute silences sink and monitor with exact zeros, unmute restores (#20)")
+{
+    MonRig r; r.e.setMonitorGain(1.f); r.blocks(40);
+    CHECK_FALSE(r.e.isMuted());
+    r.e.setMuted(true);
+    CHECK(r.e.isMuted());
+    r.blocks(12);
+    for (auto& o : r.b.out) for (float s : o) REQUIRE(s == 0.f);
+    CHECK(r.e.outputMeter().peak.load() == 0.f);
+    CHECK(r.e.inputMeter().peak.load() > 0.f);
+    r.e.setMuted(false);
+    r.blocks(12);
+    for (auto& o : r.b.out) CHECK(o[N - 1] == Catch::Approx(1.f));
+}
+
+TEST_CASE("engine: mute and unmute ramp over ~10 ms without a jump (#20)")
+{
+    MonRig r; r.blocks(12);
+    for (const bool on : { true, false })
+    {
+        CAPTURE(on);
+        const float start = r.b.out[0][N - 1];
+        r.e.setMuted(on);
+        const auto y = sinkOver(r, 10);
+        float maxStep = 0.f, prev = start;
+        for (float s : y) { maxStep = std::max(maxStep, std::abs(s - prev)); prev = s; }
+        CHECK(maxStep > 0.f);
+        CHECK(maxStep < 1.f / 400.f); // 1.0 swing over ~480 samples
+        CHECK(std::abs(y[240] - 0.5f) < 0.05f); // half way after 5 ms
+        CHECK(y.back() == (on ? 0.f : 1.f));
+    }
+}
+
+TEST_CASE("engine: muted when audio starts -> exact zeros from the first sample (#20)")
+{
+    Bufs b(1, 4); std::fill(b.in[0].begin(), b.in[0].end(), 0.5f);
+    Engine e; e.setRouting(0, { 0, 1 }, { 2, 3 }); e.setMonitorGain(1.f);
+    const auto allZero = [&b] { for (auto& o : b.out) for (float s : o) if (s != 0.f) return false; return true; };
+
+    SECTION("muted before the device starts") { e.setMuted(true); e.prepare(48000.0, N); }
+    SECTION("muted after the device was prepared, before its first block") { e.prepare(48000.0, N); e.setMuted(true); }
+    SECTION("muted while audio is stopped, then restarted")
+    {
+        e.prepare(48000.0, N); b.run(e);
+        CHECK_FALSE(allZero());
+        e.audioDeviceStopped(); e.setMuted(true); e.prepare(96000.0, N);
+    }
+    SECTION("restarted while the mute ramp is running")
+    {
+        e.prepare(48000.0, N); b.run(e);
+        e.setMuted(true); b.run(e); // 64 of ~480 samples
+        CHECK_FALSE(allZero());
+        e.audioDeviceStopped(); e.prepare(48000.0, N);
+    }
+    b.run(e);
+    CHECK(allZero());
+}
+
+TEST_CASE("engine: unmuting while audio is stopped starts at full level (#20)")
+{
+    Bufs b(1, 2); std::fill(b.in[0].begin(), b.in[0].end(), 0.5f);
+    Engine e; e.setRouting(0, { 0, 1 });
+    e.setMuted(true); e.prepare(48000.0, N); b.run(e);
+    e.audioDeviceStopped(); e.setMuted(false); e.prepare(48000.0, N); b.run(e);
+    CHECK(b.out[0] == b.in[0]);
+}
+
+TEST_CASE("engine: mute wins over raw compare and an invalid sample (#20)")
+{
+    MonRig r; r.e.setMonitorGain(1.f); r.blocks(12);
+    r.e.setRawCompare(true);
+    r.e.setMuted(true);
+    r.blocks(12);
+    r.b.in[0][7] = std::numeric_limits<float>::quiet_NaN();
+    r.b.in[0][9] = std::numeric_limits<float>::infinity();
+    r.blocks(1);
+    for (auto& o : r.b.out) for (float s : o) REQUIRE(s == 0.f);
+}
+
+TEST_CASE("engine: toggling mute makes no allocations (#20)")
+{
+    MonRig r; r.e.setMonitorGain(1.f); r.blocks(12);
+    allochook::NoAlloc g;
+    for (int i = 0; i < 6; ++i) { r.e.setMuted(i % 2 == 0); r.blocks(12); }
+    CHECK(g.count() == 0);
+}
+
+TEST_CASE("engine: mute can be toggled from another thread while audio runs (#20)")
+{
+    MonRig r; r.e.setMonitorGain(1.f); r.blocks(12);
+    std::atomic<bool> stop { false };
+    std::thread ui([&] { for (bool on = true; !stop.load(); on = !on) r.e.setMuted(on); });
+    juce::AudioIODeviceCallbackContext ctx;
+    float lowest = 1.f, highest = 0.f;
+    for (int b = 0; b < 2000; ++b)
+    {
+        r.e.audioDeviceIOCallbackWithContext(r.b.inP.data(), (int) r.b.inP.size(), r.b.outP.data(), (int) r.b.outP.size(), N, ctx);
+        for (float s : r.b.out[0]) { lowest = std::min(lowest, s); highest = std::max(highest, s); }
+    }
+    stop = true; ui.join();
+    CHECK(lowest >= 0.f);  // between silence and the processed level, never outside
+    CHECK(highest <= 1.f);
 }
