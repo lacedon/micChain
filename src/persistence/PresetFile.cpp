@@ -1,24 +1,27 @@
 #include "PresetFile.h"
 #include <algorithm>
 #include "PresetStore.h"
+#include "platform/mac/Text.h"
 
 namespace micchain
 {
 namespace
 {
-constexpr int maxNodes = 100, maxDepth = 32;
+constexpr int maxNodes = 100, maxDepth = 32, maxProperties = 100;
+constexpr size_t maxText = 16 * 1024, maxAllText = 1024 * 1024; // one name or value, and all of them together
 // JUCE's JSON reader takes quadratic time in the entries of one object; every entry needs a comma. 100 EQ nodes have about 12000.
 constexpr auto maxCommas = 50000;
 const juce::String formatName = "MicChain preset";
 const juce::String systemPlugins = "/Library/Audio/Plug-Ins/";
 
 juce::String homeDir() { return juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName(); }
-// What the file says about where a plugin is: never a folder of the sender's own.
+// What the file says about where a plugin is: an Audio Unit identifier, a place in a standard plug-in folder, or else only
+// the file's name. Never a folder of the sender's own, however a system writes it.
 juce::String exportedPath(const juce::String& file)
 {
-    if (!file.startsWithChar('/') || file.startsWith(systemPlugins)) return file; // also: Audio Unit identifiers
+    if (file.startsWith("AudioUnit:") || file.startsWith(systemPlugins) || file.startsWith("~" + systemPlugins)) return file;
     if (file.startsWith(homeDir() + systemPlugins)) return "~" + file.substring(homeDir().length());
-    return file.fromLastOccurrenceOf("/", false, false);
+    return file.replaceCharacter('\\', '/').trimCharactersAtEnd("/").fromLastOccurrenceOf("/", false, false);
 }
 bool isPlugin(const juce::ValueTree& node) { return node["typeId"].toString().startsWith("plugin:"); }
 // Not a cut one, which JUCE would parse: writing it out again would hide the damage.
@@ -100,14 +103,59 @@ bool isNode(const juce::ValueTree& node)
     return !isPlugin(node) || !child.isValid() || child.hasType("Plugin") || (child.hasType("Placeholder") && child.getNumProperties() == 0);
 }
 
+// What a plugin's state is made of, as juce::MemoryBlock::toBase64Encoding() writes it: nothing that XML would escape.
+bool isBase64(const juce::String& text)
+{
+    const auto* chars = text.toRawUTF8();
+    return chars[std::strspn(chars, ".+ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")] == 0;
+}
+
+// Why one name or value is too much; nullptr if it is not. Adds it to `total`.
+const char* excess(const juce::String& text, size_t& total)
+{
+    const auto size = text.getNumBytesAsUTF8();
+    if (size > maxText) return "It has a name or a value longer than 16 KB.";
+    if ((total += size) > maxAllText) return "It has more than 1 MB of text besides plugin settings.";
+    if (text.contains("<!")) return "It has \"<!\" in a name or a value."; // how a description declares entities
+    return nullptr;
+}
+// JUCE's XML code takes quadratic time in the escaped characters of one text, in the attributes of one element and in the
+// entities of a description, and the app saves, draws and autosaves what a preset holds. So `v`, a tree as toVar() writes it,
+// is checked before anything is made of it. Only a plugin's state may be long: base64 has nothing to escape.
+const char* excessIn(const juce::var& v, size_t& total)
+{
+    const auto type = v["type"].toString();
+    if (auto* why = excess(type, total)) return why;
+    if (auto* properties = v["properties"].getDynamicObject())
+    {
+        if (properties->getProperties().size() > maxProperties) return "It has more than 100 values on one node or setting.";
+        for (auto& p : properties->getProperties())
+        {
+            const auto name = p.name.toString(), value = p.value.toString();
+            if (auto* why = excess(name, total)) return why;
+            if (type == "Plugin" && name == "state" && isBase64(value)) continue;
+            if (auto* why = excess(value, total)) return why;
+        }
+    }
+    const auto children = v["children"];
+    if (auto* all = children.getArray())
+        for (auto& child : *all)
+            if (auto* why = excessIn(child, total)) return why;
+    return nullptr;
+}
+
 juce::String shortName(const juce::var& v)
 {
     if (!v.isString()) return {};
     juce::String name;
-    for (auto p = v.toString().getCharPointer(); !p.isEmpty() && name.length() < 200;)
+    int length = 0; // counted here: the text can be millions of characters that are left out
+    for (auto p = v.toString().getCharPointer(); !p.isEmpty() && length < 200;)
     {
-        const auto c = p.getAndAdvance();
-        name << (c < 32 || c == 127 ? (juce::juce_wchar) ' ' : c);
+        auto c = p.getAndAdvance();
+        if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+        else if (mac::isInvisible(c)) continue; // it could make two names look the same
+        name << c;
+        ++length;
     }
     while (name.getNumBytesAsUTF8() > 200) name = name.dropLastCharacters(1); // the longest name that can be saved
     return name.trim();
@@ -165,6 +213,8 @@ ImportedPreset presetFromJson(const juce::MemoryBlock& bytes)
     if ((double) version > 1) return refused("It was saved by a newer version of MicChain.");
     if ((double) version != 1) return refused(notPreset);
 
+    size_t total = 0;
+    if (const auto* why = excessIn(v["chain"], total)) return refused(why);
     const auto chain = toTree(v["chain"]);
     if (!chain.hasType("Chain")) return refused(damaged);
     if (chain.getNumChildren() > maxNodes) return refused("It has more than 100 nodes.");
@@ -174,24 +224,32 @@ ImportedPreset presetFromJson(const juce::MemoryBlock& bytes)
     root.setProperty("version", "1", nullptr);
     root.addChild(chain, -1, nullptr);
     if (hasDamagedPlugin(root)) return refused(damaged);
-    // presets/<name>.xml must read back as this tree, e.g. XML takes a "base64:" attribute for binary data
-    const auto written = juce::parseXML(root.createXml()->toString());
-    if (written == nullptr || !juce::ValueTree::fromXml(*written).isEquivalentTo(root)) return refused(damaged);
+    // presets/<name>.xml must read back as this tree, e.g. XML takes a "base64:" attribute for binary data. The base64 states
+    // are left out: they always do, and they are what can be large (quitting waits for a link that is being parsed).
+    auto checked = root.createCopy();
+    for (auto node : checked.getChildWithName("Chain"))
+        if (auto plugin = node.getChildWithName("Plugin"); isBase64(plugin["state"].toString())) plugin.removeProperty("state", nullptr);
+    const auto written = juce::parseXML(checked.createXml()->toString());
+    if (written == nullptr || !juce::ValueTree::fromXml(*written).isEquivalentTo(checked)) return refused(damaged);
     return { shortName(v["name"]), {}, root };
 }
 
-ImportedPreset readPreset(juce::InputStream& in)
+ImportedPreset readPreset(juce::InputStream& in, const std::function<bool()>& cancelled)
 {
     // Not readIntoMemoryBlock(): it stops at the length the server announced, which is not the length of a compressed answer.
-    juce::MemoryOutputStream data;
-    char buffer[65536];
-    while (data.getDataSize() <= maxPresetFileBytes)
+    // All of it is asked for at once: JUCE keeps what has arrived from a server in one block and moves the rest of it on every
+    // read, so with smaller reads a fast server stays ahead and that block grows without limit.
+    juce::MemoryBlock data(maxPresetFileBytes + 1); // only the pages that are written to take memory
+    size_t size = 0;
+    while (size < data.getSize())
     {
-        const int n = in.read(buffer, (int) juce::jmin(sizeof(buffer), maxPresetFileBytes + 1 - data.getDataSize()));
+        const int n = in.read(static_cast<char*>(data.getData()) + size, (int) (data.getSize() - size));
         if (n <= 0) break;
-        data.write(buffer, (size_t) n);
+        size += (size_t) n;
     }
-    return presetFromJson(data.getMemoryBlock());
+    if (cancelled && cancelled()) return refused("Loading it was stopped.");
+    data.setSize(size);
+    return presetFromJson(data);
 }
 
 PresetPlugins matchPlugins(juce::ValueTree& root, const juce::KnownPluginList& known)
@@ -223,19 +281,14 @@ PresetPlugins matchPlugins(juce::ValueTree& root, const juce::KnownPluginList& k
             describe(node, local != nullptr ? *local : saved);
             name = saved.name;
         }
-        else // no settings: the id is all there is, and only the user's own list can make a plugin of it
-        {
-            const auto id = node["typeId"].toString();
-            for (auto& d : types)
-                if ("plugin:" + d.createIdentifierString() == id)
-                {
-                    local = &d;
-                    break;
-                }
-            name = local != nullptr ? local->name : id;
-        }
+        else name = node["typeId"].toString(); // no settings: the id is all there is
+        // What will load, by the rule of makePluginFallback(): the first known plugin with this id. Named as this computer
+        // names it, whatever the file says.
+        const auto id = node["typeId"].toString();
+        const auto* loads = std::find_if(types.begin(), types.end(), [&](auto& d) { return "plugin:" + d.createIdentifierString() == id; });
+        if (loads != types.end()) name = loads->name;
         result.used.addIfNotAlreadyThere(name);
-        if (local == nullptr) result.missing.addIfNotAlreadyThere(name);
+        if (loads == types.end()) result.missing.addIfNotAlreadyThere(name);
     }
     return result;
 }

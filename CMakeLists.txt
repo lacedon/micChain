@@ -55,7 +55,7 @@ add_library(micchain_core STATIC src/core/Placeholder.cpp src/platform/mac/Aggre
     src/engine/Engine.cpp src/engine/Latency.cpp src/engine/Routing.cpp src/engine/DeviceSetup.cpp src/engine/Onset.cpp
     src/engine/Meter.cpp src/engine/NodeBase.cpp src/engine/NodeRegistry.cpp src/engine/Chain.cpp src/engine/ChainController.cpp
     src/nodes/GainNode.cpp src/nodes/GateNode.cpp src/nodes/CompressorNode.cpp src/nodes/LimiterNode.cpp src/nodes/EqNode.cpp src/nodes/DeEsserNode.cpp src/nodes/PitchNode.cpp src/nodes/BuiltInNodes.cpp
-    src/engine/PluginScanner.cpp src/engine/PluginNode.cpp src/engine/PluginLoadGuard.cpp src/engine/PlaceholderNode.cpp src/persistence/ChainSerializer.cpp src/persistence/PresetStore.cpp src/persistence/PresetFile.cpp src/persistence/PresetLink.cpp src/persistence/AutoSaver.cpp src/persistence/SettingsStore.cpp src/app/AppMenu.cpp src/update/UpdateLogic.cpp src/update/UpdatePackage.cpp src/update/Updater.cpp src/platform/mac/BundleOps.mm
+    src/engine/PluginScanner.cpp src/engine/PluginNode.cpp src/engine/PluginLoadGuard.cpp src/engine/PlaceholderNode.cpp src/persistence/ChainSerializer.cpp src/persistence/PresetStore.cpp src/persistence/PresetFile.cpp src/persistence/PresetLink.cpp src/persistence/AutoSaver.cpp src/persistence/SettingsStore.cpp src/app/AppMenu.cpp src/update/UpdateLogic.cpp src/update/UpdatePackage.cpp src/update/Updater.cpp src/platform/mac/BundleOps.mm src/platform/mac/Text.mm
     src/ui/NodeTile.cpp src/ui/NodeCanvas.cpp src/ui/EqCurveEditor.cpp src/ui/Inspector.cpp src/ui/PluginEditorWindow.cpp src/ui/PluginScanJob.cpp src/ui/HeaderBar.cpp
     src/ui/Theme.cpp src/ui/MicChainLookAndFeel.cpp src/ui/AddChainPanel.cpp)
 target_include_directories(micchain_core PUBLIC src)

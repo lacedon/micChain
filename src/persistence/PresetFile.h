@@ -17,7 +17,8 @@ inline constexpr size_t maxPresetFileBytes = 64 * 1024 * 1024;
 // No device settings, and no path outside the standard plug-in folders. A plugin's own state is opaque and copied as it is.
 juce::String presetToJson(const juce::String& name, const juce::ValueTree& root);
 ImportedPreset presetFromJson(const juce::MemoryBlock&);
-ImportedPreset readPreset(juce::InputStream&); // reads no more than one byte over the limit
+// Reads no more than one byte over the limit. Nothing is parsed if `cancelled` says so after the reading.
+ImportedPreset readPreset(juce::InputStream&, const std::function<bool()>& cancelled = {});
 
 struct PresetPlugins { juce::StringArray used, missing; }; // names as they are in the file: shorten before showing them
 // Points every plugin of an imported tree at this computer's copy from `known` (the user's scanned list). Loads nothing.

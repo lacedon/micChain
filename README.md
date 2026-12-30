@@ -86,7 +86,7 @@ The **Presets** menu in the window has:
 - **Export...** saves the chain as it is now to a `.json` file, named after the current preset.
 - **Import from file...** and **Import from link...** read such a file, list its plugins and the missing ones, and save it as a preset under the name you choose. The chain you are using does not change. Select the preset to use it.
 
-A link must start with `https://` and lead straight to the file: the share page of a cloud service is a web page, not the file.
+A link must start with `https://` and lead straight to the file: the share page of a cloud service is a web page, not the file. The server has to send the file uncompressed, which MicChain asks for: a compressed answer can unpack to any size, so it is refused. While a link loads, the menu has **Cancel loading the link** in place of **Import from link...**.
 
 A preset includes the settings of its plugins, which MicChain cannot look into. Import presets only from people you trust, and before you share one, remember that a plugin may keep a licence name or file paths in its settings. MicChain itself puts no devices into the file, and of the place where a plugin is installed only its file name or its place in the standard plug-in folders.
 
@@ -104,7 +104,7 @@ The file is JSON (UTF-8):
 }
 ```
 
-`chain` is the tree that `presets/<name>.xml` holds, with every value as a string; `plugins` is there for the reader, and an import goes by the chain. A file over 64 MB, with more than 100 nodes or with more than 32 objects and arrays inside each other is refused.
+`chain` is the tree that `presets/<name>.xml` holds, with every value as a string; `plugins` is there for the reader, and an import goes by the chain. An import refuses a file that is over 64 MB, has more than 100 nodes or more than 32 objects and arrays inside each other. In `chain` it also refuses more than 100 properties on one tree, a name or value over 16 KB, more than 1 MB of them in all, and `<!` anywhere (a plugin's base64 `state` counts for none of these three). Export says so if the chain is over one of these limits, and writes nothing.
 
 ### Settings
 

@@ -1,5 +1,6 @@
 #include "ChainSerializer.h"
 #include "nodes/ParamUnits.h"
+#include "platform/mac/Text.h"
 #include <utility>
 #include <vector>
 namespace micchain
@@ -54,23 +55,26 @@ namespace
 {
 // The id comes from a file, and JUCE's text layout in the message can take seconds for one very long word (before JUCE 8.0.11
 // some non-ASCII characters froze it). So it is cut short and only printable ASCII is kept (MicChain's own ids are ASCII).
-juce::String shown(const juce::String& id)
+// `anyScript`, for plugin names: other characters too, but none that hide or reorder text.
+juce::String shown(const juce::String& id, bool anyScript)
 {
     juce::String text;
     for (auto p = id.getCharPointer(); !p.isEmpty() && text.length() <= 60;)
     {
-        const auto c = p.getAndAdvance();
-        text << (c >= 32 && c <= 126 ? c : (juce::juce_wchar) '?');
+        auto c = p.getAndAdvance();
+        if (anyScript && (c == '\t' || c == '\n' || c == '\r')) c = ' ';
+        else if (anyScript && mac::isInvisible(c)) continue;
+        text << (anyScript || (c >= 32 && c <= 126) ? c : (juce::juce_wchar) '?');
     }
     if (text.trim().isEmpty()) return "a node without a name";
     return (text.length() > 60 ? text.substring(0, 57) + "..." : text).quoted();
 }
 }
 
-juce::String shownList(const juce::StringArray& ids)
+juce::String shownList(const juce::StringArray& ids, bool anyScript)
 {
     juce::StringArray names;
-    for (auto& id : ids) names.add(shown(id));
+    for (auto& id : ids) names.add(shown(id, anyScript));
     const int more = names.size() - 10;
     if (more <= 0) return names.joinIntoString(", ");
     names.removeRange(10, more);

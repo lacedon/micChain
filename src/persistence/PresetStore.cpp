@@ -61,8 +61,7 @@ bool writeWhole(const juce::File& f, const void* data, size_t size)
 {
     if (!f.getParentDirectory().createDirectory()) return false;
     // Not juce::TemporaryFile: its destructor sleeps between retries when the temp file cannot be deleted.
-    // Not getSiblingFile(), which takes a name that starts with '~' for a home folder.
-    const juce::File tmp(f.getFullPathName() + ".tmp"); // not *.xml, so never listed
+    const auto tmp = f.getSiblingFile(f.getFileName() + ".tmp"); // not *.xml, so never listed
     std::error_code ec;
     std::filesystem::remove(toPath(tmp), ec); // a crash may have left one, and the stream appends
     if (ec) return false;
@@ -81,6 +80,18 @@ bool writeWhole(const juce::File& f, const void* data, size_t size)
     }
     std::filesystem::remove(toPath(tmp), ec);
     return false;
+}
+
+bool writeInto(const juce::File& f, const void* data, size_t size)
+{
+    {
+        juce::FileOutputStream out(f);
+        if (!out.openedOk() || !out.setPosition(0) || out.truncate().failed()) return false;
+        out.write(data, size);
+        out.flush();
+        if (out.getStatus().failed()) return false;
+    }
+    return f.getSize() == (juce::int64) size;
 }
 
 PresetStore::PresetStore(juce::File b) : base(std::move(b)) {}

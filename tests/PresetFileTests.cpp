@@ -1,7 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <optional>
+#include <sys/resource.h>
 #include <sys/socket.h>
+#include <thread>
 #include "ContentFixture.h"
 #include "persistence/PresetFile.h"
 #include "persistence/PresetLink.h"
@@ -107,6 +109,23 @@ TEST_CASE("preset file: plugins are listed once and no home path is exported", "
     CHECK(savedIn(tree, 3).fileOrIdentifier == "C.vst3");
     CHECK(savedIn(tree, 4).fileOrIdentifier == system.fileOrIdentifier);
     CHECK(savedIn(tree, 5).fileOrIdentifier == unit.fileOrIdentifier);
+}
+
+// Only an Audio Unit identifier or a place in a standard plug-in folder leaves as it is, else the file's name: on any system.
+TEST_CASE("preset file: no other kind of path is exported", "[preset]")
+{
+    for (auto* path : { "C:\\Users\\bob\\Plugins\\X.vst3", "file:///Users/bob/X.vst3", "bob/X.vst3", "~bob/Library/Audio/Plug-Ins/X.vst3",
+                        "\\\\server\\bob\\X.vst3", "/Users/bob/VST3/X.vst3/" })
+    {
+        CAPTURE(path);
+        auto d = desc("A", "Maker");
+        d.fileOrIdentifier = path;
+        const auto json = presetToJson("Voice", rootOf({ pluginNode(d) }));
+        CHECK_FALSE(json.containsIgnoreCase("bob"));
+        const auto back = parse(json);
+        REQUIRE(back.error == "");
+        CHECK(savedIn(back.tree, 0).fileOrIdentifier == "X.vst3");
+    }
 }
 
 TEST_CASE("preset file: root properties other than the version are neither exported nor imported", "[preset]")
@@ -300,6 +319,196 @@ TEST_CASE("preset file: a plugin without saved settings is named by its id", "[p
     CHECK(got.missing == got.used);
 }
 
+// ---- limits on what the trees hold ---------------------------------------------------------------------------------------------
+
+namespace
+{
+juce::String escaped(const juce::String& text) { return juce::JSON::toString(juce::var(text), true); }
+// A built-in node whose state tree has these properties.
+juce::String stateNode(const juce::String& properties)
+{
+    return R"({"type": "Node", "properties": {"typeId": "gate"}, "children": [{"type": "State", "properties": {)" + properties + "}}]}";
+}
+juce::String values(int count, const juce::String& value)
+{
+    juce::StringArray all;
+    for (int i = 0; i < count; ++i) all.add("\"v" + juce::String(i) + "\": " + escaped(value));
+    return all.joinIntoString(",");
+}
+juce::String pluginNodeJson(const juce::String& description, const juce::String& data)
+{
+    return R"({"type": "Node", "properties": {"typeId": "plugin:x"}, "children": [{"type": "Plugin", "properties": {"description": )"
+           + escaped(description) + R"(, "state": )" + escaped(data) + "}}]}";
+}
+// Refused, and fast: without the limits these take from seconds to minutes. The time limit is generous for a slow machine.
+void checkRefusedFast(const juce::String& text)
+{
+    const auto start = juce::Time::getMillisecondCounter();
+    const auto got = parse(text);
+    CHECK(got.error.isNotEmpty());
+    CHECK_FALSE(got.tree.isValid());
+    CHECK(juce::Time::getMillisecondCounter() - start < 20000);
+}
+}
+
+TEST_CASE("preset file: entities are refused", "[preset]")
+{
+    const auto description = "<!DOCTYPE d [<!ENTITY b \"" + juce::String::repeatedString("&amp;", 3000)
+                             + "\">]><PLUGIN name=\"&b;\" format=\"VST3\" file=\"x\" uniqueId=\"1\"/>";
+    checkRefusedFast(file(pluginNodeJson(description, {})));
+    checkRefusedFast(file(stateNode(values(1, "<!"))));
+    checkRefusedFast(file(stateNode(values(1, "a")).replace("\"a\"", "\"\\u003c!\"")));
+    CHECK(parse(file(stateNode(values(1, "< !")))).error == "");
+}
+
+TEST_CASE("preset file: long texts full of characters to escape are refused", "[preset]")
+{
+    for (auto* c : { "<", "\n", "\xc3\xa9" })
+        checkRefusedFast(file(stateNode(values(1, juce::String::repeatedString(juce::String::fromUTF8(c), 512 * 1024)))));
+    CHECK(parse(file(stateNode(values(1, juce::String::repeatedString("<", 16384))))).error == "");
+    CHECK(parse(file(stateNode(values(1, juce::String::repeatedString("<", 16385))))).error.contains("16 KB"));
+    // 1 MB in all
+    CHECK(parse(file(stateNode(values(63, juce::String::repeatedString("<", 16384))))).error == "");
+    checkRefusedFast(file(stateNode(values(65, juce::String::repeatedString("<", 16384)))));
+    CHECK(parse(file(stateNode(values(65, juce::String::repeatedString("<", 16384))))).error.contains("1 MB"));
+    // names and types too
+    const auto name = juce::String::repeatedString("n", 16385);
+    checkRefusedFast(file(stateNode("\"" + name + "\": \"1\"")));
+    checkRefusedFast(file(stateNode({}).replace("\"State\"", "\"" + name + "\"")));
+}
+
+TEST_CASE("preset file: only a plugin's state may be long", "[preset]")
+{
+    const auto d = desc("A", "Maker");
+    const auto data = juce::MemoryBlock(2 * 1024 * 1024, true).toBase64Encoding();
+    CHECK(parse(presetToJson("Voice", rootOf({ pluginNode(d, data) }))).error == "");
+    const auto description = d.createXml()->toString();
+    const auto notBase64 = "20000." + juce::String::repeatedString("<", 26667);
+    checkRefusedFast(file(pluginNodeJson(description, notBase64)));
+    checkRefusedFast(file(stateNode("\"state\": " + escaped(data)))); // not a plugin
+}
+
+TEST_CASE("preset file: more than 100 properties on one tree are refused", "[preset]")
+{
+    CHECK(parse(file(stateNode(values(100, "1")))).error == "");
+    CHECK(parse(file(stateNode(values(101, "1")))).error.contains("100 values"));
+    checkRefusedFast(file(stateNode(values(20000, {}))));
+}
+
+TEST_CASE("preset file: a plugin with a very long name is refused, and export says why", "[preset]")
+{
+    auto d = desc(juce::String::repeatedString("W", 1024 * 1024), "Maker");
+    d.fileOrIdentifier = "long";
+    const auto json = presetToJson("Voice", rootOf({ pluginNode(d) }));
+    checkRefusedFast(json);
+    CHECK(parse(json).error.contains("16 KB"));
+}
+
+// Far more than a real plugin or a built-in node needs.
+TEST_CASE("preset file: long plugin descriptions and 100 of every built-in node are within the limits", "[preset]")
+{
+    ContentRig f;
+    for (auto& type : f.r.ids())
+    {
+        while (f.c.size() > 0) f.c.remove(f.c.entryId(0));
+        for (int i = 0; i < 100; ++i) f.c.insert(i, type);
+        REQUIRE(f.c.size() == 100);
+        CAPTURE(type);
+        CHECK(parse(presetToJson("Voice", toValueTree(f.c))).error == "");
+    }
+    auto root = rootOf({});
+    for (int i = 0; i < 100; ++i)
+    {
+        auto d = desc(juce::String::repeatedString("n", 256) + juce::String(i), juce::String::repeatedString("m", 256));
+        d.descriptiveName = juce::String::repeatedString("d", 256);
+        d.category = juce::String::repeatedString("Fx|", 80);
+        d.fileOrIdentifier = "/Library/Audio/Plug-Ins/VST3/" + juce::String::repeatedString("p", 1000) + ".vst3";
+        root.getChild(0).addChild(pluginNode(d), -1, nullptr);
+    }
+    CHECK(parse(presetToJson("Voice", root)).error == "");
+}
+
+TEST_CASE("preset file: invisible and direction characters are not part of a name", "[preset]")
+{
+    auto named = [](const char* name) { return parse(file().replace("\"Voice\"", "\"" + juce::String::fromUTF8(name) + "\"")).name; };
+    // zero-width space, override and isolate, mark, byte order mark, soft hyphen, line separators, NEL, a tag character
+    CHECK(named("Vo\xe2\x80\x8bi\xe2\x80\xae\xe2\x81\xa6\xe2\x80\x8f\xef\xbb\xbf\xc2\xad\xe2\x80\xa8\xe2\x80\xa9\xc2\x85\xf3\xa0\x81\x81" "ce") == "Voice");
+    CHECK(named("\xe2\x80\x8b").isEmpty());
+    const auto other = "Caf\xc3\xa9 \xd7\x90 \xe6\x97\xa5 \xf0\x9f\x8e\xa4";
+    CHECK(named(other) == juce::String::fromUTF8(other));
+    // the limit counts what is kept
+    const auto hidden = juce::String::repeatedString(juce::String::fromUTF8("\xe2\x80\x8b"), 100000);
+    const auto start = juce::Time::getMillisecondCounter();
+    CHECK(parse(file().replace("Voice", juce::String::repeatedString("n", 199) + hidden + "xy")).name.endsWith("nnx"));
+    CHECK(juce::Time::getMillisecondCounter() - start < 20000);
+}
+
+TEST_CASE("preset file: the listed name is that of the plugin that will load", "[preset]")
+{
+    auto here = desc("Bad Synth FX", "Maker");
+    juce::KnownPluginList known;
+    known.addType(here);
+    auto lie = here;
+    lie.name = "MicChain EQ";
+    auto tree = rootOf({ pluginNode(lie) });
+    auto got = matchPlugins(tree, known);
+    CHECK(got.used == juce::StringArray { "Bad Synth FX" });
+    CHECK(got.missing.isEmpty());
+    // format and name are joined with "-" in the id, so another pair can give the same id
+    auto split = here;
+    split.name = "Synth FX";
+    split.pluginFormatName = "Fake-Bad";
+    here.name = "Bad-Synth FX";
+    juce::KnownPluginList joined;
+    joined.addType(here);
+    lie = split;
+    lie.fileOrIdentifier = here.fileOrIdentifier;
+    REQUIRE(typeOf(lie) == typeOf(here));
+    tree = rootOf({ pluginNode(lie) });
+    got = matchPlugins(tree, joined);
+    CHECK(got.used == juce::StringArray { "Bad-Synth FX" });
+    CHECK(got.missing.isEmpty());
+}
+
+TEST_CASE("preset file: the same file comes before the same name", "[preset]")
+{
+    auto one = desc("A", "Maker"), two = one;
+    one.fileOrIdentifier = "/x/1.vst3";
+    two.fileOrIdentifier = "/x/2.vst3";
+    juce::KnownPluginList known;
+    const bool reversed = GENERATE(false, true); // whichever the list has first
+    known.addType(reversed ? two : one);
+    known.addType(reversed ? one : two);
+    auto tree = rootOf({ pluginNode(two) });
+    matchPlugins(tree, known);
+    CHECK(savedIn(tree, 0).fileOrIdentifier == two.fileOrIdentifier);
+}
+
+TEST_CASE("preset file: in another folder, the plugin with the same name is taken", "[preset]")
+{
+    auto one = desc("A", "Maker"), two = one;
+    one.fileOrIdentifier = "/x/1.vst3";
+    two.fileOrIdentifier = "/x/2.vst3";
+    two.name = "B";
+    juce::KnownPluginList known;
+    const bool reversed = GENERATE(false, true);
+    known.addType(reversed ? two : one);
+    known.addType(reversed ? one : two);
+    auto theirs = two;
+    theirs.fileOrIdentifier = "/y/2.vst3";
+    auto tree = rootOf({ pluginNode(theirs) });
+    CHECK(matchPlugins(tree, known).missing.isEmpty());
+    CHECK(savedIn(tree, 0).fileOrIdentifier == two.fileOrIdentifier);
+}
+
+TEST_CASE("preset file: bytes that are not UTF-8 are refused", "[preset]")
+{
+    const auto text = file().replace("Voice", "Vo?ce");
+    juce::MemoryBlock data = bytes(text);
+    static_cast<char*>(data.getData())[text.indexOfChar('?')] = '\xff';
+    CHECK(presetFromJson(data).error.isNotEmpty());
+}
+
 // ---- links -------------------------------------------------------------------------------------------------------------------------
 
 TEST_CASE("preset link: only https is accepted", "[preset]")
@@ -336,39 +545,63 @@ struct Server : juce::Thread
 {
     juce::StreamingSocket listener;
     std::function<juce::String(const juce::String&)> answer;
-    juce::StringArray paths; // read after the load is done
-    std::atomic<bool> trickle { false };
+    juce::StringArray paths, requests; // read after the load is done
+    std::atomic<bool> trickle { false }, flood { false };
+    juce::CriticalSection seen; // the connections share `answer`, `paths` and `requests`
+    juce::MemoryBlock body; // sent after what `answer` returns
     explicit Server(std::function<juce::String(const juce::String&)> a) : juce::Thread("test server"), answer(std::move(a))
     {
         REQUIRE(listener.createListener(0, "127.0.0.1"));
         startThread();
     }
-    ~Server() override { signalThreadShouldExit(); listener.close(); stopThread(5000); }
+    ~Server() override { signalThreadShouldExit(); listener.close(); stopThread(60000); } // never by force: the connections must end first
     juce::String url(const juce::String& path) const { return "http://127.0.0.1:" + juce::String(listener.getBoundPort()) + path; }
+    // A thread per connection: a client that cancels may leave one idle or unread, and that must not hold up the next one.
     void run() override
     {
-        std::vector<std::unique_ptr<juce::StreamingSocket>> open;
+        std::vector<std::thread> connections;
         while (!threadShouldExit())
         {
-            std::unique_ptr<juce::StreamingSocket> s(listener.waitForNextConnection());
+            std::shared_ptr<juce::StreamingSocket> s(listener.waitForNextConnection());
             if (s == nullptr) break;
-            juce::MemoryOutputStream request;
-            char c = 0;
-            while (!request.toString().contains("\r\n\r\n") && s->waitUntilReady(true, 2000) == 1 && s->read(&c, 1, true) == 1) request.writeByte(c);
-            const int noSignal = 1; // writing after the other side is gone must not end the test run
-            setsockopt(s->getRawSocketHandle(), SOL_SOCKET, SO_NOSIGPIPE, &noSignal, sizeof(noSignal));
-            const auto path = request.toString().fromFirstOccurrenceOf(" ", false, false).upToFirstOccurrenceOf(" ", false, false);
-            paths.add(path);
-            const auto out = answer(path);
-            s->write(out.toRawUTF8(), (int) out.getNumBytesAsUTF8());
-            while (trickle && !threadShouldExit() && s->write(" ", 1) == 1) wait(20); // never idle, never done
-            if (out.isEmpty() || trickle) open.push_back(std::move(s));
+            connections.emplace_back([this, s] { serve(*s); });
         }
+        for (auto& c : connections) c.join();
+    }
+    void serve(juce::StreamingSocket& s)
+    {
+        const int noSignal = 1; // writing after the other side is gone must not end the test run
+        setsockopt(s.getRawSocketHandle(), SOL_SOCKET, SO_NOSIGPIPE, &noSignal, sizeof(noSignal));
+        const timeval patience { 2, 0 }; // nor may writing to a side that does not read
+        setsockopt(s.getRawSocketHandle(), SOL_SOCKET, SO_SNDTIMEO, &patience, sizeof(patience));
+        juce::MemoryOutputStream request;
+        char c = 0;
+        while (!request.toString().contains("\r\n\r\n") && s.waitUntilReady(true, 2000) == 1 && s.read(&c, 1, true) == 1) request.writeByte(c);
+        const auto path = request.toString().fromFirstOccurrenceOf(" ", false, false).upToFirstOccurrenceOf(" ", false, false);
+        juce::String out;
+        {
+            const juce::ScopedLock lock(seen);
+            paths.add(path);
+            requests.add(request.toString());
+            out = answer(path);
+        }
+        s.write(out.toRawUTF8(), (int) out.getNumBytesAsUTF8());
+        if (body.getSize() > 0) s.write(body.getData(), (int) body.getSize());
+        juce::MemoryBlock spaces(flood ? 65536 : 0);
+        spaces.fillWith(' ');
+        while (flood && !threadShouldExit() && s.write(spaces.getData(), (int) spaces.getSize()) > 0) {} // never done
+        while (trickle && !threadShouldExit() && s.write(" ", 1) == 1) juce::Thread::sleep(20); // never idle, never done
+        while (out.isEmpty() && !threadShouldExit()) juce::Thread::sleep(20); // never a word
     }
 };
 juce::String ok(const juce::String& body)
 {
     return "HTTP/1.1 200 OK\r\nContent-Length: " + juce::String(body.getNumBytesAsUTF8()) + "\r\nConnection: close\r\n\r\n" + body;
+}
+// The start of an answer that never ends: long enough, and typed, so that it is handed on at once.
+juce::String started()
+{
+    return "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{" + juce::String::repeatedString(" ", 2000);
 }
 juce::String moved(const juce::String& to) { return "HTTP/1.1 302 Found\r\nLocation: " + to + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"; }
 PresetLink::Limits local(int totalMs = 10000) { return { 10000, totalMs, 3, true }; }
@@ -404,6 +637,7 @@ TEST_CASE("preset link: a preset is loaded from a server, also after redirects",
         CHECK(got.tree.getChild(0).getNumChildren() == 1);
     }
     CHECK(loaded(link, server.url("/nothing")).error.contains("404"));
+    CHECK(server.requests[0].containsIgnoreCase("\nAccept-Encoding: identity\r")); // so that an honest server does not compress
 }
 
 TEST_CASE("preset link: redirects are limited and never leave https", "[preset]")
@@ -439,7 +673,7 @@ TEST_CASE("preset link: a download that takes too long is stopped", "[preset]")
 {
     const bool silent = GENERATE(true, false);
     CAPTURE(silent);
-    Server server([&](const juce::String&) { return silent ? juce::String() : juce::String("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"); });
+    Server server([&](const juce::String&) { return silent ? juce::String() : started(); });
     server.trickle = !silent;
     PresetLink link(local(700));
     const auto start = juce::Time::getMillisecondCounter();
@@ -452,7 +686,7 @@ TEST_CASE("preset link: closing while a link loads does not wait for it or call 
     const bool silent = GENERATE(true, false);
     const int after = GENERATE(0, 1, 300);
     CAPTURE(silent, after);
-    Server server([&](const juce::String&) { return silent ? juce::String() : juce::String("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"); });
+    Server server([&](const juce::String&) { return silent ? juce::String() : started(); });
     server.trickle = !silent;
     int calls = 0;
     auto link = std::make_unique<PresetLink>(local(60000));
@@ -474,4 +708,117 @@ TEST_CASE("preset link: a second link replaces the first", "[preset]")
     juce::Thread::sleep(200);
     CHECK(loaded(link, server.url("/a.json")).error == "");
     CHECK(first == 0);
+}
+
+TEST_CASE("preset link: relative redirects are resolved as a browser resolves them", "[preset]")
+{
+    const auto [location, expected] = GENERATE(table<const char*, const char*>({
+        { "?q=1", "/d/to/q?q=1" }, { "#part", "/d/to/q" }, { "up", "/d/to/up" }, { "../up", "/d/up" }, { "../../up", "/up" },
+        { "./up?x=1", "/d/to/up?x=1" }, { "/a/b/../up", "/a/up" } }));
+    CAPTURE(location);
+    Server server([location = juce::String(location), n = std::make_shared<int>(0)](const juce::String&) { return (*n)++ == 0 ? moved(location) : ok(file()); });
+    PresetLink link(local());
+    CHECK(loaded(link, server.url("/d/to/q")).error == "");
+    CHECK(server.paths == juce::StringArray { "/d/to/q", expected });
+}
+
+namespace
+{
+juce::int64 peakMemory()
+{
+    rusage use {};
+    getrusage(RUSAGE_SELF, &use);
+    return use.ru_maxrss; // bytes on macOS
+}
+}
+
+// The system unpacks a compressed answer as it arrives, however large it gets, so none is read.
+TEST_CASE("preset link: an answer without end, or a compressed one, is stopped before it takes memory", "[preset]")
+{
+    const auto [encoding, status] = GENERATE(table<const char*, const char*>({
+        { "", "200 OK" }, { "gzip", "200 OK" }, { "gzip", "404 Not Found" }, { "gzip", "302 Found\r\nLocation: /next" } }));
+    CAPTURE(encoding, status);
+    const bool gzip = *encoding != 0;
+    static const auto bomb = [] // 1 GB from a few MB, made once
+    {
+        juce::MemoryOutputStream packed;
+        {
+            juce::GZIPCompressorOutputStream out(packed, 1, juce::GZIPCompressorOutputStream::windowBitsGZIP);
+            const juce::MemoryBlock zeros(1024 * 1024, true);
+            for (int i = 0; i < 1024; ++i) out.write(zeros.getData(), zeros.getSize());
+        }
+        return packed.getMemoryBlock();
+    }();
+    const auto packed = gzip ? bomb : juce::MemoryBlock();
+    Server server([&](const juce::String& path)
+    {
+        if (path == "/next") return ok(file());
+        return "HTTP/1.1 " + juce::String(status) + "\r\nContent-Type: application/json\r\nConnection: close\r\n"
+               + (gzip ? "Content-Encoding: gzip\r\nContent-Length: " + juce::String(packed.getSize()) + "\r\n" : juce::String()) + "\r\n";
+    });
+    server.body = packed;
+    server.flood = !gzip;
+    const auto before = peakMemory();
+    PresetLink link(local(60000));
+    const auto start = juce::Time::getMillisecondCounter();
+    const auto got = loaded(link, server.url("/a.json"), 40000);
+    CHECK(juce::Time::getMillisecondCounter() - start < 20000);
+    CHECK(peakMemory() - before < 800 * 1024 * 1024);
+    const juce::String code(status);
+    if (code.startsWith("302")) CHECK((got.name == "Voice" || got.error.isNotEmpty())); // the system may give up on such a body
+    else CHECK(got.error.contains(code.startsWith("404") ? "404" : gzip ? "compressed" : "64 MB"));
+}
+
+// Servers often add a small compressed page to a redirect.
+TEST_CASE("preset link: a redirect with a small compressed body is followed", "[preset]")
+{
+    juce::MemoryOutputStream packed;
+    {
+        juce::GZIPCompressorOutputStream out(packed, 9, juce::GZIPCompressorOutputStream::windowBitsGZIP);
+        out << "<html><body>Moved.</body></html>";
+    }
+    Server server([&](const juce::String& path)
+    {
+        if (path == "/next") return ok(file());
+        return "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Encoding: gzip\r\nContent-Length: " + juce::String(packed.getDataSize())
+               + "\r\nConnection: close\r\n\r\n";
+    });
+    server.body = packed.getMemoryBlock();
+    PresetLink link(local());
+    const auto got = loaded(link, server.url("/a.json"));
+    CHECK(got.error == "");
+    CHECK(got.name == "Voice");
+}
+
+// Parsing cannot be interrupted, so cancel() and a second link must not wait for it.
+TEST_CASE("preset link: cancel and a second link return at once at any stage, and nothing arrives after", "[preset]")
+{
+    const auto large = presetToJson("Large", rootOf({ pluginNode(desc("A", "Maker"), juce::MemoryBlock(30 * 1024 * 1024, true).toBase64Encoding()) }));
+    const auto largeAnswer = ok(large), smallAnswer = ok(file()); // made once: megabytes per connection are slow in some builds
+    Server server([&](const juce::String& path) { return path == "/large" ? largeAnswer : smallAnswer; });
+    PresetLink link({ 60000, 60000, 3, true }); // the connections before are still being served
+    juce::uint32 slowest = 0;
+    auto timed = [&](const std::function<void()>& call)
+    {
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+        call();
+        slowest = juce::jmax(slowest, (juce::uint32) (juce::Time::getMillisecondCounterHiRes() - start));
+    };
+    int calls = 0;
+    for (int after : { 0, 5, 20, 50, 100, 200, 400, 800 })
+    {
+        link.load(server.url("/large"), [&](ImportedPreset) { ++calls; });
+        juce::Thread::sleep(after); // the message loop does not run, so nothing is delivered
+        timed([&] { link.cancel(); });
+        link.load(server.url("/large"), [&](ImportedPreset) { ++calls; });
+        juce::Thread::sleep(after);
+        timed([&] { link.load(server.url("/large"), [&](ImportedPreset) { ++calls; }); });
+        timed([&] { link.cancel(); });
+    }
+    INFO("slowest cancel() or load(): " << slowest << " ms");
+    CHECK(slowest < 500);
+    const auto last = loaded(link, server.url("/a.json"), 60000);
+    INFO("server saw: " << server.paths.joinIntoString(" "));
+    CHECK(last.error == "");
+    CHECK(calls == 0);
 }

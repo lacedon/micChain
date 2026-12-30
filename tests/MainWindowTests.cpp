@@ -985,6 +985,113 @@ TEST_CASE("Content: the import dialog has the name from the file and names used 
     CHECK(ui.message.contains("no plugins"));
 }
 
+TEST_CASE("Content: the menu shows a link that is loading and cancels it", "[ui][window][preset]")
+{
+    ContentRig f;
+    auto& w = f.build();
+    Dialogs ui(w);
+    std::function<void(ImportedPreset)> arrive;
+    w.loadLink = [&](const juce::String&, std::function<void(ImportedPreset)> done) { arrive = std::move(done); };
+    auto items = [&]
+    {
+        juce::StringArray texts;
+        auto menu = w.presetsMenu({});
+        for (juce::PopupMenu::MenuItemIterator i(menu); i.next();) texts.add(i.getItem().text);
+        return texts;
+    };
+    auto pick = [&](const char* text)
+    {
+        auto menu = w.presetsMenu({});
+        int id = 0;
+        for (juce::PopupMenu::MenuItemIterator i(menu); i.next();)
+            if (i.getItem().text == text) id = i.getItem().itemID;
+        REQUIRE(id != 0);
+        w.menuChosen(id, {});
+    };
+    pick("Import from link...");
+    ui.answer("https://example.com/a.json");
+    CHECK(items().contains("Cancel loading the link"));
+    CHECK_FALSE(items().contains("Import from link..."));
+    SECTION("cancelled")
+    {
+        ui.answer = nullptr;
+        pick("Cancel loading the link");
+        CHECK(items().contains("Import from link..."));
+        CHECK_FALSE(ui.answer); // cancelling asks nothing
+        const auto late = arrive;
+        pick("Import from link...");
+        ui.answer("https://example.com/b.json");
+        ui.title = {};
+        late({ "Late", {}, chainOf("gate") });
+        CHECK(ui.title.isEmpty());
+        CHECK(ui.errors.isEmpty());
+        CHECK(items().contains("Cancel loading the link")); // the second one is still loading
+    }
+    SECTION("arrived")
+    {
+        arrive({ {}, "No.", {} });
+        CHECK(items().contains("Import from link..."));
+        CHECK(ui.errors.size() == 1);
+    }
+}
+
+// The real loader, against a server on this computer that never finishes the TLS handshake.
+TEST_CASE("Content: cancelling a link closes its connection", "[ui][window][preset]")
+{
+    ContentRig f;
+    auto& w = f.build();
+    Dialogs ui(w);
+    juce::StreamingSocket listener;
+    REQUIRE(listener.createListener(0, "127.0.0.1"));
+    w.importLink();
+    ui.answer("https://127.0.0.1:" + juce::String(listener.getBoundPort()) + "/a.json");
+    REQUIRE(listener.waitUntilReady(true, 10000) == 1);
+    const std::unique_ptr<juce::StreamingSocket> server(listener.waitForNextConnection());
+    REQUIRE(server != nullptr);
+    w.cancelLink();
+    char buffer[4096];
+    bool closed = false;
+    const auto end = juce::Time::getMillisecondCounter() + 10000;
+    while (!closed && juce::Time::getMillisecondCounter() < end)
+    {
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        if (server->waitUntilReady(true, 10) == 1) closed = server->read(buffer, sizeof(buffer), false) <= 0;
+    }
+    CHECK(closed);
+    CHECK(ui.errors.isEmpty());
+}
+
+TEST_CASE("Content: plugin names in other scripts are readable in the import dialog, hidden characters are not", "[ui][window][preset]")
+{
+    ContentRig f;
+    const auto name = juce::String::fromUTF8("\xe6\x97\xa5\xe6\x9c\xac \xd7\x90 \xc3\xa9");
+    auto d = desc(name + juce::String::fromUTF8("\xe2\x80\xae\xe2\x80\x8b\n") + "x", "Maker");
+    auto root = chainOf(typeOf(d));
+    juce::ValueTree plugin("Plugin");
+    plugin.setProperty("description", d.createXml()->toString(), nullptr);
+    plugin.setProperty("state", "", nullptr);
+    root.getChild(0).getChild(0).addChild(plugin, -1, nullptr);
+    auto& w = f.build();
+    Dialogs ui(w);
+    w.importFile();
+    ui.choose(presetFile(f, "Theirs", root));
+    CHECK(ui.message.contains("\"" + name + " x\""));
+    for (auto c : { 0x202e, 0x200b }) CHECK_FALSE(ui.message.containsChar((juce::juce_wchar) c));
+    // ids in the message for an unknown node stay as before
+    CHECK(shownList({ name }) == "\"?? ? ?\"");
+}
+
+TEST_CASE("Content: the text field of a dialog has a title for VoiceOver", "[ui][window][preset]")
+{
+    // made, never shown
+    auto save = MainWindow::Content::makeTextDialog("Save preset", "This preset uses no plugins.\n\nPreset name:", "Voice", "Save");
+    CHECK(save->getTextEditor("text")->getTitle() == "Preset name");
+    CHECK(save->getTextEditor("text")->getText() == "Voice");
+    CHECK_FALSE(save->isVisible());
+    auto link = MainWindow::Content::makeTextDialog("Import preset", "Direct link to a preset file (https://):", {}, "Load");
+    CHECK(link->getTextEditor("text")->getTitle() == "Direct link to a preset file (https://)");
+}
+
 TEST_CASE("Content: export writes a file that can be imported", "[ui][window][preset]")
 {
     ContentRig f;
@@ -1025,6 +1132,75 @@ TEST_CASE("Content: export to a file whose name starts with a tilde stays in the
     ui.choose(file);
     CHECK(ui.errors.isEmpty());
     CHECK(file.existsAsFile());
+}
+
+// The save dialog asked about this one file, so nothing beside it is touched.
+TEST_CASE("Content: export writes into the chosen file and leaves its neighbours and links", "[ui][window][preset]")
+{
+    ContentRig f;
+    f.c.insert(0, "gate");
+    auto& w = f.build();
+    Dialogs ui(w);
+    auto exportTo = [&](const juce::File& file)
+    {
+        w.exportPreset();
+        ui.choose(file);
+        CHECK(ui.errors.isEmpty());
+    };
+    auto imports = [](const juce::File& file)
+    {
+        juce::FileInputStream in(file);
+        return in.openedOk() && readPreset(in).error.isEmpty();
+    };
+    SECTION("a file beside it with the name .json.tmp")
+    {
+        const auto beside = f.dir.getChildFile("out.json.tmp");
+        REQUIRE(beside.replaceWithText("mine"));
+        exportTo(f.dir.getChildFile("out.json"));
+        CHECK(beside.loadFileAsString() == "mine");
+        CHECK(imports(f.dir.getChildFile("out.json")));
+    }
+    SECTION("a longer file is replaced")
+    {
+        const auto file = f.dir.getChildFile("out.json");
+        REQUIRE(file.replaceWithText(juce::String::repeatedString("x", 100000)));
+        exportTo(file);
+        CHECK(imports(file));
+    }
+    SECTION("a symbolic link")
+    {
+        const auto target = f.dir.getChildFile("target.json"), link = f.dir.getChildFile("out.json");
+        REQUIRE(target.replaceWithText("old"));
+        REQUIRE(target.createSymbolicLink(link, false));
+        exportTo(link);
+        CHECK(link.isSymbolicLink());
+        CHECK(imports(target));
+    }
+    SECTION("a read-only file is left alone")
+    {
+        const auto file = f.dir.getChildFile("out.json");
+        REQUIRE(file.replaceWithText("old"));
+        REQUIRE(chmod(file.getFullPathName().toRawUTF8(), 0400) == 0);
+        w.exportPreset();
+        ui.choose(file);
+        CHECK(ui.errors.size() == 1);
+        CHECK(file.loadFileAsString() == "old");
+    }
+}
+
+TEST_CASE("Content: export says why a chain cannot be exported", "[ui][window][preset]")
+{
+    ContentRig f;
+    const auto d = desc(juce::String::repeatedString("W", 20000), "Maker");
+    f.known.addType(d);
+    f.r.registerNode(typeOf(d), "Long", [d] { return std::make_unique<PluginNode>(std::make_unique<Fake>("Long"), d); });
+    f.c.insert(0, typeOf(d));
+    auto& w = f.build();
+    Dialogs ui(w);
+    w.exportPreset();
+    CHECK_FALSE(ui.choose);
+    REQUIRE(ui.errors.size() == 1);
+    CHECK(ui.errors[0] == "Could not export the preset. It has a name or a value longer than 16 KB.");
 }
 
 TEST_CASE("Content: a failed export is reported", "[ui][window][preset]")
