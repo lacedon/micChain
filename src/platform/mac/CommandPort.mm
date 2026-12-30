@@ -1,10 +1,19 @@
 #include "platform/CommandPort.h"
+#include <juce_events/juce_events.h>
 #import <CoreFoundation/CoreFoundation.h>
 
 namespace micchain::platform
 {
 namespace
 {
+CFMessagePortRef connect(const juce::String& name) // nullptr: nobody holds the name. Only looks it up: never starts anything
+{
+    const auto cfName = name.toCFString();
+    const auto port = CFMessagePortCreateRemote(nullptr, cfName);
+    CFRelease(cfName);
+    return port;
+}
+
 struct Receiver { size_t maxBytes; CommandPort::Handler handler; };
 
 CFDataRef received(CFMessagePortRef, SInt32, CFDataRef data, void* info)
@@ -17,41 +26,51 @@ CFDataRef received(CFMessagePortRef, SInt32, CFDataRef data, void* info)
 }
 }
 
-struct CommandPort::Impl
+struct CommandPort::Impl : private juce::Timer
 {
+    Impl(const juce::String& n, Receiver r) : name(n), receiver(std::make_shared<Receiver>(std::move(r)))
+    {
+        if (!open()) startTimer(1000);
+    }
+    ~Impl() override
+    {
+        if (port == nullptr) return;
+        CFMessagePortInvalidate(port); // also removes the run loop source
+        CFRelease(port);
+    }
+    bool open()
+    {
+        CFMessagePortContext context { 0, &receiver, nullptr, nullptr, nullptr };
+        const auto cfName = name.toCFString();
+        Boolean taken = false; // by this process: CoreFoundation then hands out the port that exists. nullptr: by another one
+        port = CFMessagePortCreateLocal(nullptr, cfName, received, &context, &taken);
+        CFRelease(cfName);
+        if (port != nullptr && taken) CFRelease(std::exchange(port, nullptr));
+        if (port == nullptr) return false;
+        const auto source = CFMessagePortCreateRunLoopSource(nullptr, port, 0);
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes); // common: also while a menu or an alert is open
+        CFRelease(source);
+        return true;
+    }
+    void timerCallback() override
+    {
+        if (const auto holder = connect(name)) CFRelease(holder); // asked first: a refused open() writes to the system log
+        else if (open()) stopTimer();
+    }
+    const juce::String name;
     std::shared_ptr<Receiver> receiver;
     CFMessagePortRef port = nullptr;
 };
 
 CommandPort::CommandPort(const juce::String& name, size_t maxBytes, Handler handler)
-    : impl(new Impl { std::make_shared<Receiver>(Receiver { maxBytes, std::move(handler) }) })
-{
-    CFMessagePortContext context { 0, &impl->receiver, nullptr, nullptr, nullptr };
-    const auto cfName = name.toCFString();
-    Boolean taken = false; // by this process: CoreFoundation then hands out the port that exists. nullptr: by another one
-    impl->port = CFMessagePortCreateLocal(nullptr, cfName, received, &context, &taken);
-    CFRelease(cfName);
-    if (impl->port == nullptr) return;
-    if (taken) { CFRelease(std::exchange(impl->port, nullptr)); return; }
-    const auto source = CFMessagePortCreateRunLoopSource(nullptr, impl->port, 0);
-    CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes); // common: also while a menu or an alert is open
-    CFRelease(source);
-}
-
-CommandPort::~CommandPort()
-{
-    if (impl->port == nullptr) return;
-    CFMessagePortInvalidate(impl->port); // also removes the run loop source
-    CFRelease(impl->port);
-}
+    : impl(new Impl(name, { maxBytes, std::move(handler) })) {}
+CommandPort::~CommandPort() = default;
 
 Sent sendCommand(const juce::String& name, const juce::MemoryBlock& request, juce::MemoryBlock& reply, double timeoutSeconds)
 {
     const auto now = [] { return juce::Time::getMillisecondCounterHiRes() / 1000.0; };
     const auto end = now() + timeoutSeconds;
-    const auto cfName = name.toCFString();
-    const auto port = CFMessagePortCreateRemote(nullptr, cfName); // only looks the name up: never starts anything
-    CFRelease(cfName);
+    const auto port = connect(name);
     if (port == nullptr) return Sent::notRunning;
 
     const auto data = CFDataCreate(nullptr, static_cast<const UInt8*>(request.getData()), (CFIndex) request.getSize());

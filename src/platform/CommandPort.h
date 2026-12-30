@@ -13,7 +13,7 @@ class CommandPort
 {
 public:
     using Handler = std::function<juce::MemoryBlock(const juce::MemoryBlock&)>; // never returns an empty reply; may destroy the port
-    // A request over `maxBytes` is dropped. If another process holds `name`, this one gets no requests.
+    // A request over `maxBytes` is dropped. If another process holds `name`, this one takes over when that ends.
     CommandPort(const juce::String& name, size_t maxBytes, Handler);
     ~CommandPort();
 

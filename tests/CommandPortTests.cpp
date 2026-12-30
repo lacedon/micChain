@@ -2,6 +2,7 @@
 #include <atomic>
 #include <thread>
 #include <catch2/catch_test_macros.hpp>
+#include <CoreFoundation/CoreFoundation.h>
 #include <juce_events/juce_events.h>
 #include "PumpUntil.h"
 #include "platform/CommandPort.h"
@@ -108,4 +109,30 @@ TEST_CASE("command port: the first of two keeps the name")
     const auto a = send(name, bytes("who"));
     CHECK(a.sent == Sent::answered);
     CHECK(a.reply == bytes("first"));
+}
+
+TEST_CASE("command port: a port takes over the name when the other process ends")
+{
+    const auto name = randomName();
+    juce::ChildProcess other;
+    REQUIRE(other.start(juce::StringArray { juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFullPathName(), "--hold-port", name }));
+    REQUIRE(pumpUntil([&] { return send(name, bytes("who")).reply == bytes("first"); }));
+    CommandPort port(name, 100, [](const juce::MemoryBlock&) { return bytes("second"); });
+    CHECK(send(name, bytes("who")).reply == bytes("first"));
+    REQUIRE(other.waitForProcessToFinish(5000));
+    CHECK(pumpUntil([&] { return send(name, bytes("who")).reply == bytes("second"); }));
+}
+
+TEST_CASE("command port: answers in every common run loop mode, as while a menu is open")
+{
+    const auto mode = CFSTR("micchain.tests.menu"); // AppKit makes its menu and alert modes common in the same way
+    CFRunLoopAddCommonMode(CFRunLoopGetMain(), mode);
+    const auto name = randomName();
+    CommandPort port(name, 100, [](const juce::MemoryBlock&) { return bytes("yes"); });
+    Answer a;
+    std::atomic<bool> done { false };
+    std::thread command([&] { a.sent = sendCommand(name, bytes("hello"), a.reply, 2); done = true; });
+    while (!done) CFRunLoopRunInMode(mode, 0.01, false);
+    command.join();
+    CHECK(a.sent == Sent::answered);
 }
