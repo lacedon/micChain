@@ -2,9 +2,11 @@
 #include <algorithm>
 #include <atomic>
 #include <thread>
+#include <cstdlib>
+#include <fcntl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <util.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -12,6 +14,7 @@
 #include "FileSizeLimit.h"
 #include "PumpUntil.h"
 #include "app/Cli.h"
+#include "nodes/ParamUnits.h"
 #include "persistence/AutoSaver.h"
 #include "persistence/SettingsStore.h"
 #include "platform/CommandPort.h"
@@ -129,6 +132,17 @@ Received receive(const juce::MemoryBlock& request, bool busy = false)
     r.reply = answerCommand(request, busy, [&](const StringArray& a, const juce::MemoryBlock& input) { r.ran = true; r.args = a; r.input = input; return CliReply { 0, "done" }; });
     return r;
 }
+juce::MemoryBlock bytesOf(const String& text) { return { text.toRawUTF8(), text.getNumBytesAsUTF8() }; }
+// An app on its own port that answers with `f`.
+struct Served
+{
+    String name = randomName();
+    platform::CommandPort port;
+    explicit Served(CliRig& f) : port(name, maxRequestBytes, [&f](juce::MemoryBlock r)
+    {
+        return answerCommand(std::move(r), f.rig.e.isBusy(), [&f](const StringArray& a, const juce::MemoryBlock& input) { return f.run(a, input); });
+    }) {}
+};
 int codeOf(const juce::MemoryBlock& reply) { return juce::MemoryInputStream(reply, false).readInt(); }
 }
 
@@ -577,8 +591,8 @@ TEST_CASE("cli: request and reply survive encoding", "[cli]")
     more.append("x", 1);
     CHECK_FALSE(receive(more).ran);
     const juce::MemoryBlock input("a\0\xff\r\nb", 6); // not text
-    const auto withInput = commandRequest(args, inTime(), appVersionLabel(), input);
-    CHECK(receive(withInput).args == args);
+    const auto withInput = commandRequest({ "preset", "import" }, inTime(), appVersionLabel(), input);
+    CHECK(receive(withInput).args == StringArray { "preset", "import" });
     CHECK((receive(withInput).input == input));
     for (size_t length = 0; length < withInput.getSize(); ++length)
         if (receive({ withInput.getData(), length }).ran) FAIL("ran, cut at " << length);
@@ -678,6 +692,61 @@ TEST_CASE("cli: another version, a late request and a request during another one
     CHECK(f.login);
 }
 
+// The app's window and the mute shortcut wait while a request is looked at, so one that is refused must cost next to nothing.
+TEST_CASE("cli: the largest unusable requests are refused at once", "[cli]")
+{
+    const auto text = [](const juce::MemoryBlock& reply) { return String::fromUTF8((const char*) reply.getData() + 4, (int) reply.getSize() - 4); };
+    const auto invisible = [](size_t size) { juce::MemoryBlock b(size); b.fillWith(1); return String::fromUTF8((const char*) b.getData(), (int) size); };
+    CHECK(text(receive(commandRequest({ "preset" }, inTime(), "v" + String::repeatedString("1", 99))).reply).contains("Quit and reopen"));
+    CliRig f;
+    f.save("Voice", { "gate" });
+    const auto most = maxRequestBytes - 200;
+    const juce::MemoryBlock input(most, true);
+    juce::MemoryOutputStream endless; // two billion arguments, all empty
+    endless.writeInt((int) appVersionLabel().getNumBytesAsUTF8());
+    endless << appVersionLabel();
+    endless.writeDouble(inTime());
+    endless.writeInt(std::numeric_limits<int>::max());
+    endless << input;
+    struct Case { const char* what; juce::MemoryBlock request; int code; };
+    for (auto& [what, request, code] : { Case { "version", commandRequest({ "preset" }, inTime(), invisible(most)), 3 },
+                                         Case { "version over 100 bytes", commandRequest({ "preset" }, inTime(), String::repeatedString("1", 101)), 3 },
+                                         Case { "argument", commandRequest({ "preset", "select", invisible(most) }, inTime()), 3 },
+                                         Case { "number of arguments", endless.getMemoryBlock(), 3 },
+                                         Case { "input for another command", commandRequest({ "mute" }, inTime(), appVersionLabel(), input), 3 },
+                                         Case { "input for another preset command", commandRequest({ "preset", "export", "Voice" }, inTime(), appVersionLabel(), input), 3 },
+                                         Case { "preset name", commandRequest({ "preset", "select", invisible(1900000) }, inTime()), 1 },
+                                         Case { "import name", commandRequest({ "preset", "import", invisible(1900000) }, inTime(), appVersionLabel(), bytesOf(f.run({ "preset", "export", "Voice" }).text)), 1 },
+                                         Case { "device name", commandRequest({ "input", invisible(1900000) }, inTime()), 1 },
+                                         Case { "node number", commandRequest({ "node", invisible(1900000) }, inTime()), 1 },
+                                         Case { "node value", commandRequest({ "node", "1", "threshold", invisible(1900000) }, inTime()), 1 } })
+    {
+        CAPTURE(what);
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+        const auto reply = answerCommand(request, false, [&](const StringArray& a, const juce::MemoryBlock& i) { return f.run(a, i); });
+        CHECK(juce::Time::getMillisecondCounterHiRes() - start < 1000);
+        CHECK(codeOf(reply) == code);
+        CHECK(reply.getSize() < 1000);
+        if (code == 3) CHECK(text(reply) == "MicChain could not read the request.");
+    }
+}
+
+TEST_CASE("cli: waiting for a busy app does not fill standard error", "[cli]")
+{
+    CliRig f;
+    Served app(f);
+    std::vector<std::unique_ptr<Process>> processes; // more than the system queues for one port. It logs every step of the waiting
+    for (int i = 0; i < 10; ++i) processes.push_back(std::make_unique<Process>(StringArray { "mute" }, app.name, 8.0));
+    juce::Thread::sleep(2500); // as during a large export
+    for (auto& p : processes)
+    {
+        CHECK(pumpUntil([&] { return p->done.load(); }));
+        CHECK(p->exitCode() == 0);
+        CHECK(p->output.contains("off\n"));
+        CHECK(StringArray::fromLines(p->output).size() <= 7); // JUCE's own line, the result, the end, and up to four of the log
+    }
+}
+
 TEST_CASE("cli: no app and no answer give 3 with different messages", "[cli]")
 {
     const auto name = randomName();
@@ -743,7 +812,6 @@ TEST_CASE("cli: output that cannot be written gives 1", "[cli]")
 
 namespace
 {
-juce::MemoryBlock bytesOf(const String& text) { return { text.toRawUTF8(), text.getNumBytesAsUTF8() }; }
 String xmlOf(const juce::ValueTree& t) { return t.isValid() ? t.createXml()->toString() : String(); }
 juce::ValueTree pluginNode(const juce::PluginDescription& d, const juce::MemoryBlock& state)
 {
@@ -763,16 +831,6 @@ FILE* fileWith(const juce::MemoryBlock& data)
     std::rewind(f);
     return f;
 }
-// An app on its own port that answers with `f`.
-struct Served
-{
-    String name = randomName();
-    platform::CommandPort port;
-    explicit Served(CliRig& f) : port(name, maxRequestBytes, [&f](juce::MemoryBlock r)
-    {
-        return answerCommand(std::move(r), f.rig.e.isBusy(), [&f](const StringArray& a, const juce::MemoryBlock& input) { return f.run(a, input); });
-    }) {}
-};
 }
 
 TEST_CASE("cli: preset exports and imports", "[cli]")
@@ -954,6 +1012,50 @@ TEST_CASE("cli: import reads a pipe that is slow, endless or never closed", "[cl
     CHECK(f.c.size() == 1);
 }
 
+// macOS reports the end of a named pipe to select(), but not to poll().
+TEST_CASE("cli: import reads a named pipe", "[cli]")
+{
+    CliRig f;
+    f.save("Voice", { "gate" });
+    const auto json = bytesOf(f.run({ "preset", "export", "Voice" }).text);
+    Served app(f);
+    const auto path = f.dir.getChildFile("fifo").getFullPathName();
+    REQUIRE(::mkfifo(path.toRawUTF8(), 0600) == 0);
+    const int pause = GENERATE(0, 300); // before the writer closes it
+    CAPTURE(pause);
+    std::thread writer([&]
+    {
+        const int to = ::open(path.toRawUTF8(), O_WRONLY);
+        CHECK(::write(to, json.getData(), json.getSize()) == (ssize_t) json.getSize());
+        juce::Thread::sleep(pause);
+        ::close(to);
+    });
+    const auto p = command({ "preset", "import", "Copy" }, app.name, 1, true, std::fopen(path.toRawUTF8(), "r"));
+    writer.join();
+    CHECK(p.err.isEmpty());
+    CHECK(p.out == "Copy\n");
+    CHECK(p.seconds < 1.5);
+}
+
+TEST_CASE("cli: an input that select() cannot watch is refused, not read past its limit", "[cli]")
+{
+    CliRig f;
+    Served app(f);
+    rlimit files {};
+    ::getrlimit(RLIMIT_NOFILE, &files);
+    auto more = files;
+    more.rlim_cur = 2048;
+    REQUIRE(::setrlimit(RLIMIT_NOFILE, &more) == 0);
+    const int silent = ::open("/dev/null", O_RDONLY), high = ::dup2(silent, 1500);
+    ::close(silent);
+    REQUIRE(high == 1500);
+    const auto p = command({ "preset", "import" }, app.name, 5, true, ::fdopen(high, "r"));
+    ::close(high);
+    ::setrlimit(RLIMIT_NOFILE, &files);
+    CHECK(p.code == 1);
+    CHECK(p.err == "Could not read the input.\n");
+}
+
 TEST_CASE("cli: import does not read before it knows that the app is there", "[cli]")
 {
     int ends[2];
@@ -965,9 +1067,9 @@ TEST_CASE("cli: import does not read before it knows that the app is there", "[c
 
     CliRig f;
     Served app(f);
-    int screen = -1, keyboard = -1;
-    REQUIRE(::openpty(&screen, &keyboard, nullptr, nullptr, nullptr) == 0);
-    const auto typed = command({ "preset", "import" }, app.name, 5, true, ::fdopen(keyboard, "r")); // no file given: it must not wait for one
+    const int screen = ::posix_openpt(O_RDWR | O_NOCTTY);
+    REQUIRE((::grantpt(screen) == 0 && ::unlockpt(screen) == 0));
+    const auto typed = command({ "preset", "import" }, app.name, 5, true, ::fdopen(::open(::ptsname(screen), O_RDWR | O_NOCTTY), "r")); // no file given: it must not wait for one
     ::close(screen);
     CHECK(typed.code == 2);
     CHECK(typed.err == "Give the preset file as the input: micchain preset import < FILE\n");
@@ -1035,6 +1137,17 @@ TEST_CASE("cli: input and output choose by name or uid", "[cli]")
     f.check({ "output", "AirPods" }, 0, "");
     f.check({ "output", "SPK" }, 0, "");
     CHECK(f.sinks == StringArray { "AIR-OUT", "AIR-OUT", "SPK" });
+    f.check({ "input", "Default" }, 0, "");
+    CHECK(f.mics[4] == "");
+    f.model.devices.push_back({ "OWN", "Default", 1, 0 }); // a device's own name goes first
+    f.check({ "input", "Default" }, 0, "");
+    f.check({ "input", "DEFAULT" }, 0, "");
+    f.check({ "input", "default" }, 0, "");
+    f.model.devices.back() = { "ODD", "Odd\x01\tMic", 1, 0 };
+    f.check({ "input", "Odd\x01\tMic" }, 0, ""); // as it is, and as it is listed
+    f.check({ "input", "Odd Mic" }, 0, "");
+    CHECK(f.mics.joinIntoString(",") == "AIR-IN,,,USB-B,,OWN,,,ODD,ODD");
+    f.model.devices.pop_back();
 
     f.mics.clear();
     f.sinks.clear();
@@ -1045,6 +1158,23 @@ TEST_CASE("cli: input and output choose by name or uid", "[cli]")
     CHECK(f.run({ "input", String::repeatedString("a", 900000) }).text.length() < 700);
     CHECK(f.mics.isEmpty());
     CHECK(f.sinks.isEmpty());
+    f.model.devices.clear();
+    f.check({ "output", "Speakers" }, 1, "There is no output \"Speakers\". There are no outputs.");
+}
+
+TEST_CASE("cli: input and output print the window's warnings as warnings", "[cli]")
+{
+    DeviceRig f;
+    f.model.status = "Running: mic -> Speakers | Output goes to a real device | Bluetooth\x1b output";
+    Served app(f);
+    for (auto& args : { StringArray { "output", "SPK" }, StringArray { "input", "USB-A" } })
+    {
+        const auto p = command(args, app.name);
+        CHECK(p.code == 0);
+        CHECK(p.out.isEmpty());
+        CHECK(p.err == "Output goes to a real device | Bluetooth output\n");
+    }
+    CHECK(command({ "output" }, app.name).out.contains("Speakers\tSPK\n")); // a list is a result
 }
 
 TEST_CASE("cli: input and output report audio that cannot start, and keep the choice", "[cli]")
@@ -1053,13 +1183,13 @@ TEST_CASE("cli: input and output report audio that cannot start, and keep the ch
     for (auto* status : { "Error: No microphone", "Error: microphone access is off", "Waiting for microphone access" })
     {
         f.model.status = status;
-        f.check({ "input", "USB-A" }, 1, status);
-        f.check({ "output", "SPK" }, 1, status);
+        f.check({ "input", "USB-A" }, 1, String(status) + "\nThe choice was kept.");
+        f.check({ "output", "SPK" }, 1, String(status) + "\nThe choice was kept.");
         CHECK(f.model.micUid == "USB-A");
         CHECK(f.model.sinkUid == "SPK");
         f.model.sinkUid = "BH";
     }
-    for (auto* status : { "Stopped (mic released)", "Auto: waiting for an app to use BlackHole", "Auto: running (used by X)", "Running: mic -> BlackHole 2ch | a warning" })
+    for (auto* status : { "Stopped (mic released)", "Auto: waiting for an app to use BlackHole", "Auto: running (used by X)", "Running: mic -> BlackHole 2ch" })
     {
         f.model.status = status;
         f.check({ "input", "USB-A" }, 0, "");
@@ -1089,7 +1219,8 @@ TEST_CASE("cli: node lists, enables and disables", "[cli]")
     f.w.canvas.nodeTile(0)->updateMeters(); // what the window's timer does
     CHECK(f.w.canvas.nodeTile(0)->isBypassed());
 
-    for (auto* state : { "on", "off" }) f.check({ "node", "3", state }, 1, "\"Missing: Old[1mOne\" could not be loaded, so it cannot be enabled or disabled.");
+    for (auto& args : { StringArray { "node", "3" }, StringArray { "node", "3", "on" }, StringArray { "node", "3", "off" }, StringArray { "node", "3", "gain", "1" } })
+        f.check(args, 1, "\"Missing: Old[1mOne\" could not be loaded. It cannot be enabled, disabled or changed.");
     for (auto* n : { "0", "5", "-1", "1.0", "x", "", "99999999999999999999", " 1" })
     {
         CAPTURE(n);
@@ -1134,7 +1265,7 @@ TEST_CASE("cli: node settings are read and written in their own units", "[cli]")
     const auto before = xmlOf(toValueTree(f.c));
     f.check({ "node", "1", "threshold", "1" }, 1, "\"1\" is not allowed for threshold. Allowed: -80.0 to 0.0 dB.");
     for (auto& bad : { String("nan"), String("-nan"), String("inf"), String("-inf"), String("1e99"), String("-80.01"), String("0.001"), String("x"), String(), String("-45dB"), String("-45 dB"),
-                       String("-45,5"), String("0x1"), String("--5"), String("on"), String("\x1b[2J"), String::repeatedString("9", 900000) })
+                       String("-45,5"), String("-1e4294967297"), String("-1E4294967296"), String("-1e-4294967296"), String("0x1"), String("--5"), String("on"), String("\x1b[2J"), String::repeatedString("9", 900000) })
     {
         const auto r = f.run({ "node", "1", "threshold", bad });
         CHECK(r.code == 1);
@@ -1142,6 +1273,7 @@ TEST_CASE("cli: node settings are read and written in their own units", "[cli]")
         CHECK_FALSE(r.text.containsChar(0x1b));
         CHECK(r.text.length() < 400);
     }
+    for (auto* number : { "1e5", "1E-05", "-1.5e+038" }) CHECK(isNumber(number));
     f.check({ "node", "2", "detector", "1" }, 1, "\"1\" is not allowed for detector. Allowed: Peak, RMS.");
     f.check({ "node", "3", "b1_on", "1" }, 1, "\"1\" is not allowed for b1_on. Allowed: on, off.");
     f.check({ "node", "4", "speed", "1" }, 1, "\"Pitch Shift\" has no setting \"speed\". Its settings are: pitch, formant.");
@@ -1225,7 +1357,8 @@ TEST_CASE("cli: every command but mute is refused while the chain or the audio i
                         StringArray { "node", "1", "off" }, StringArray { "node", "1", "threshold", "-10" }, StringArray { "preset", "select", "Voice" }, StringArray { "login", "on" } })
     {
         CAPTURE(args.joinIntoString(" "));
-        CHECK(codeOf(answerCommand(commandRequest(args, inTime(), appVersionLabel(), json), true, [&](const StringArray& a, const juce::MemoryBlock& input) { return f.run(a, input); })) == 1);
+        const auto input = args[1] == "import" ? json : juce::MemoryBlock();
+        CHECK(codeOf(answerCommand(commandRequest(args, inTime(), appVersionLabel(), input), true, [&](const StringArray& a, const juce::MemoryBlock& input) { return f.run(a, input); })) == 1);
     }
     CHECK(f.store.presetNames() == StringArray { "Voice" });
     CHECK(f.mics.isEmpty());

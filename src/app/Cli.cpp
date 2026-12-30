@@ -39,6 +39,8 @@ CliReply help(int code)
 }
 
 juce::String shownName(const juce::String& preset) { return visibleText(preset, 200); }
+// What was typed, for a message. Cut first: visibleText() reads on over what it leaves out, which can be 2 MB.
+juce::String shownArgument(const juce::String& arg) { return visibleText(arg.substring(0, 1000), 200).quoted(); }
 
 // The store takes seconds for a huge name, and no usable one is over 200 bytes.
 bool isHuge(const juce::String& name) { return name.getNumBytesAsUTF8() > 1024; }
@@ -58,7 +60,7 @@ Found findPreset(const PresetStore& store, const juce::String& wanted)
     }
     if (name.isEmpty())
     {
-        return { {}, "There is no preset " + visibleText(wanted, 200).quoted() + ". "
+        return { {}, "There is no preset " + shownArgument(wanted) + ". "
                          + (names.isEmpty() ? juce::String("There are no presets yet.") : "The presets are: " + shownList(names, true) + ".") };
     }
     return { name, {} };
@@ -123,7 +125,7 @@ CliReply device(MainWindow::Content& content, bool input, const juce::StringArra
     }
     if (args.size() == 1) return { 0, lines.joinIntoString("\n") };
 
-    const auto kind = juce::String(input ? "input" : "output"), wanted = args[1];
+    const auto kind = juce::String(input ? "input" : "output"), wanted = visibleText(args[1].substring(0, 1000), 500); // as the lists show it
     chosen = shownUids.indexOf(wanted);
     if (chosen < 0)
     {
@@ -133,14 +135,18 @@ CliReply device(MainWindow::Content& content, bool input, const juce::StringArra
             if (labels[i] == wanted || plain) { chosen = i; matches.add(shownUids[i]); } // plain: without "(Bluetooth)"
         }
         if (matches.size() > 1) return { 1, "More than one " + kind + " is called " + wanted.quoted() + ". Choose it by its UID: " + shownList(matches, true) + "." };
-        if (chosen < 0) return { 1, "There is no " + kind + " " + visibleText(wanted, 200).quoted() + ". The " + kind + "s are: " + shownList(labels, true) + "." };
+        if (chosen < 0 && wanted.equalsIgnoreCase("default")) chosen = shownUids.indexOf("default");
+        if (chosen < 0)
+            return { 1, "There is no " + kind + " " + shownArgument(wanted) + ". "
+                            + (labels.isEmpty() ? "There are no " + kind + "s." : "The " + kind + "s are: " + shownList(labels, true) + ".") };
     }
     if (input) content.header.onMicChanged(uids[chosen]);
     else content.header.onSinkChanged(uids[chosen]);
     content.header.refresh();
     const auto status = content.header.currentModel().status;
     const bool ok = status.startsWith("Running") || status.startsWith("Auto:") || status.startsWith("Stopped"); // Off or Auto keeps the mic released
-    return { ok ? 0 : 1, ok ? juce::String() : visibleText(status, 1000) };
+    if (!ok) return { 1, visibleText(status, 1000) + "\nThe choice was kept." };
+    return { 0, visibleText(status.fromFirstOccurrenceOf(" | ", false, false), 1000) }; // the warnings that the window shows
 }
 
 // The text that the window's slider shows for `value`.
@@ -193,19 +199,17 @@ CliReply node(MainWindow::Content& content, const juce::StringArray& args)
     const bool isPosition = args[1].isNotEmpty() && args[1].length() < 6 && args[1].containsOnly("0123456789");
     const int i = isPosition ? args[1].getIntValue() - 1 : -1;
     if (i < 0 || i >= chain.size())
-        return { 1, "There is no node " + visibleText(args[1], 200).quoted() + ". "
+        return { 1, "There is no node " + shownArgument(args[1]) + ". "
                         + (chain.size() == 0 ? juce::String("The chain is empty.") : "The nodes are 1 to " + juce::String(chain.size()) + ".") };
-    auto* live = chain.liveNode(chain.entryId(i));
+    if (isMissing(i)) return { 1, nameOf(i).quoted() + " could not be loaded. It cannot be enabled, disabled or changed." };
     if (args.size() == 3)
     {
-        if (isMissing(i)) return { 1, nameOf(i).quoted() + " could not be loaded, so it cannot be enabled or disabled." };
-        const bool off = args[2] == "off";
-        if (live->isBypassed() != off) chain.setBypassed(chain.entryId(i), off);
+        chain.setBypassed(chain.entryId(i), args[2] == "off");
         return {};
     }
     if (chain.typeId(i).startsWith("plugin:")) return { 1, nameOf(i).quoted() + " is a plugin. Its settings are in its own window." };
     juce::StringArray lines, ids;
-    for (auto* any : live->getParameters())
+    for (auto* any : chain.liveNode(chain.entryId(i))->getParameters())
     {
         auto* p = dynamic_cast<juce::RangedAudioParameter*>(any);
         if (p == nullptr) continue;
@@ -213,12 +217,12 @@ CliReply node(MainWindow::Content& content, const juce::StringArray& args)
         lines.add(p->paramID + "\t" + currentValue(*p) + "\t" + allowedValues(*p));
         if (args.size() == 2 || args[2] != p->paramID) continue;
         const auto value = parsedValue(*p, args[3]);
-        if (!value) return { 1, visibleText(args[3], 200).quoted() + " is not allowed for " + p->paramID + ". Allowed: " + allowedValues(*p) + "." };
+        if (!value) return { 1, shownArgument(args[3]) + " is not allowed for " + p->paramID + ". Allowed: " + allowedValues(*p) + "." };
         p->setValueNotifyingHost(p->convertTo0to1(*value)); // as the window's slider: the open settings, the sound and autosave follow
         return {};
     }
     if (args.size() == 2) return { 0, lines.joinIntoString("\n") };
-    return { 1, nameOf(i).quoted() + " has no setting " + visibleText(args[2], 200).quoted() + ". Its settings are: " + ids.joinIntoString(", ") + "." };
+    return { 1, nameOf(i).quoted() + " has no setting " + shownArgument(args[2]) + ". Its settings are: " + ids.joinIntoString(", ") + "." };
 }
 
 // Request: version, deadline, number of arguments, arguments, input (its length in bytes, then the bytes). The version stays first, so that any app can name a mismatch.
@@ -236,15 +240,17 @@ bool toText(const void* data, juce::int64 size, juce::String& text)
     text = juce::String::fromUTF8(utf8, (int) size);
     return true;
 }
-bool readText(juce::MemoryInputStream& in, juce::String& text)
+bool readText(juce::MemoryInputStream& in, juce::String& text, juce::int64 maxBytes) // the size first: converting takes time
 {
     if (in.getNumBytesRemaining() < 4) return false;
     const auto size = in.readInt();
-    if (size < 0 || size > in.getNumBytesRemaining()) return false;
+    if (size < 0 || size > maxBytes || size > in.getNumBytesRemaining()) return false;
     const auto* data = static_cast<const char*>(in.getData()) + in.getPosition();
     in.skipNextBytes(size);
     return toText(data, size, text);
 }
+
+bool takesInput(const juce::StringArray& args) { return args[0] == "preset" && args[1] == "import"; }
 
 int print(const CliReply& reply, FILE* out, FILE* err)
 {
@@ -315,8 +321,9 @@ int commandMain(const juce::StringArray& args, FILE* in, FILE* out, FILE* err, c
 {
     if (args[0] == "help" || args[0] == "--help" || args[0] == "-h") return print(help(args.size() == 1 ? 0 : 2), out, err);
     if (args[0] == "--version" && args.size() == 1) return print({ 0, "MicChain " + appVersionLabel() }, out, err);
-    if (args[0] == "preset" && args[1] == "import" && args.size() <= 3) return print(askToImport(args, in, portName, timeoutSeconds), out, err);
-    return print(isKnown(args[0]) ? ask(args, {}, portName, timeoutSeconds) : help(2), out, err);
+    if (takesInput(args) && args.size() <= 3) return print(askToImport(args, in, portName, timeoutSeconds), out, err);
+    const bool chooses = (args[0] == "input" || args[0] == "output") && args.size() > 1; // it has no result, only warnings
+    return print(isKnown(args[0]) ? ask(args, {}, portName, timeoutSeconds) : help(2), chooses ? err : out, err);
 }
 
 juce::MemoryBlock commandRequest(const juce::StringArray& args, double deadline, const juce::String& version, const juce::MemoryBlock& input)
@@ -339,7 +346,7 @@ juce::MemoryBlock answerCommand(juce::MemoryBlock request, bool busy, const CliR
         const CliReply unreadable { 3, "MicChain could not read the request." };
         juce::MemoryInputStream in(request, false);
         juce::String version;
-        if (!readText(in, version)) return unreadable;
+        if (!readText(in, version, 100)) return unreadable;
         if (version != appVersionLabel())
             return { 3, "MicChain " + appVersionLabel() + " is running, but this command is from " + visibleText(version, 100) + ". Quit and reopen MicChain." };
         if (in.getNumBytesRemaining() < 12) return unreadable;
@@ -349,11 +356,11 @@ juce::MemoryBlock answerCommand(juce::MemoryBlock request, bool busy, const CliR
         for (int i = 0; i < count; ++i)
         {
             juce::String arg;
-            if (!readText(in, arg) || in.getPosition() > (juce::int64) maxArgumentBytes) return unreadable;
+            if (!readText(in, arg, (juce::int64) maxArgumentBytes - in.getPosition())) return unreadable;
             args.add(arg);
         }
         if (count < 0 || in.getNumBytesRemaining() < 4) return unreadable;
-        if (const auto size = in.readInt(); size != in.getNumBytesRemaining()) return unreadable;
+        if (const auto size = in.readInt(); size != in.getNumBytesRemaining() || (size > 0 && !takesInput(args))) return unreadable;
         if (!(juce::Time::getMillisecondCounterHiRes() < deadline)) return { 3, "MicChain got the command too late and did not start it." };
         const bool mute = !args.isEmpty() && args[0] == "mute"; // changes no node, and must not wait, like the shortcut
         if ((busy && !mute) || running) return { 1, "MicChain is busy with another command, a change of the chain or the start of the audio. Nothing was changed. Try again." };

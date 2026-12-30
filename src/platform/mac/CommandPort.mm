@@ -1,8 +1,7 @@
 #include "platform/CommandPort.h"
 #include <juce_events/juce_events.h>
 #include <cerrno>
-#include <cmath>
-#include <poll.h>
+#include <sys/select.h>
 #include <unistd.h>
 #import <CoreFoundation/CoreFoundation.h>
 
@@ -80,8 +79,13 @@ Sent sendCommand(const juce::String& name, const juce::MemoryBlock& request, juc
     const auto data = CFDataCreateWithBytesNoCopy(nullptr, static_cast<const UInt8*>(request.getData()), (CFIndex) request.getSize(), kCFAllocatorNull);
     CFDataRef answer = nullptr;
     SInt32 status;
-    do // Sending waits only if the app is hung and its queue is full. In short steps: the two time limits would add up.
-        status = CFMessagePortSendRequest(port, 0, data, 0.1, juce::jmax(0.0, end - now()), CFSTR("micchain.reply"), &answer);
+    // Sending waits only if the app is busy and its queue is full. In steps, because the two time limits add up; no shorter ones,
+    // because each writes a line to the log. Never gives up before `end`: the app could still start the request until then.
+    do
+    {
+        const auto left = juce::jmax(0.0, end - now());
+        status = CFMessagePortSendRequest(port, 0, data, juce::jmin(1.0, left), left, CFSTR("micchain.reply"), &answer);
+    }
     while (status == kCFMessagePortSendTimeout && now() < end);
     CFRelease(data);
     CFRelease(port);
@@ -103,15 +107,23 @@ bool isTerminal(FILE* f) { return isatty(fileno(f)) != 0; }
 Input readInput(FILE* f, size_t maxBytes, double seconds, juce::MemoryBlock& data)
 {
     const auto end = juce::Time::getMillisecondCounterHiRes() + seconds * 1000.0;
+    const int file = fileno(f);
+    if (file < 0 || file >= FD_SETSIZE) return Input::failed; // select() cannot watch it. Standard input is 0
     data.setSize(maxBytes + 1); // only the pages that are written to take memory
     size_t size = 0;
     while (size < data.getSize())
     {
-        const auto left = end - juce::Time::getMillisecondCounterHiRes();
-        pollfd waiting { fileno(f), POLLIN, 0 };
-        if (left <= 0 || poll(&waiting, 1, (int) std::ceil(left)) == 0) return Input::late;
-        // an error of poll() is ignored: read() reports it, and works for a file that poll() does not know
-        const auto n = read(fileno(f), static_cast<char*>(data.getData()) + size, data.getSize() - size);
+        const auto left = (juce::int64) (end - juce::Time::getMillisecondCounterHiRes());
+        if (left <= 0) return Input::late;
+        fd_set waiting;
+        FD_ZERO(&waiting);
+        FD_SET(file, &waiting);
+        timeval limit { (time_t) (left / 1000), (suseconds_t) (left % 1000 * 1000) };
+        const int ready = select(file + 1, &waiting, nullptr, nullptr, &limit); // not poll(): on macOS it misses the end of a named pipe
+        if (ready == 0) return Input::late;
+        if (ready < 0 && errno == EINTR) continue;
+        // read() reports any other error of select()
+        const auto n = read(file, static_cast<char*>(data.getData()) + size, data.getSize() - size);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0) return Input::failed;
         if (n == 0) break;

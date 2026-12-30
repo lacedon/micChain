@@ -7,6 +7,7 @@ namespace micchain
 inline bool isNumber(const juce::String& padded)
 {
     const auto text = padded.trimCharactersAtStart(" ").trimCharactersAtEnd(" ");
+    if (text.fromFirstOccurrenceOf("e", false, true).length() > 4) return false; // JUCE overflows on a huge exponent: 1e4294967297 would be 10
     auto rest = text.getCharPointer();
     const double v = juce::CharacterFunctions::readDoubleValue(rest);
     return rest.isEmpty() && text.containsAnyOf("0123456789") && text.containsOnly("0123456789+-.eE") && std::isfinite((float) v);

@@ -130,11 +130,11 @@ The link stays valid after an update from inside the app. If MicChain is in anot
 | `micchain preset` | Lists the presets | One per line: `*` (the current one) or `-`, a tab, the name |
 | `micchain preset select NAME` | Selects a preset, like the **Presets** menu | |
 | `micchain preset export NAME > FILE` | Writes a saved preset as a [preset file](#import-and-export) | The file's content |
-| `micchain preset import [NAME] < FILE` | Saves a preset from a preset file, without selecting it. Without NAME, the name in the file is used. An existing preset is never replaced | The name, then any plugins that are missing |
+| `micchain preset import [NAME] < FILE` | Saves a preset from a preset file, without selecting it. Without NAME, the name in the file is used. An existing preset is never replaced. The input must end within 120 seconds | The name, then any plugins that are missing |
 | `micchain input` | Lists the microphones | One per line: `*` (the chosen one) or `-`, a tab, the name, a tab, the UID (`default` for **Default**) |
-| `micchain input NAME`, `micchain output NAME` | Chooses the microphone or the output, like the lists in the window. The UID works too, and is needed if two devices have the same name | |
+| `micchain input NAME`, `micchain output NAME` | Chooses the microphone or the output, like the lists in the window. The UID works too, and is needed if two devices have the same name. If the audio cannot start with it, the command returns 1, but the choice is kept, as in the window | A warning of the window, for example about feedback, goes to standard error; the exit code is then still 0 |
 | `micchain output` | Lists the outputs | As for `input` |
-| `micchain node` | Lists the nodes of the chain | One per line: the number, a tab, `on`, `off` or `missing`, a tab, the name |
+| `micchain node` | Lists the nodes of the chain. The number is the position in the chain and can change with it: a script should list the nodes first | One per line: the number, a tab, `on`, `off` or `missing`, a tab, the name |
 | `micchain node N on`, `micchain node N off` | Enables or disables node N | |
 | `micchain node N` | Lists the settings of node N, not for plugins | One per line: the setting, a tab, the value, a tab, the allowed values |
 | `micchain node N SETTING VALUE` | Changes a setting, for example `micchain node 2 threshold -45`. The value has no unit and must be one of the allowed ones | |
