@@ -65,6 +65,8 @@ public:
         stopTimer();
         hotKey.reset(); // first: a press must not reach a window or status item that is being torn down
         tray.reset(); // before the window: its menu uses it, and a plugin closing below can run a message loop
+        settings.retry(); // a mute state that could not be written
+        if (autoSaver != nullptr) autoSaver->flush(); // before any plugin window closes: the process may end in there
         window->closePluginWindows(); // while all else still exists: a plugin can run a message loop here, and timers use the window
         juce::Desktop::getInstance().removeDarkModeSettingListener(&darkModeListener);
         updates.reset();
@@ -73,9 +75,8 @@ public:
         consumerWatcher.reset();
         window.reset(); // closes plugin editors and cancels any scan before the plugin instances / engine go away
         watcher.reset();
-        if (autoSaver != nullptr) autoSaver->flush();
+        if (autoSaver != nullptr) autoSaver->flush(); // again: a plugin can change its state while its window closes
         autoSaver.reset();
-        settings.retry(); // likewise for a mute state that could not be written
         closeDevice(); // not stop(): quitting must not wait
         juce::LookAndFeel::setDefaultLookAndFeel(nullptr); // only an open alert may be left, and it falls back to JUCE's own; detach before freeing it
         lookAndFeel.reset();
