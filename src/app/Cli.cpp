@@ -146,7 +146,7 @@ CliReply device(MainWindow::Content& content, bool input, const juce::StringArra
     const auto status = content.header.currentModel().status;
     const bool ok = status.startsWith("Running") || status.startsWith("Auto:") || status.startsWith("Stopped"); // Off or Auto keeps the mic released
     if (!ok) return { 1, visibleText(status, 1000) + "\nThe choice was kept." };
-    return { 0, visibleText(status.fromFirstOccurrenceOf(" | ", false, false), 1000) }; // the warnings that the window shows
+    return { 0, outputWarnings(content.header.currentModel()).joinIntoString("\n") }; // not cut out of the status: that has more than warnings
 }
 
 // The text that the window's slider shows for `value`.
@@ -258,7 +258,7 @@ int print(const CliReply& reply, FILE* out, FILE* err)
     const auto size = text.getNumBytesAsUTF8();
     auto* to = reply.code == 0 ? out : err;
     const bool whole = std::fwrite(text.toRawUTF8(), 1, size, to) == size && std::fflush(to) == 0;
-    if (whole || reply.code != 0) return reply.code;
+    if (whole || reply.code != 0 || to == err) return reply.code; // to == err: only a warning was lost
     std::fputs("Could not write the whole output.\n", err);
     return 1;
 }

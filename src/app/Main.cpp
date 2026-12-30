@@ -360,12 +360,11 @@ private:
             m.latency = lat;
             m.latency.nodeLatencySamples = controller.totalLatencySamples();
             m.cpu = deviceManager.getCpuUsage();
-            const auto warn = micchain::sinkWarning(m.devices, m.sinkUid, micchain::mac::isBluetooth(m.sinkUid));
-            const juce::String autoNote = mode == micchain::ListenMode::Auto && !autoOk ? "Auto needs a virtual output like BlackHole - running as On" : "";
-            m.status = statusText;
-            for (auto& extra : { autoNote, warn }) if (extra.isNotEmpty()) m.status << " | " << extra;
-            window->setOutputNote((autoNote.isNotEmpty() && warn.isNotEmpty() ? autoNote + "\n" : autoNote) + warn);
             m.listenMode = mode;
+            const auto warnings = micchain::outputWarnings(m);
+            m.status = statusText;
+            for (auto& extra : warnings) m.status << " | " << extra;
+            window->setOutputNote(warnings.joinIntoString("\n"));
             m.micAccess = micWatch.access;
             m.rawCompare = engine.isRawCompare(); // shown by the sidebar's Processing checkbox
             m.muted = engine.isMuted();
@@ -488,11 +487,7 @@ private:
         auto in = mac::queryLatency(action.inputUid, true), out = mac::queryLatency(action.sinkUid, false);
         l.inputDeviceLatency = in.latency; l.inputSafetyOffset = in.safetyOffset;
         l.outputDeviceLatency = out.latency; l.outputSafetyOffset = out.safetyOffset;
-        return "Running: mic -> " + sinkName + ", " + juce::String(l.sampleRate / 1000.0, 1) + " kHz, buffer "
-               + juce::String(l.bufferSize) + (l.bufferSize != bufferSize ? " (requested " + juce::String(bufferSize) + ")" : "")
-               + " | computed >= " + juce::String(l.totalMs(), 2) + " ms (excludes aggregate drift-correction latency)"
-               + (l.overBudget() ? " (OVER 10 ms)" : "")
-               + (action.monitorUid.isNotEmpty() && mac::isBluetooth(action.monitorUid) ? " | Bluetooth monitor adds latency to the monitor path only" : "");
+        return runningStatus(sinkName, l, bufferSize, action.monitorUid.isNotEmpty() && mac::isBluetooth(action.monitorUid));
     }
     // A choice of the user always tries again, also after too many failed starts. Off and a waiting Auto stay released.
     void onUserChange()

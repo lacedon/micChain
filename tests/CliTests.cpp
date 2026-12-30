@@ -1103,8 +1103,17 @@ struct DeviceRig : CliRig
             model.micUid = uid.isEmpty() ? model.defaultInputUid : uid;
         };
         w.header.onSinkChanged = [this](String uid) { sinks.add(uid); model.sinkUid = uid; };
+        w.header.pollModel = [this] // the status as Main.cpp builds it, unless a test sets one
+        {
+            auto m = model;
+            if (running) m.status = runningStatus(m.sinkUid, LatencyInputs(), 64, false);
+            for (auto& extra : outputWarnings(m)) m.status << " | " << extra;
+            return m;
+        };
     }
+    bool running = true;
 };
+const String feedback = "Output goes to a real device - watch for feedback if the mic can hear it", bluetooth = "Bluetooth output adds latency to the main path";
 }
 
 TEST_CASE("cli: input and output list the devices as the window does", "[cli]")
@@ -1133,9 +1142,10 @@ TEST_CASE("cli: input and output choose by name or uid", "[cli]")
     f.check({ "input", "Default (MacBook Microphone)" }, 0, ""); // as it is listed
     f.check({ "input", "USB-B" }, 0, "");
     CHECK(f.mics == StringArray { "AIR-IN", "", "", "USB-B" });
-    f.check({ "output", "AirPods (Bluetooth)" }, 0, "");
-    f.check({ "output", "AirPods" }, 0, "");
-    f.check({ "output", "SPK" }, 0, "");
+    f.check({ "output", "AirPods (Bluetooth)" }, 0, feedback + " | " + bluetooth);
+    f.check({ "output", "AirPods" }, 0, feedback + " | " + bluetooth);
+    f.check({ "output", "SPK" }, 0, feedback);
+    f.model.sinkUid = "BH";
     CHECK(f.sinks == StringArray { "AIR-OUT", "AIR-OUT", "SPK" });
     f.check({ "input", "Default" }, 0, "");
     CHECK(f.mics[4] == "");
@@ -1165,35 +1175,65 @@ TEST_CASE("cli: input and output choose by name or uid", "[cli]")
 TEST_CASE("cli: input and output print the window's warnings as warnings", "[cli]")
 {
     DeviceRig f;
-    f.model.status = "Running: mic -> Speakers | Output goes to a real device | Bluetooth\x1b output";
     Served app(f);
-    for (auto& args : { StringArray { "output", "SPK" }, StringArray { "input", "USB-A" } })
+    const auto warned = [&](const StringArray& args, const String& warning)
     {
+        CAPTURE(args.joinIntoString(" "));
         const auto p = command(args, app.name);
+        CHECK(f.w.header.currentModel().status.contains(" | computed >= ")); // the audio runs, and this is no warning
         CHECK(p.code == 0);
         CHECK(p.out.isEmpty());
-        CHECK(p.err == "Output goes to a real device | Bluetooth output\n");
-    }
+        CHECK(p.err == warning);
+    };
+    warned({ "output", "BlackHole 2ch" }, "");
+    warned({ "input", "USB-A" }, "");
+    warned({ "output", "SPK" }, feedback + "\n");
+    warned({ "input", "USB-B" }, feedback + "\n");
+    warned({ "output", "AIR-OUT" }, feedback + " | " + bluetooth + "\n");
+    f.model.listenMode = ListenMode::Auto;
+    f.model.autoAvailable = false;
+    warned({ "output", "SPK" }, "Auto needs a virtual output like BlackHole - running as On\n" + feedback + "\n");
     CHECK(command({ "output" }, app.name).out.contains("Speakers\tSPK\n")); // a list is a result
+}
+
+TEST_CASE("cli: a choice succeeded also if its warning cannot be written", "[cli]") // micchain output SPK 2>&-
+{
+    DeviceRig f;
+    Served app(f);
+    int code = -1;
+    std::atomic<bool> done { false };
+    std::thread t([&]
+    {
+        auto *out = std::tmpfile(), *closed = std::fopen("/dev/null", "r");
+        code = commandMain({ "output", "SPK" }, stdin, out, closed, app.name, 5);
+        std::fclose(out);
+        std::fclose(closed);
+        done = true;
+    });
+    CHECK(pumpUntil([&] { return done.load(); }));
+    t.join();
+    CHECK(code == 0);
+    CHECK(f.sinks == StringArray { "SPK" });
 }
 
 TEST_CASE("cli: input and output report audio that cannot start, and keep the choice", "[cli]")
 {
     DeviceRig f;
+    f.running = false;
     for (auto* status : { "Error: No microphone", "Error: microphone access is off", "Waiting for microphone access" })
     {
         f.model.status = status;
         f.check({ "input", "USB-A" }, 1, String(status) + "\nThe choice was kept.");
-        f.check({ "output", "SPK" }, 1, String(status) + "\nThe choice was kept.");
+        f.check({ "output", "SPK" }, 1, status + (" | " + feedback) + "\nThe choice was kept.");
         CHECK(f.model.micUid == "USB-A");
         CHECK(f.model.sinkUid == "SPK");
         f.model.sinkUid = "BH";
     }
-    for (auto* status : { "Stopped (mic released)", "Auto: waiting for an app to use BlackHole", "Auto: running (used by X)", "Running: mic -> BlackHole 2ch" })
+    for (auto* status : { "Stopped (mic released)", "Auto: waiting for an app to use BlackHole", "Auto: running (used by X)" })
     {
         f.model.status = status;
         f.check({ "input", "USB-A" }, 0, "");
-        f.check({ "output", "SPK" }, 0, "");
+        f.check({ "output", "SPK" }, 0, feedback);
         f.model.sinkUid = "BH";
     }
 }
