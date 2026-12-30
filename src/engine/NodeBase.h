@@ -17,7 +17,7 @@ public:
     virtual juce::ValueTree getStateTree() { return apvts.copyState(); }
     virtual bool setStateTree(const juce::ValueTree& t) { if (!t.hasType(apvts.state.getType())) return false; apvts.replaceState(t); return true; }
 
-    void setBypassed(bool b) noexcept;
+    virtual void setBypassed(bool b); // message thread
     bool isBypassed() const noexcept;
 
     // Final: meter input -> processNode (unless bypassed) -> drop invalid samples -> meter output. Meters channel 0.

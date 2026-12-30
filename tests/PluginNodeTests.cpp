@@ -570,3 +570,122 @@ TEST_CASE("PluginNode: enabling after a bypass does not call the plugin's reset(
     node.setBypassed(false); node.processBlock(b, m);
     CHECK(fake->resets == 0);
 }
+
+namespace
+{
+// Holds one block of audio, and runs a hook while it is prepared or processes, as a plugin with a message loop would.
+struct Holding : Fake
+{
+    std::function<void()> onPrepare, onProcess;
+    float held = 0.f;
+    bool* destroyed = nullptr;
+    explicit Holding(bool stereo = false) : Fake(stereo) {}
+    ~Holding() override { if (destroyed != nullptr) *destroyed = true; }
+    void prepareToPlay(double sr, int n) override { Fake::prepareToPlay(sr, n); held = 0.f; if (auto h = std::exchange(onPrepare, nullptr)) h(); }
+    void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    {
+        if (auto h = std::exchange(onProcess, nullptr)) h();
+        const float next = b.getSample(0, 0);
+        b.clear();
+        for (int c = 0; c < getMainBusNumOutputChannels(); ++c) b.setSample(c, 0, held);
+        held = next;
+    }
+};
+}
+
+TEST_CASE("PluginNode: enabling a bypassed plugin plays nothing it heard before", "[plugin][node]")
+{
+    Host h;
+    auto n = h.make(); // AUDelay: 1 s of echo
+    firstParam(*n)->setValueNotifyingHost(0.5f);
+    n->prepareToPlay(kSr, kBlock);
+    for (int k = 0; k < 400; ++k) { auto x = sine(kBlock); run(*n, x); }
+    n->setBypassed(true);
+    std::vector<float> x(kBlock, 0.f); run(*n, x);
+    n->setBypassed(false);
+    float peak = 0.f;
+    for (int k = 0; k < 3000; ++k) { x.assign(kBlock, 0.f); run(*n, x); for (float v : x) peak = std::max(peak, std::abs(v)); }
+    CHECK(peak == 0.f);
+    CHECK(firstParam(*n)->getValue() == Catch::Approx(0.5f)); // settings survive the restart
+}
+
+TEST_CASE("PluginNode: a plugin restarts when it is enabled after a bypass, and only then", "[plugin][node]")
+{
+    auto owned = std::make_unique<Holding>(); auto& p = *owned;
+    PluginNode n(std::move(owned), fakeDesc());
+    n.setBypassed(true); n.setBypassed(false);
+    CHECK(p.prepares == 0); // not prepared yet: the chain does that
+    n.prepareToPlay(kSr, kBlock);
+    std::vector<float> x(kBlock, 0.25f); run(n, x);
+    n.setBypassed(false);
+    n.setBypassed(true);
+    CHECK(p.prepares == 1);
+
+    std::vector<float> during(kBlock, 0.5f);
+    p.onPrepare = [&] { run(n, during); }; // the audio thread comes by during the restart
+    n.setBypassed(false);
+    CHECK(p.prepares == 2);
+    CHECK(during == std::vector<float>(kBlock, 0.5f));
+    CHECK(p.getSampleRate() == kSr);
+    CHECK(n.getLatencySamples() == 37);
+    x.assign(kBlock, 0.f); run(n, x);
+    CHECK(x == std::vector<float>(kBlock, 0.f));
+
+    n.setBypassed(true);
+    p.onPrepare = [&] { n.setBypassed(true); }; // clicked again while the plugin runs a message loop
+    n.setBypassed(false);
+    CHECK(n.isBypassed());
+}
+
+TEST_CASE("PluginNode: enabling does not wait for or restart a plugin that is still processing", "[plugin][node]")
+{
+    auto owned = std::make_unique<Holding>(); auto& p = *owned;
+    PluginNode n(std::move(owned), fakeDesc());
+    n.prepareToPlay(kSr, kBlock);
+    p.onProcess = [&] { n.setBypassed(true); n.setBypassed(false); };
+    std::vector<float> x(kBlock, 0.25f); run(n, x);
+    CHECK(p.prepares == 1);
+    CHECK_FALSE(n.isBypassed());
+}
+
+TEST_CASE("PluginNode: a device start during the restart wins", "[plugin][node][reentrant]")
+{
+    auto owned = std::make_unique<Holding>(true); auto& p = *owned; // stereo: goes through the scratch buffer
+    PluginNode n(std::move(owned), fakeDesc());
+    n.prepareToPlay(kSr, kBlock);
+    n.setBypassed(true);
+    p.onPrepare = [&] { n.prepareToPlay(2 * kSr, 4 * kBlock); };
+    n.setBypassed(false);
+    CHECK(p.getSampleRate() == 2 * kSr);
+    CHECK(p.getBlockSize() == 4 * kBlock);
+    std::vector<float> x(4 * kBlock, 0.25f); run(n, x); // ASan: the scratch buffer fits the new block size
+}
+
+TEST_CASE("PluginNode: enabling does not restart a plugin that is being prepared", "[plugin][node][reentrant]")
+{
+    auto owned = std::make_unique<Holding>(); auto& p = *owned;
+    PluginNode n(std::move(owned), fakeDesc());
+    n.prepareToPlay(kSr, kBlock);
+    n.setBypassed(true);
+    p.onPrepare = [&] { n.setBypassed(false); }; // clicked while a device start runs a message loop in the plugin
+    n.prepareToPlay(kSr, kBlock);
+    CHECK(p.prepares == 2);
+    CHECK_FALSE(n.isBypassed());
+}
+
+TEST_CASE("ChainController: a plugin removed while it restarts stays alive until the restart ends", "[plugin][controller][reentrant]")
+{
+    bool destroyed = false, during = true; // outlives the rig, whose plugins write to it when destroyed
+    Rig rig; NodeRegistry r;
+    Holding* p = nullptr;
+    const auto type = "plugin:" + fakeDesc().createIdentifierString();
+    r.registerNode(type, "Holding", [&] { auto o = std::make_unique<Holding>(); p = o.get(); return std::make_unique<PluginNode>(std::move(o), fakeDesc()); });
+    ChainController c(rig.e, r);
+    const auto id = c.insert(0, type);
+    c.setBypassed(id, true);
+    p->destroyed = &destroyed;
+    p->onPrepare = [&] { c.remove(id); rig.e.collectGarbage(); during = destroyed; };
+    CHECK(c.setBypassed(id, false));
+    CHECK_FALSE(during);
+    CHECK(c.size() == 0);
+}

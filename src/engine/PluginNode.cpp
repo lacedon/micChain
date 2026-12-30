@@ -90,7 +90,9 @@ void PluginNode::prepareToPlay(double sr, int block) { guarded(guard, getTypeId(
 
 void PluginNode::preparePlugin(double sr, int block)
 {
+    const juce::ScopedValueSetter<bool> busy(preparing, true);
     ready = false; // processNode passes audio through unless everything below checks out
+    rate = sr;
     maxBlock = block;
     if (!configureLayout() || block <= 0) return;
     if (prepared) instance->releaseResources(); // never re-prepare a live instance
@@ -114,9 +116,23 @@ int PluginNode::totalChannels() const
 
 void PluginNode::releaseResources() { instance->releaseResources(); prepared = false; }
 
+void PluginNode::setBypassed(bool b)
+{
+    // Not taken: the audio thread is still in the last block before the bypass, or this is a nested call during a restart,
+    // so there is nothing old to forget. Waiting here would freeze the app if the plugin hangs.
+    const juce::SpinLock::ScopedTryLockType lock(inUse);
+    const bool restart = lock.isLocked() && prepared && !preparing && isBypassed() && !b;
+    NodeBase::setBypassed(b); // before the restart, so a bypass clicked while the plugin runs a message loop wins
+    if (!restart) return;
+    // That message loop may also start the audio device with other values: then prepare again with those.
+    double r; int n;
+    do { r = rate; n = maxBlock; prepareToPlay(r, n); } while (r != rate || n != maxBlock);
+}
+
 void PluginNode::processNode(juce::AudioBuffer<float>& b)
 {
-    if (!ready) return;
+    const juce::SpinLock::ScopedTryLockType lock(inUse);
+    if (!lock.isLocked() || !ready) return; // restarting: pass the audio through
     midi.clear();
     auto* io = b.getWritePointer(0);
     const int total = b.getNumSamples();
