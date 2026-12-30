@@ -6,8 +6,8 @@
 
 namespace micchain
 {
-// Hosts a juce::AudioPluginInstance as a mono node. Prefers a mono/mono plugin layout, else stereo (mono input duplicated to
-// both channels, output = average of both). State tree: type "Plugin", properties "description" (PluginDescription XML string)
+// Hosts a juce::AudioPluginInstance as a mono node with a mono or stereo main bus (mono input duplicated to both channels,
+// output = average of both). Extra buses the plugin will not switch off get silence in and are ignored out. State tree: type "Plugin", properties "description" (PluginDescription XML string)
 // and "state" (base64 of plugin getStateInformation,
 // or the last state read or restored if that throws or gives nothing).
 class PluginNode : public NodeBase
@@ -19,7 +19,7 @@ public:
     static std::unique_ptr<PluginNode> create(const juce::PluginDescription&, juce::AudioPluginFormatManager&, juce::String& error);
 
     juce::String getTypeId() const override { return "plugin:" + desc.createIdentifierString(); }
-    // Non-RT. Negotiated once (cached; later calls never touch the instance). Prefers the plugin's default main-bus layout (stereo if default is stereo, else mono). Negotiates the main-bus layout (mono, else stereo; other buses disabled). False = plugin unusable (node then passes audio through).
+    // Non-RT. Negotiated once (cached; later calls never touch the instance). Prefers the plugin's default main-bus layout (stereo if default is stereo, else mono), with other buses disabled, or left as they are if the plugin refuses that (not for Audio Unit mixers, splitters and mergers). False = plugin unusable (node then passes audio through).
     bool configureLayout();
     juce::AudioPluginInstance* plugin() noexcept { return instance.get(); }
     bool creatingEditor = false; // message thread: set while plugin()'s editor is being created
@@ -34,6 +34,8 @@ protected:
     void processNode(juce::AudioBuffer<float>&) override;
 private:
     void preparePlugin(double sr, int maxBlock);
+    int totalChannels() const; // what processBlock() must be given
+    static constexpr int kMaxChannels = 32; // from 32 channels on, a juce::AudioBuffer view allocates on the audio thread
     PluginLoadGuard* guard = nullptr;
     std::unique_ptr<juce::AudioPluginInstance> instance;
     juce::PluginDescription desc;

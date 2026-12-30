@@ -37,17 +37,23 @@ bool PluginNode::configureLayout()
     layoutDone = true;
     if (instance->getBusCount(true) < 1 || instance->getBusCount(false) < 1) return false;
     const bool defaultStereo = instance->getMainBusNumInputChannels() == 2 && instance->getMainBusNumOutputChannels() == 2;
-    for (bool wantStereo : { defaultStereo, !defaultStereo })
-    {
-        auto l = instance->getBusesLayout();
-        const auto cs = wantStereo ? CS::stereo() : CS::mono();
-        l.inputBuses.set(0, cs); l.outputBuses.set(0, cs);
-        for (int i = 1; i < l.inputBuses.size(); ++i) l.inputBuses.set(i, CS::disabled());
-        for (int i = 1; i < l.outputBuses.size(); ++i) l.outputBuses.set(i, CS::disabled());
-        const int n = wantStereo ? 2 : 1;
-        if (instance->setBusesLayout(l) && instance->getMainBusNumInputChannels() == n && instance->getMainBusNumOutputChannels() == n)
-        { stereo = wantStereo; return layoutOk = true; }
-    }
+    // Other buses off; only if the plugin refuses that in both layouts (every Audio Unit does), keep them and feed them silence.
+    // Not for Audio Unit mixers, splitters and mergers: they stay refused (a mixer starts silent).
+    const bool mayKeep = desc.pluginFormatName != "AudioUnit" || desc.category == "Effect";
+    for (bool keepOthers : { false, true })
+        for (bool wantStereo : { defaultStereo, !defaultStereo })
+        {
+            if (keepOthers && !mayKeep) return false;
+            auto l = instance->getBusesLayout();
+            const auto cs = wantStereo ? CS::stereo() : CS::mono();
+            l.inputBuses.set(0, cs); l.outputBuses.set(0, cs);
+            for (int i = 1; !keepOthers && i < l.inputBuses.size(); ++i) l.inputBuses.set(i, CS::disabled());
+            for (int i = 1; !keepOthers && i < l.outputBuses.size(); ++i) l.outputBuses.set(i, CS::disabled());
+            const int n = wantStereo ? 2 : 1;
+            if (instance->setBusesLayout(l) && instance->getMainBusNumInputChannels() == n && instance->getMainBusNumOutputChannels() == n
+                && totalChannels() < kMaxChannels)
+            { stereo = wantStereo; return layoutOk = true; }
+        }
     return false;
 }
 
@@ -92,12 +98,18 @@ void PluginNode::preparePlugin(double sr, int block)
     instance->prepareToPlay(sr, block);
     prepared = true;
     const int n = stereo ? 2 : 1;
-    if (instance->getTotalNumInputChannels() != n || instance->getTotalNumOutputChannels() != n) return; // never feed a mismatched buffer
+    if (instance->getMainBusNumInputChannels() != n || instance->getMainBusNumOutputChannels() != n
+        || totalChannels() >= kMaxChannels) return; // never feed a mismatched buffer
     ready = true;
-    scratch.setSize(2, block);
+    scratch.setSize(totalChannels(), block);
     midi.ensureSize(2048);
     // shortcut: latency is read once here; a plugin whose latency changes later is not tracked. Upgrade: poll/listen in the controller.
     setLatencySamples(instance->getLatencySamples());
+}
+
+int PluginNode::totalChannels() const
+{
+    return juce::jmax(instance->getTotalNumInputChannels(), instance->getTotalNumOutputChannels());
 }
 
 void PluginNode::releaseResources() { instance->releaseResources(); prepared = false; }
@@ -111,7 +123,7 @@ void PluginNode::processNode(juce::AudioBuffer<float>& b)
     for (int pos = 0; pos < total; pos += maxBlock)
     {
         const int n = juce::jmin(maxBlock, total - pos);
-        if (!stereo)
+        if (scratch.getNumChannels() == 1)
         {
             float* ch[1] = { io + pos };
             juce::AudioBuffer<float> view(ch, 1, n);
@@ -119,10 +131,11 @@ void PluginNode::processNode(juce::AudioBuffer<float>& b)
             continue;
         }
         scratch.copyFrom(0, 0, io + pos, n);
-        scratch.copyFrom(1, 0, io + pos, n);
-        juce::AudioBuffer<float> view(scratch.getArrayOfWritePointers(), 2, n);
+        if (stereo) scratch.copyFrom(1, 0, io + pos, n);
+        for (int c = stereo ? 2 : 1; c < scratch.getNumChannels(); ++c) scratch.clear(c, 0, n); // sidechain etc: silence
+        juce::AudioBuffer<float> view(scratch.getArrayOfWritePointers(), scratch.getNumChannels(), n);
         instance->processBlock(view, midi);
-        auto* l = scratch.getReadPointer(0); auto* r = scratch.getReadPointer(1);
+        auto* l = scratch.getReadPointer(0); auto* r = scratch.getReadPointer(stereo ? 1 : 0);
         for (int i = 0; i < n; ++i) io[pos + i] = 0.5f * (l[i] + r[i]);
     }
 }
