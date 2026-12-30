@@ -3,6 +3,7 @@
 #include "AppMenu.h"
 #include "AppUpdates.h"
 #include "platform/mac/StatusItem.h"
+#include "platform/mac/HotKey.h"
 #include "platform/mac/LoginItem.h"
 #include "platform/mac/DeviceWatcher.h"
 #include "platform/mac/BlackHoleConsumers.h"
@@ -40,6 +41,7 @@ public:
         window->onRetryPlugin([this](const juce::String& typeId) { loadGuard.allow(typeId); });
         window->setLevelMeters(&engine.inputMeter(), &engine.outputMeter());
         statusText = "Starting...";
+        engine.setMuted(settings.muted()); // before any audio, and before the window first reads it
         setupUpdates();
         setupHeader();
         applyStatus(start());
@@ -48,6 +50,10 @@ public:
         if (aggregate != nullptr) watcher->watchSubDevices(micchain::mac::objectIdsForUids({ active.inputUid.toStdString(), active.sinkUid.toStdString() }));
         tray = std::make_unique<micchain::mac::StatusItem>([this] { return trayState(); },
                                                            [this](int id, juce::String preset) { onTrayChoice(id, preset); });
+        tray->setMuted(engine.isMuted());
+        hotKey = std::make_unique<micchain::mac::HotKey>([this] { setMuted(!engine.isMuted()); });
+        hotKey->set(settings.muteShortcut()); // refused: the menu ticks Off, the saved choice is kept
+        refreshAppMenu();
         startTimerHz(10);
         reportUnfinishedLoad();
         if (launchProblem.isNotEmpty()) window->showError(launchProblem);
@@ -55,7 +61,8 @@ public:
     void shutdown() override
     {
         stopTimer();
-        tray.reset(); // first: its menu uses the window, and a plugin closing below can run a message loop
+        hotKey.reset(); // first: a press must not reach a window or status item that is being torn down
+        tray.reset(); // before the window: its menu uses it, and a plugin closing below can run a message loop
         juce::Desktop::getInstance().removeDarkModeSettingListener(&darkModeListener);
         updates.reset();
         juce::MenuBarModel::setMacMainMenu(nullptr);
@@ -90,6 +97,9 @@ private:
         h.startUpdate = [this] { if (updates != nullptr) updates->start(); };
         h.checkForUpdates = [this] { if (updates != nullptr) updates->check(); };
         h.showError = MainWindow::Content::showAlert;
+        // The menu is created before the hot key: until then nothing is registered.
+        h.muteShortcut = [this] { return hotKey != nullptr ? hotKey->current() : micchain::MuteShortcut::off; };
+        h.setMuteShortcut = [this](micchain::MuteShortcut s) { return hotKey != nullptr && hotKey->set(s); };
         appMenu = std::make_unique<micchain::AppMenu>(settings, std::move(h));
         // The Settings menu is a menu bar item of its own (next to the app menu); JUCE rebuilds it from the model when the items change.
         appMenu->onChanged = [this] { refreshAppMenu(); };
@@ -136,6 +146,7 @@ private:
         s.presets = store.presetNames();
         s.currentPreset = window->currentPreset();
         s.saveFailing = autoSaver != nullptr && autoSaver->problem().isNotEmpty();
+        s.muted = engine.isMuted();
         if (updates != nullptr) { s.updateLabel = updates->menuLabel(); s.updateEnabled = updates->canStart(); }
         return s;
     }
@@ -144,6 +155,7 @@ private:
         using namespace micchain;
         if (id == TrayId::quit) quit();
         else if (id == TrayId::open) window->showWindow();
+        else if (id == TrayId::mute) setMuted(!engine.isMuted());
         else if (id == TrayId::update) { if (updates != nullptr) updates->start(); }
         else if (preset.isNotEmpty() && presetsUsable()) window->loadPreset(preset);
     }
@@ -163,6 +175,15 @@ public:
     }
 
 private:
+    // The one way mute changes (hot key, status item, window). The engine holds the state; the others show it.
+    void setMuted(bool on)
+    {
+        engine.setMuted(on);
+        if (tray != nullptr) tray->setMuted(on);
+        settings.setMuted(on); // a failed save is not reported: mute already works, and an alert would interrupt the app in use
+        window->header().refresh();
+    }
+
     void timerCallback() override
     {
         engine.collectGarbage();
@@ -309,6 +330,7 @@ private:
             m.listenMode = mode;
             m.micAccess = micWatch.access;
             m.rawCompare = engine.isRawCompare(); // shown by the sidebar's Processing checkbox
+            m.muted = engine.isMuted();
             window->setModel(m);
             window->setSaveWarning(autoSaver != nullptr ? autoSaver->problem() : juce::String()); // null on the first refresh
             return m;
@@ -320,6 +342,7 @@ private:
             onUserChange();
         };
         h.onRawCompareChanged = [this](bool on) { engine.setRawCompare(on); };
+        h.onMutedChanged = [this](bool on) { setMuted(on); };
         h.onListenModeChanged = [this](micchain::ListenMode m) { setMode(m); };
         h.onSinkChanged = [this](juce::String uid) { setSink(uid); };
         h.onSinkChannelChanged = [this](int c) { setSinkChannel(c); };
@@ -500,6 +523,7 @@ private:
     std::unique_ptr<micchain::MicChainLookAndFeel> lookAndFeel; // declared before window: outlives it
     std::unique_ptr<MainWindow> window;
     std::unique_ptr<micchain::mac::StatusItem> tray; // created in initialise(): the status item needs a running NSApplication
+    std::unique_ptr<micchain::mac::HotKey> hotKey;   // the system-wide mute shortcut; created after the tray
     bool running = false;
     // A call that waits, see timerCallback(). Kept apart: a waiting rebuild() must not force a restart, because starting
     // creates an aggregate device, and that is a device change which would ask for the next one.
