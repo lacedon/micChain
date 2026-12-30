@@ -172,14 +172,14 @@ TEST_CASE("header: latency readout drops when the limiter is bypassed (poll path
     CHECK(text() == before);
 }
 
-TEST_CASE("chain controller: pitch shift adds 10 ms, none when bypassed")
+TEST_CASE("chain controller: pitch shift adds 7 ms, none when bypassed")
 {
     auto& r = NodeRegistry::builtIn();
     test::Rig rig { 1.f };
     ChainController c { rig.e, r };
     c.insert(0, "pitch");
     rig.e.prepare(test::kSr, test::kBlock);
-    CHECK(c.totalLatencySamples() == juce::roundToInt(0.010 * test::kSr));
+    CHECK(c.totalLatencySamples() == juce::roundToInt(0.007 * test::kSr));
     c.setBypassed(c.entryId(0), true);
     CHECK(c.totalLatencySamples() == 0);
 }
