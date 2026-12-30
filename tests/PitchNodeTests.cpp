@@ -2,6 +2,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <limits>
 #include <random>
 #include <vector>
@@ -115,7 +116,7 @@ double centroid(const std::vector<float>& x, double f0, double lo, double hi)
 }
 
 // Power in the harmonics of f0 against everything else (dB), over 32768 samples from 48000: what is left is artefact.
-double harmonicToRestDb(const std::vector<float>& x, double f0)
+double harmonicToRestDb(const std::vector<float>& x, double f0, double sr = 48000.0)
 {
     constexpr int n = 32768;
     double total = 0, harmonic = 0, sum = 0, sum2 = 0;
@@ -132,7 +133,7 @@ double harmonicToRestDb(const std::vector<float>& x, double f0)
         double s = 0, c = 0;
         for (int i = 0; i < n; ++i)
         {
-            const double v = w[(size_t) i] * x[(size_t) (48000 + i)], p = 2.0 * kPi * h * f0 * i / 48000.0;
+            const double v = w[(size_t) i] * x[(size_t) (48000 + i)], p = 2.0 * kPi * h * f0 * i / sr;
             s += v * std::sin(p);
             c += v * std::cos(p);
         }
@@ -261,6 +262,41 @@ TEST_CASE("pitch: a low voice stays clean at the deepest formant")
             const double snr = harmonicToRestDb(r.run(voice(f, 2)), f * std::pow(2.0, pitch / 12.0));
             INFO(f << " Hz, pitch " << pitch << ": " << snr << " dB");
             CHECK(snr > 35.0);
+        }
+}
+
+// From 96 kHz up refine() compares every second sample, so its two interleaved rows have to be picked correctly.
+TEST_CASE("pitch: a steady vowel comes out clean at 96 kHz")
+{
+    for (double f : { 150.0, 220.0, 390.0 })
+    {
+        Rig r(96000.0);
+        r.both(-2, 0);
+        const double snr = harmonicToRestDb(r.run(voice(f, 2, 96000.0)), f * std::pow(2.0, -2.0 / 12.0), 96000.0);
+        INFO(f << " Hz: " << snr << " dB");
+        CHECK(snr > 30.0);
+    }
+}
+
+// Where a loudness swell comes out tells how late a voiced sound is: the latency, not a pitch period more.
+TEST_CASE("pitch: a voiced sound comes out as late as the reported latency")
+{
+    auto swellPhase = [](const std::vector<float>& v)
+    {
+        std::complex<double> sum;
+        for (int i = 48000; i < 96000; ++i) sum += std::pow((double) v[(size_t) i], 2) * std::polar(1.0, -2.0 * kPi * 4.0 * i / 48000.0);
+        return sum;
+    };
+    for (double f : { 110.0, 220.0 })
+        for (float pitch : { -1.f, -3.f })
+        {
+            auto x = voice(f, 2);
+            for (size_t i = 0; i < x.size(); ++i) x[i] *= (float) (0.5 - 0.5 * std::cos(2.0 * kPi * 4.0 * (double) i / 48000.0));
+            Rig r;
+            r.both(pitch, 0);
+            const double delay = -std::arg(swellPhase(r.run(x)) / swellPhase(x)) * 48000.0 / (2.0 * kPi * 4.0);
+            INFO(f << " Hz, pitch " << pitch << ": " << delay << " samples");
+            CHECK(std::abs(delay - r.n.getLatencySamples()) < 48.0); // 1 ms
         }
 }
 
