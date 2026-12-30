@@ -16,7 +16,7 @@ Latency target: under 10 ms from mic in to virtual device out at a 64-sample buf
 - **Listening mode:** *Off* releases the mic, *On* holds it, *Auto* opens the mic only while another app is reading the output device and releases it otherwise (no permanent orange mic indicator).
 - **Selectable output device and channel pair** (default BlackHole 2ch, channels 1–2).
 - **Headphone monitor** with its own level control.
-- **Mute** from any app with a system-wide shortcut (Control-Shift-Command-M by default), from the menu bar menu, or with the checkbox at the bottom of the window. Other apps and the monitor get silence; audio keeps running and the microphone stays open, so the macOS microphone indicator stays on. Mute is remembered after a restart.
+- **Mute** from any app with a system-wide shortcut (Control-Shift-Command-M by default), from the menu bar menu, or with the checkbox at the bottom of the window. Other apps and the monitor get silence; audio keeps running and the microphone stays open, so the macOS microphone indicator stays on. Mute is remembered after a restart; if it cannot be saved, the window and the menu bar menu say so.
 - **Presets** (whole chain, saved by name) and **autosave** of the current chain and settings in `~/Library/Application Support/MicChain`.
 - **Light and dark themes** (or follow macOS), and **launch at login**, both in the Settings menu. A status item (top right) keeps the presets close. The audio keeps running when the window is closed.
 - **Device hot-plug and sleep/wake handling:** the audio path is rebuilt when devices change or the Mac wakes.
@@ -85,7 +85,7 @@ The settings are in the **Settings** menu in the menu bar (between the app menu 
 
 - **Theme**: Light, Dark, or Auto (match macOS). Auto follows the system appearance live. The choice is saved in `settings.xml` next to the presets.
 - **Launch at Login**: ticked while MicChain is a login item. macOS owns this setting, so it also follows changes made in System Settings.
-- **Mute Shortcut**: Off, Control-Shift-Command-M (default), Control-Shift-Command-0 or F13. It works while another app is in front and needs no Accessibility permission. Shortcuts follow key positions, not the letters of your keyboard layout. While MicChain holds a shortcut, the same one in another app may not work; choose Off to release it. The tick shows what is really registered: it is on Off if another app already held the saved shortcut at launch.
+- **Mute Shortcut**: Off, Control-Shift-Command-M (default), Control-Shift-Command-0 or F13. It works while another app is in front and needs no Accessibility permission. Shortcuts follow key positions, not the letters of your keyboard layout. While MicChain holds a shortcut, the same one in another app may not work; choose Off to release it. The tick shows what is really registered. If another app already held the saved shortcut at launch, it is on Off and the menu bar menu says so; MicChain tries the saved one again at the next launch.
 
 ### Updates
 
@@ -154,6 +154,8 @@ Command-line tools (in `build/micchain_<name>_artefacts/`):
 
 ## Troubleshooting
 
+- **Mute is not being saved:** MicChain may not start in the same mute state next time. Free some disk space, or unlock the files in the MicChain data folder and make them writable; the warning goes away once a save works.
+- **The settings were reset:** `settings.xml` was damaged or could not be read, so theme, mute, the mute shortcut and the update check are back to their defaults, and the microphone is not muted. A damaged file is kept as `settings.bad-<time>.xml` in the MicChain data folder.
 - **Changes are not being saved:** the warning in the window (and in the menu bar menu) means the chain will be lost on quit. If it asks you to check the free disk space and that the files are not locked or read-only, free some space, or unlock the files in the MicChain data folder and make them writable; the warning goes away once a save works. If the saved chain could not be read at launch, give yourself permission to read `current.xml`, then quit and reopen MicChain.
 - **A node is missing after opening a preset, or after launch:** it was saved by a newer version of MicChain, and this version does not know the node, so it is left out. Update MicChain before saving over the preset, or the node is lost from it. For the saved chain, the original is kept as `current.bad-<time>.xml` in the MicChain data folder. A preset that cannot be opened at all leaves the chain as it was, and a saved chain that cannot be opened is replaced by the default chain.
 - **No sound in Zoom/OBS:** the output in MicChain must be BlackHole 2ch, and the app's microphone must also be BlackHole 2ch. Check that Listening isn't Off, and **Processing is on** is checked (unchecked passes the raw mic).

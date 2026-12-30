@@ -118,7 +118,8 @@ juce::String describeStatusButton(bool muted)
 {
     NSButton* button = [NSButton buttonWithTitle:@"" target:nil action:nil];
     NSString* symbol = showMuted(button, muted);
-    return juce::String::fromUTF8(symbol.UTF8String) + " | " + juce::String::fromUTF8(button.accessibilityTitle.UTF8String);
+    return juce::String::fromUTF8(symbol.UTF8String) + " | " + juce::String::fromUTF8(button.accessibilityTitle.UTF8String)
+           + (button.image.isTemplate ? " | template" : "");
 }
 
 juce::StringArray describeTrayMenu(const std::vector<TrayItem>& model)

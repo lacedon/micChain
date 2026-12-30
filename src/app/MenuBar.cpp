@@ -17,6 +17,7 @@ std::vector<TrayItem> buildTrayMenuModel(const TrayState& s)
         { "Quit", TrayId::quit, false, true, {} },
     };
     if (s.updateLabel.isNotEmpty()) items.insert(items.begin() + 3, { s.updateLabel, TrayId::update, false, s.updateEnabled, {} });
+    if (s.shortcutRefused) items.insert(items.begin() + 1, { "Mute shortcut is used by another app", -1, false, false, {} });
     if (s.saveFailing) items.insert(items.begin() + 1, { "Changes are not being saved", -1, false, false, {} });
     return items;
 }

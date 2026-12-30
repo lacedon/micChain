@@ -1,4 +1,5 @@
 #include "persistence/SettingsStore.h"
+#include "persistence/PresetStore.h"
 
 namespace micchain
 {
@@ -51,15 +52,51 @@ MuteShortcut SettingsStore::muteShortcut() const
     return MuteShortcut::controlShiftCommandM;
 }
 
-bool SettingsStore::setMuted(bool on) { return set(mutedKey, on ? "true" : "false"); }
+bool SettingsStore::setMuted(bool on)
+{
+    unsavedMute = on;
+    return set(mutedKey, on ? "true" : "false");
+}
 bool SettingsStore::setMuteShortcut(MuteShortcut s) { return set(muteShortcutKey, shortcutText[(int) s]); }
+
+juce::String SettingsStore::problem() const
+{
+    if (!unsavedMute || *unsavedMute == muted()) return {};
+    return *unsavedMute ? "Mute is not being saved: MicChain may start unmuted next time."
+                        : "Unmute is not being saved: MicChain may start muted next time.";
+}
+
+void SettingsStore::retry()
+{
+    if (unsavedMute) setMuted(*unsavedMute);
+}
+
+juce::String SettingsStore::resetIfUnreadable()
+{
+    if (!file().existsAsFile() || readRoot(file()) != nullptr) return {};
+    juce::File copy;
+    if (!keepCopy(file(), &copy))
+        return "The settings file could not be read, so the settings, including mute, are at their defaults: the microphone is not muted. "
+               "Check the file's permissions, then quit and reopen MicChain. File: " + file().getFullPathName();
+    set(mutedKey, "false"); // a fresh file, so that this is said once
+    return "The settings file was damaged, so the settings, including mute, were reset: the microphone is not muted.\n\n"
+           "The original file is kept as " + copy.getFullPathName() + ".";
+}
 
 bool SettingsStore::set(const juce::String& key, const juce::String& value)
 {
     auto root = readRoot(file());
-    if (root == nullptr) root = std::make_unique<juce::XmlElement>("settings");
+    if (root == nullptr)
+    {
+        if (!keepCopy(file())) return false; // never replace what could not be kept
+        root = std::make_unique<juce::XmlElement>("settings");
+    }
+    if (unsavedMute) root->setAttribute(mutedKey, *unsavedMute ? "true" : "false");
     root->setAttribute(key, value);
-    if (!base.createDirectory()) return false;
-    return root->writeTo(file());
+    const auto text = root->toString();
+    // not XmlElement::writeTo: writeWhole also notices a full disk
+    if (!writeWhole(file(), text.toRawUTF8(), text.getNumBytesAsUTF8())) return false;
+    unsavedMute.reset();
+    return true;
 }
 }

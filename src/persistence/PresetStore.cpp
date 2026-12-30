@@ -109,27 +109,27 @@ static juce::File presetFile(const PresetStore& s, const juce::String& name)
     const auto safe = PresetStore::sanitizeName(name);
     return safe.isEmpty() ? juce::File() : s.presetsDir().getChildFile(safe + ".xml");
 }
+bool keepCopy(const juce::File& f, juce::File* copy)
+{
+    if (isMissing(f)) return true; // nothing to keep
+    juce::MemoryBlock bytes;
+    if (!readWhole(f, bytes)) return false;
+    const auto stem = f.getFileNameWithoutExtension() + ".bad-";
+    for (auto& old : f.getParentDirectory().findChildFiles(juce::File::findFiles, false, stem + "*.xml"))
+        if (old.hasIdenticalContentTo(f)) // one copy per content, however often it is launched
+        {
+            if (copy != nullptr) *copy = old;
+            return true;
+        }
+    const auto bad = f.getSiblingFile(stem + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S") + ".xml").getNonexistentSibling();
+    if (!writeWhole(bad, bytes.getData(), bytes.getSize())) return false;
+    if (copy != nullptr) *copy = bad;
+    return true;
+}
+
 bool PresetStore::backupCurrent(juce::File* copy)
 {
-    const auto current = currentFile();
-    const auto keep = [&]
-    {
-        if (isMissing(current)) return true; // nothing to keep
-        juce::MemoryBlock bytes;
-        if (!readWhole(current, bytes)) return false;
-        for (auto& old : base.findChildFiles(juce::File::findFiles, false, "current.bad-*.xml"))
-            if (old.hasIdenticalContentTo(current)) // one copy per content, however often it is launched
-            {
-                if (copy != nullptr) *copy = old;
-                return true;
-            }
-        const auto bad = base.getChildFile("current.bad-" + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S") + ".xml")
-                             .getNonexistentSibling();
-        if (!writeWhole(bad, bytes.getData(), bytes.getSize())) return false;
-        if (copy != nullptr) *copy = bad;
-        return true;
-    };
-    backupPending = !keep();
+    backupPending = !keepCopy(currentFile(), copy);
     return !backupPending;
 }
 

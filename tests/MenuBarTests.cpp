@@ -233,6 +233,24 @@ TEST_CASE("tray menu: Mute Microphone stays right under the status when an updat
 
 TEST_CASE("status item: the icon and its accessibility title say when muted (#20)")
 {
-    CHECK(mac::describeStatusButton(false) == "mic.fill | MicChain");
-    CHECK(mac::describeStatusButton(true) == "mic.slash.fill | MicChain, muted");
+    CHECK(mac::describeStatusButton(false) == "mic.fill | MicChain | template"); // template: follows the menu bar's colour
+    CHECK(mac::describeStatusButton(true) == "mic.slash.fill | MicChain, muted | template");
+}
+
+TEST_CASE("tray menu: one disabled line says the mute shortcut was refused (#20)")
+{
+    TrayState s; s.status = "Running";
+    const juce::String line = "Mute shortcut is used by another app";
+    CHECK_FALSE(mac::describeTrayMenu(buildTrayMenuModel(s)).joinIntoString("\n").contains(line));
+    s.shortcutRefused = true;
+    auto m = buildTrayMenuModel(s);
+    CHECK(m[1].label == line);
+    CHECK_FALSE(m[1].enabled);
+    CHECK(mac::describeTrayMenu(m).contains(line + " [disabled]"));
+    s.saveFailing = true;
+    s.updateLabel = "Update to v0.3.0";
+    m = buildTrayMenuModel(s);
+    const juce::StringArray expected { "Running [disabled]", "Changes are not being saved [disabled]", line + " [disabled]", "-",
+                                       "Mute Microphone", "Update to v0.3.0 [disabled]", "Presets [disabled]", "Open MicChain", "-", "Quit" };
+    CHECK(mac::describeTrayMenu(m) == expected);
 }

@@ -16,6 +16,7 @@ struct TrayState
     bool updateEnabled = false;
     bool saveFailing = false;
     bool muted = false;
+    bool shortcutRefused = false; // the saved mute shortcut could not be registered at launch
 };
 
 struct TrayItem
