@@ -1,7 +1,7 @@
-#include "Text.h"
+#include "platform/Text.h"
 #import <Foundation/Foundation.h>
 
-namespace micchain::mac
+namespace micchain::platform
 {
 bool isInvisible(juce::juce_wchar c)
 {

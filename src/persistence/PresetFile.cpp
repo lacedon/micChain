@@ -1,7 +1,7 @@
 #include "PresetFile.h"
 #include <algorithm>
 #include "PresetStore.h"
-#include "platform/mac/Text.h"
+#include "platform/Text.h"
 
 namespace micchain
 {
@@ -153,7 +153,7 @@ juce::String shortName(const juce::var& v)
     {
         auto c = p.getAndAdvance();
         if (c == '\t' || c == '\n' || c == '\r') c = ' ';
-        else if (mac::isInvisible(c)) continue; // it could make two names look the same
+        else if (platform::isInvisible(c)) continue; // it could make two names look the same
         name << c;
         ++length;
     }

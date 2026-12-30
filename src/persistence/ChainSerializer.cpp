@@ -1,6 +1,6 @@
 #include "ChainSerializer.h"
 #include "nodes/ParamUnits.h"
-#include "platform/mac/Text.h"
+#include "platform/Text.h"
 #include <utility>
 #include <vector>
 namespace micchain
@@ -63,7 +63,7 @@ juce::String shown(const juce::String& id, bool anyScript)
     {
         auto c = p.getAndAdvance();
         if (anyScript && (c == '\t' || c == '\n' || c == '\r')) c = ' ';
-        else if (anyScript && mac::isInvisible(c)) continue;
+        else if (anyScript && platform::isInvisible(c)) continue;
         text << (anyScript || (c >= 32 && c <= 126) ? c : (juce::juce_wchar) '?');
     }
     if (text.trim().isEmpty()) return "a node without a name";

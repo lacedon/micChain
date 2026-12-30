@@ -1,5 +1,5 @@
 #include "PresetLink.h"
-#include "platform/mac/Text.h"
+#include "platform/Text.h"
 
 namespace micchain
 {
@@ -79,7 +79,7 @@ struct PresetLink::Job : juce::Thread
                 return preset;
             }
             if (redirects >= limits.redirects) return refused("The link has too many redirects.");
-            url = mac::resolveUrl(url, next);
+            url = platform::resolveUrl(url, next);
         }
         return refused(timedOut ? "Loading the link took too long." : "The link could not be loaded. Check the link and the network.");
     }
