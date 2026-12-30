@@ -2,6 +2,8 @@
 #include "MenuBar.h"
 #include "AppMenu.h"
 #include "AppUpdates.h"
+#include "Cli.h"
+#include "platform/CommandPort.h"
 #include "platform/mac/StatusItem.h"
 #include "platform/mac/HotKey.h"
 #include "platform/mac/LoginItem.h"
@@ -21,6 +23,8 @@
 #include "persistence/AutoSaver.h"
 #include "persistence/ChainSerializer.h"
 #include "ui/MicChainLookAndFeel.h"
+
+static const char* const cliPortName = MICCHAIN_BUNDLE_ID ".cli";
 
 class MicChainApp : public juce::JUCEApplication, private juce::Timer
 {
@@ -60,11 +64,20 @@ public:
         reportUnfinishedLoad();
         if (settingsProblem.isNotEmpty()) launchProblem = settingsProblem + (launchProblem.isNotEmpty() ? "\n\n" : "") + launchProblem;
         if (launchProblem.isNotEmpty()) window->showError(launchProblem);
+        // last: no command may arrive before the chain is loaded
+        commandPort = std::make_unique<micchain::platform::CommandPort>(cliPortName, micchain::maxRequestBytes, [this](const juce::MemoryBlock& request)
+        {
+            return micchain::answerCommand(request, engine.isPreparing(), [this](const juce::StringArray& args)
+            {
+                return micchain::runCommand(args, window->body(), { micchain::mac::loginItemEnabled, micchain::mac::setLoginItemEnabled });
+            });
+        });
     }
     void shutdown() override
     {
         if (window == nullptr) std::_Exit(getApplicationReturnValue()); // a second quit from a plugin's event loop: all is saved, and JUCE would delete this object twice
         stopTimer();
+        commandPort.reset(); // as the hot key below
         hotKey.reset(); // first: a press must not reach a window or status item that is being torn down
         tray.reset(); // before the window: its menu uses it, and a plugin closing below can run a message loop
         settings.retry(); // a mute state that could not be written
@@ -548,6 +561,7 @@ private:
     std::unique_ptr<MainWindow> window;
     std::unique_ptr<micchain::mac::StatusItem> tray; // created in initialise(): the status item needs a running NSApplication
     std::unique_ptr<micchain::mac::HotKey> hotKey;   // the system-wide mute shortcut; created after the tray
+    std::unique_ptr<micchain::platform::CommandPort> commandPort; // `micchain <command>` in a terminal
     bool shortcutRefused = false;                    // the saved shortcut was refused at launch, and none chosen since
     bool running = false;
     // A call that waits, see timerCallback(). Kept apart: a waiting rebuild() must not force a restart, because starting
@@ -596,4 +610,15 @@ private:
     std::unique_ptr<micchain::AutoSaver> autoSaver; // after controller: destroyed first
 };
 
-START_JUCE_APPLICATION(MicChainApp)
+// START_JUCE_APPLICATION, except that `micchain <command>` ends before JUCE and AppKit start: no window, Dock icon or second app.
+JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wmissing-prototypes")
+JUCE_CREATE_APPLICATION_DEFINE(MicChainApp)
+int main(int argc, char* argv[])
+{
+    juce::StringArray args;
+    for (int i = 1; i < argc; ++i) args.add(juce::CharPointer_UTF8(argv[i]));
+    if (micchain::isCommand(args)) return micchain::commandMain(args, stdout, stderr, cliPortName);
+    juce::JUCEApplicationBase::createInstance = &juce_CreateApplication;
+    return juce::JUCEApplicationBase::main(argc, (const char**) argv);
+}
+JUCE_END_IGNORE_WARNINGS_GCC_LIKE

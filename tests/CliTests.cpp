@@ -1,0 +1,408 @@
+// Issue #100: the commands of `micchain <command>`. The ports have random names: no test may reach a MicChain the user runs.
+#include <atomic>
+#include <thread>
+#include <catch2/catch_test_macros.hpp>
+#include "ContentFixture.h"
+#include "PumpUntil.h"
+#include "app/Cli.h"
+#include "platform/CommandPort.h"
+
+using namespace micchain;
+using namespace micchain::test;
+using juce::String;
+using juce::StringArray;
+
+namespace
+{
+struct CliRig : ContentRig
+{
+    MainWindow::Content& w { build() };
+    bool login = false;
+    String loginProblem;
+    int alerts = 0;
+    HeaderBar::Model model;
+    CliRig()
+    {
+        w.showError = [this](const String&) { ++alerts; };
+        w.header.pollModel = [this] { return model; };
+        model.status = "Running: mic -> BlackHole 2ch";
+    }
+    ~CliRig() { CHECK(alerts == 0); } // a problem is printed, never shown
+    void save(const String& name, const StringArray& nodes)
+    {
+        c.loadEntries({});
+        for (auto& n : nodes) c.insert(c.size(), n);
+        REQUIRE(store.savePreset(name, toValueTree(c)));
+    }
+    CliReply run(const StringArray& args)
+    {
+        return runCommand(args, w, { [this] { return login; }, [this](bool on) { if (loginProblem.isEmpty()) login = on; return loginProblem; } });
+    }
+    void check(const StringArray& args, int code, const String& text)
+    {
+        CAPTURE(args.joinIntoString(" "));
+        const auto reply = run(args);
+        CHECK(reply.code == code);
+        CHECK(reply.text == text);
+    }
+};
+
+struct Printed { int code = -1; String out, err; double seconds = 0; };
+String contents(FILE* f)
+{
+    std::rewind(f);
+    juce::MemoryOutputStream all;
+    char buffer[4096];
+    while (const auto n = std::fread(buffer, 1, sizeof(buffer), f)) all.write(buffer, n);
+    std::fclose(f);
+    return all.toUTF8();
+}
+// The command as its own process would run it: on a second thread, while the message loop runs here (unless `!pump`).
+Printed command(const StringArray& args, const String& port, double timeout = 5, bool pump = true)
+{
+    Printed p;
+    auto *out = std::tmpfile(), *err = std::tmpfile();
+    std::atomic<bool> done { false };
+    std::thread t([&]
+    {
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+        p.code = commandMain(args, out, err, port, timeout);
+        p.seconds = (juce::Time::getMillisecondCounterHiRes() - start) / 1000.0;
+        done = true;
+    });
+    if (pump) pumpUntil([&] { return done.load(); });
+    t.join();
+    p.out = contents(out);
+    p.err = contents(err);
+    return p;
+}
+// The same in a process of its own. Needed for two commands at a time: within one process, senders share one connection.
+struct Process
+{
+    juce::ChildProcess child;
+    String output;
+    std::atomic<bool> done { false };
+    std::thread reader; // JUCE returns no output once it has seen that the process ended
+    Process(const StringArray& args, const String& port, double timeout = 5)
+    {
+        StringArray line { juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFullPathName(), "--command", port, String(timeout) };
+        line.addArray(args);
+        REQUIRE(child.start(line));
+        reader = std::thread([this] { output = child.readAllProcessOutput(); done = true; });
+    }
+    ~Process() { if (reader.joinable()) reader.join(); }
+    int exitCode() // waits, without the message loop
+    {
+        if (reader.joinable()) reader.join();
+        return child.waitForProcessToFinish(5000) ? (int) child.getExitCode() : -1;
+    }
+};
+String randomName() { return "micchain.tests." + juce::Uuid().toString(); }
+double inTime() { return juce::Time::getMillisecondCounterHiRes() + 60000; }
+
+// What answerCommand() hands to `run`; `ran` stays false if it refuses.
+struct Received { bool ran = false; StringArray args; juce::MemoryBlock reply; };
+Received receive(const juce::MemoryBlock& request, bool busy = false)
+{
+    Received r;
+    r.reply = answerCommand(request, busy, [&](const StringArray& a) { r.ran = true; r.args = a; return CliReply { 0, "done" }; });
+    return r;
+}
+int codeOf(const juce::MemoryBlock& reply) { return juce::MemoryInputStream(reply, false).readInt(); }
+}
+
+TEST_CASE("cli: preset lists and selects", "[cli]")
+{
+    CliRig f;
+    f.check({ "preset" }, 0, "");
+    f.check({ "preset", "select", "Voice" }, 1, "There is no preset \"Voice\". There are no presets yet.");
+    f.save("Voice", { "gate", "eq" });
+    f.save("My calls", { "gain" });
+    f.check({ "preset" }, 0, "-\tMy calls\n-\tVoice");
+
+    f.check({ "preset", "select", "Voice" }, 0, "");
+    CHECK(f.c.size() == 2);
+    CHECK(f.w.current == "Voice");
+    CHECK(f.w.canvas.tileForEntry(f.c.entryId(0)) != nullptr); // the window shows it
+    f.check({ "preset" }, 0, "-\tMy calls\n*\tVoice");
+
+    f.check({ "preset", "select", "Nothing" }, 1, "There is no preset \"Nothing\". The presets are: \"My calls\", \"Voice\".");
+    f.check({ "preset", "select", "" }, 1, "There is no preset \"\". The presets are: \"My calls\", \"Voice\".");
+    CHECK(f.w.current == "Voice");
+    CHECK(f.c.size() == 2);
+
+    if (f.store.listedName("MY CALLS").isNotEmpty()) // not on a case-sensitive volume
+    {
+        f.check({ "preset", "select", "MY CALLS" }, 0, "");
+        CHECK(f.w.current == "My calls");
+        f.check({ "preset" }, 0, "*\tMy calls\n-\tVoice");
+    }
+}
+
+TEST_CASE("cli: a preset that cannot be loaded, or not whole, gives 1 and the problem", "[cli]")
+{
+    CliRig f;
+    f.save("Voice", { "gate", "eq" });
+    f.check({ "preset", "select", "Voice" }, 0, "");
+    REQUIRE(f.store.presetsDir().getChildFile("Damaged.xml").replaceWithText("<MicChain version=\"1\"><Chain> x"));
+    const auto damaged = f.run({ "preset", "select", "Damaged" });
+    CHECK(damaged.code == 1);
+    CHECK(damaged.text.startsWith("Could not open the preset \"Damaged\"."));
+    CHECK(f.w.current == "Voice");
+    CHECK(f.c.size() == 2);
+
+    const auto text = f.store.presetsDir().getChildFile("Voice.xml").loadFileAsString();
+    REQUIRE(f.store.presetsDir().getChildFile("Newer.xml").replaceWithText(text.replace("typeId=\"eq\"", "typeId=\"future\"")));
+    const auto newer = f.run({ "preset", "select", "Newer" });
+    CHECK(newer.code == 1);
+    CHECK(newer.text.contains("\"future\""));
+    CHECK(f.w.current == "Newer"); // loaded without the node, as in the window
+    CHECK(f.c.size() == 1);
+}
+
+TEST_CASE("cli: selecting a preset opens no plugin window", "[cli]")
+{
+    CliRig f;
+    const auto plugin = f.addPlugin("Example EQ", "Maker");
+    f.save("Voice", { plugin, "gate" });
+    f.w.select(f.c.entryId(1));
+    const int windows = juce::Desktop::getInstance().getNumComponents();
+    f.check({ "preset", "select", "Voice" }, 0, "");
+    CHECK(f.c.size() == 2);
+    CHECK(juce::Desktop::getInstance().getNumComponents() == windows);
+}
+
+TEST_CASE("cli: login and latency", "[cli]")
+{
+    CliRig f;
+    f.check({ "login" }, 0, "off");
+    f.check({ "login", "on" }, 0, "");
+    CHECK(f.login);
+    f.check({ "login" }, 0, "on");
+    f.loginProblem = "macOS refused.";
+    f.check({ "login", "off" }, 1, "macOS refused.");
+    CHECK(f.login);
+
+    f.model.latency.inputDeviceLatency = 200;
+    f.check({ "latency" }, 0, formatLatency(f.model.latency).text);
+    f.model.status = "Auto: running (used by Example)";
+    f.model.latency.nodeLatencySamples = 480; // read when asked, not what the window showed last
+    f.check({ "latency" }, 0, formatLatency(f.model.latency).text);
+    for (auto* status : { "Stopped (mic released)", "Auto: waiting for an app to use BlackHole", "Error: no microphone" })
+    {
+        f.model.status = status; // the model keeps the last latency
+        f.check({ "latency" }, 1, "There is no latency to show, because the audio is not running: " + String(status));
+    }
+}
+
+TEST_CASE("cli: names are printed without control characters", "[cli]")
+{
+    CliRig f;
+    f.save("Voice", { "gate" });
+    const auto file = f.store.presetsDir().getChildFile("Voice.xml");
+    REQUIRE(file.copyFileTo(file.getSiblingFile("A\t\x1b[31mB\nC.xml")));
+    REQUIRE(file.moveFileTo(file.getSiblingFile("Vo" + String::charToString(0x202e) + "ice.xml"))); // reverses what follows
+    f.check({ "preset" }, 0, "-\tA [31mB C\n-\tVoice");
+    const auto unknown = f.run({ "preset", "select", "\x1b[2J" });
+    CHECK(unknown.code == 1);
+    CHECK_FALSE(unknown.text.containsChar(0x1b));
+    CHECK_FALSE(unknown.text.containsChar(0x202e));
+
+    REQUIRE(f.store.presetsDir().getChildFile("Da" + String::charToString(0x202e) + "maged.xml").replaceWithText("x"));
+    const auto damaged = f.run({ "preset", "select", "Da" + String::charToString(0x202e) + "maged" });
+    CHECK(damaged.text.startsWith("Could not open the preset \"Damaged\"."));
+
+    f.model.status = "Error: \x1b[31mno device";
+    CHECK_FALSE(f.run({ "latency" }).text.containsChar(0x1b));
+}
+
+TEST_CASE("cli: wrong usage gives 2 and the help text", "[cli]")
+{
+    CliRig f;
+    f.save("Voice", { "gate" });
+    const auto help = command({ "help" }, randomName()); // no app is running
+    CHECK(help.code == 0);
+    CHECK(help.err.isEmpty());
+    CHECK(help.out.startsWith("MicChain " + appVersionLabel() + "\n"));
+    for (auto* line : { "micchain preset ", "micchain preset select NAME ", "micchain latency ", "micchain login [on|off] ", "micchain help " })
+        CHECK(help.out.contains(line));
+    CHECK(command({ "--help" }, randomName()).out == help.out);
+
+    for (auto& args : { StringArray { "nonsense" }, StringArray { "" }, StringArray { "help", "me" } })
+    {
+        CAPTURE(args.joinIntoString(" "));
+        const auto wrong = command(args, randomName());
+        CHECK(wrong.code == 2);
+        CHECK(wrong.out.isEmpty());
+        CHECK(wrong.err == help.out);
+    }
+    for (auto& args : { StringArray { "preset", "Voice" }, StringArray { "preset", "select" }, StringArray { "preset", "select", "Voice", "x" },
+                        StringArray { "latency", "now" }, StringArray { "login", "ON" }, StringArray { "login", "on", "off" },
+                        StringArray { "nonsense" }, StringArray {} })
+    {
+        CAPTURE(args.joinIntoString(" "));
+        const auto wrong = f.run(args);
+        CHECK(wrong.code == 2);
+        CHECK(wrong.text.trimEnd() == help.out.trimEnd());
+    }
+    CHECK_FALSE(f.login);
+    CHECK(f.w.current.isEmpty());
+}
+
+TEST_CASE("cli: only a first argument without a dash is a command", "[cli]")
+{
+    CHECK_FALSE(isCommand({}));
+    CHECK_FALSE(isCommand({ "-psn_0_1" }));
+    CHECK_FALSE(isCommand({ "-NSDocumentRevisionsDebugMode", "YES" }));
+    CHECK(isCommand({ "--help" }));
+    CHECK(isCommand({ "help" }));
+    CHECK(isCommand({ "nonsense" }));
+}
+
+TEST_CASE("cli: request and reply survive encoding", "[cli]")
+{
+    const StringArray args { "preset", "", "two words", "\"quotes\" 'and' \\", String::fromUTF8("\xd0\x93\xd0\xbe\xd0\xbb\xd0\xbe\xd1\x81 \xf0\x9f\x8e\x99"), "line\nbreak", "" };
+    const auto request = commandRequest(args, inTime());
+    const auto got = receive(request);
+    CHECK(got.ran);
+    CHECK(got.args == args);
+    CHECK(codeOf(got.reply) == 0);
+
+    for (size_t length = 0; length < request.getSize(); ++length) // cut off anywhere
+        if (const auto r = receive({ request.getData(), length }); r.ran || codeOf(r.reply) != 3) FAIL("ran, cut at " << length);
+    auto more = request;
+    more.append("x", 1);
+    CHECK_FALSE(receive(more).ran);
+    for (size_t i = 0; i < request.getSize(); ++i) // damaged anywhere: must not crash or read past the end
+        for (const char value : { '\x7f', '\x80', '\xff' })
+        {
+            juce::MemoryBlock damaged(request);
+            damaged[i] = value;
+            receive(damaged);
+        }
+
+    const auto name = randomName();
+    const String answer = String::fromUTF8("\xd0\x93\xd0\xbe\xd0\xbb\xd0\xbe\xd1\x81\n\"two\"");
+    platform::CommandPort port(name, maxRequestBytes, [&](const juce::MemoryBlock& r)
+    {
+        return answerCommand(r, false, [&](const StringArray& a) { CHECK(a == args); return CliReply { 0, answer }; });
+    });
+    const auto p = command(args, name);
+    CHECK(p.code == 0);
+    CHECK(p.out == answer + "\n");
+    CHECK(p.err.isEmpty());
+}
+
+TEST_CASE("cli: a damaged reply gives 3", "[cli]")
+{
+    const auto name = randomName();
+    juce::MemoryBlock reply;
+    platform::CommandPort port(name, maxRequestBytes, [&](const juce::MemoryBlock&) { return reply; });
+    for (auto& [data, size] : { std::pair<const char*, size_t> { "\0\0\0", 3 }, { "\x04\0\0\0text", 8 }, { "\xff\xff\xff\xfftext", 8 }, { "\0\0\0\0\xc3", 5 } })
+    {
+        CAPTURE(size);
+        reply = { data, size };
+        const auto p = command({ "latency" }, name);
+        CHECK(p.code == 3);
+        CHECK(p.out.isEmpty());
+        CHECK(p.err == "MicChain sent an answer that this command cannot read. Quit and reopen MicChain.\n");
+    }
+}
+
+TEST_CASE("cli: another version, a late request and a request during another one do not run", "[cli]")
+{
+    const auto text = [](const juce::MemoryBlock& reply) { return String::fromUTF8((const char*) reply.getData() + 4, (int) reply.getSize() - 4); };
+    const auto other = receive(commandRequest({ "preset" }, inTime(), "v0.0.1"));
+    CHECK_FALSE(other.ran);
+    CHECK(codeOf(other.reply) == 3);
+    CHECK(text(other.reply) == "MicChain " + appVersionLabel() + " is running, but this command is from v0.0.1. Quit and reopen MicChain.");
+
+    for (const double deadline : { juce::Time::getMillisecondCounterHiRes() - 1, 0.0, std::numeric_limits<double>::quiet_NaN() })
+    {
+        const auto late = receive(commandRequest({ "preset" }, deadline));
+        CHECK_FALSE(late.ran);
+        CHECK(codeOf(late.reply) == 3);
+    }
+    const auto busy = receive(commandRequest({ "preset" }, inTime()), true);
+    CHECK_FALSE(busy.ran);
+    CHECK(codeOf(busy.reply) == 1);
+
+    // a plugin runs a message loop inside the first command, and a second one arrives there
+    CliRig f;
+    const auto name = randomName();
+    std::unique_ptr<Process> second;
+    int runs = 0;
+    platform::CommandPort port(name, maxRequestBytes, [&](const juce::MemoryBlock& r)
+    {
+        return answerCommand(r, false, [&](const StringArray& a)
+        {
+            if (++runs == 1)
+            {
+                second = std::make_unique<Process>(StringArray { "login", "on" }, name);
+                CHECK(pumpUntil([&] { return second->done.load(); })); // refused while the first one still runs
+            }
+            return f.run(a);
+        });
+    });
+    const auto first = command({ "login" }, name);
+    CHECK(runs == 1);
+    REQUIRE(second != nullptr);
+    CHECK(second->exitCode() == 1);
+    CHECK(second->output.endsWith("MicChain is busy with another command or is starting the audio. Nothing was changed. Try again.\n")); // JUCE's Debug build prints its version first
+    CHECK_FALSE(f.login);
+    CHECK(first.code == 0);
+    CHECK(first.out == "off\n");
+    CHECK(command({ "login", "on" }, name).code == 0); // free again
+    CHECK(f.login);
+}
+
+TEST_CASE("cli: no app and no answer give 3 with different messages", "[cli]")
+{
+    const auto name = randomName();
+    const auto none = command({ "preset" }, name);
+    CHECK(none.code == 3);
+    CHECK(none.err == "MicChain is not running.\n");
+    CHECK(none.seconds < 1);
+
+    int runs = 0;
+    platform::CommandPort port(name, maxRequestBytes, [&](const juce::MemoryBlock& r)
+    {
+        return answerCommand(r, false, [&](const StringArray&) { ++runs; return CliReply(); });
+    });
+    const auto hung = command({ "login", "on" }, name, 0.3, false);
+    CHECK(hung.code == 3);
+    CHECK(hung.out.isEmpty());
+    CHECK(hung.err == "MicChain did not answer. If it had already started the command, it may still finish it.\n");
+    CHECK(hung.seconds < 2);
+    CHECK(command({ "latency" }, name).code == 0); // the app is back ...
+    CHECK(runs == 1);                              // ... and does not carry out the one that was given up
+}
+
+TEST_CASE("cli: many commands to a hung app all give up in time", "[cli]")
+{
+    const auto name = randomName();
+    int runs = 0;
+    platform::CommandPort port(name, maxRequestBytes, [&](const juce::MemoryBlock& r)
+    {
+        return answerCommand(r, false, [&](const StringArray&) { ++runs; return CliReply(); });
+    });
+    std::vector<std::unique_ptr<Process>> processes; // more than the system queues for one port: then even sending has to wait
+    for (int i = 0; i < 10; ++i) processes.push_back(std::make_unique<Process>(StringArray { "login", "on" }, name, 1.0));
+    const auto start = juce::Time::getMillisecondCounter();
+    for (auto& p : processes)
+    {
+        CHECK(p->exitCode() == 3);
+        CHECK(p->output.contains("MicChain did not answer."));
+    }
+    CHECK(juce::Time::getMillisecondCounter() - start < 4000);
+    CHECK(command({ "latency" }, name).code == 0);
+    CHECK(runs == 1); // none of the ten
+}
+
+TEST_CASE("cli: output that cannot be written gives 1", "[cli]")
+{
+    auto *readOnly = std::fopen("/dev/null", "r"), *err = std::tmpfile();
+    CHECK(commandMain({ "help" }, readOnly, err, randomName()) == 1);
+    std::fclose(readOnly);
+    CHECK(contents(err) == "Could not write the whole output.\n");
+}
