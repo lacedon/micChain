@@ -1205,3 +1205,18 @@ TEST_CASE("reorder: a removal from the keyboard copes with plugin code that remo
     CHECK(focused.empty());
     CHECK(f.c.size() == 0);
 }
+
+TEST_CASE("sidebar model: the Output tile says when the microphone is muted (#20)")
+{
+    UiFix f;
+    auto m = model();
+    m.muted = true;
+    f.canvas->setModel(m);
+    CHECK(f.canvas->sinkTile()->subtitle() == "Muted - BlackHole 2ch");
+    m.sinkUid = "gone";
+    f.canvas->setModel(m);
+    CHECK(f.canvas->sinkTile()->subtitle() == "Muted - No output");
+    m = model();
+    f.canvas->setModel(m);
+    CHECK(f.canvas->sinkTile()->subtitle() == "BlackHole 2ch");
+}

@@ -23,8 +23,6 @@ bool isMissing(const juce::File& f)
     return std::filesystem::status(toPath(f), ec).type() == std::filesystem::file_type::not_found;
 }
 bool readWhole(const juce::File& f, juce::MemoryBlock& bytes) { return f.loadFileAsData(bytes) && (juce::int64) bytes.getSize() == f.getSize(); }
-// JUCE also parses XML that was cut off: inside a closing tag it drops what follows, inside a tag it keeps the element.
-bool isCut(const juce::String& xml) { return xml.lastIndexOfChar('>') < xml.lastIndexOfChar('<'); }
 // Damage for which PluginNode::setStateTree() would leave the plugin with its default settings.
 // A state is empty or "<bytes>.<data>", with a data character for every 6 bits, rounded up.
 bool isDamaged(const juce::ValueTree& plugin)
@@ -50,6 +48,8 @@ juce::ValueTree read(const juce::File& f)
     return tree;
 }
 }
+
+bool isCut(const juce::String& xml) { return xml.lastIndexOfChar('>') < xml.lastIndexOfChar('<'); }
 
 // JUCE's replaceWithText ignores write errors (full disk), hence the size check.
 bool writeWhole(const juce::File& f, const void* data, size_t size)
@@ -109,27 +109,27 @@ static juce::File presetFile(const PresetStore& s, const juce::String& name)
     const auto safe = PresetStore::sanitizeName(name);
     return safe.isEmpty() ? juce::File() : s.presetsDir().getChildFile(safe + ".xml");
 }
+bool keepCopy(const juce::File& f, juce::File* copy)
+{
+    if (isMissing(f)) return true; // nothing to keep
+    juce::MemoryBlock bytes;
+    if (!readWhole(f, bytes)) return false;
+    const auto stem = f.getFileNameWithoutExtension() + ".bad-";
+    for (auto& old : f.getParentDirectory().findChildFiles(juce::File::findFiles, false, stem + "*.xml"))
+        if (old.hasIdenticalContentTo(f)) // one copy per content, however often it is launched
+        {
+            if (copy != nullptr) *copy = old;
+            return true;
+        }
+    const auto bad = f.getSiblingFile(stem + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S") + ".xml").getNonexistentSibling();
+    if (!writeWhole(bad, bytes.getData(), bytes.getSize())) return false;
+    if (copy != nullptr) *copy = bad;
+    return true;
+}
+
 bool PresetStore::backupCurrent(juce::File* copy)
 {
-    const auto current = currentFile();
-    const auto keep = [&]
-    {
-        if (isMissing(current)) return true; // nothing to keep
-        juce::MemoryBlock bytes;
-        if (!readWhole(current, bytes)) return false;
-        for (auto& old : base.findChildFiles(juce::File::findFiles, false, "current.bad-*.xml"))
-            if (old.hasIdenticalContentTo(current)) // one copy per content, however often it is launched
-            {
-                if (copy != nullptr) *copy = old;
-                return true;
-            }
-        const auto bad = base.getChildFile("current.bad-" + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S") + ".xml")
-                             .getNonexistentSibling();
-        if (!writeWhole(bad, bytes.getData(), bytes.getSize())) return false;
-        if (copy != nullptr) *copy = bad;
-        return true;
-    };
-    backupPending = !keep();
+    backupPending = !keepCopy(currentFile(), copy);
     return !backupPending;
 }
 

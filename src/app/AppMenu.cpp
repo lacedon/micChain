@@ -32,6 +32,7 @@ std::vector<TrayItem> AppMenu::model() const
     s.updateLabel = hooks.updateLabel ? hooks.updateLabel() : juce::String();
     s.updateEnabled = hooks.updateEnabled && hooks.updateEnabled();
     s.autoCheck = store.autoCheckUpdates();
+    s.muteShortcut = hooks.muteShortcut ? hooks.muteShortcut() : MuteShortcut::off;
     return buildAppMenuModel(s);
 }
 
@@ -49,6 +50,15 @@ void AppMenu::choose(int id)
         mode = *m;
         apply(); // applied even if it cannot be saved: it lasts for this session
         if (!store.setThemeMode(mode) && hooks.showError) hooks.showError("Could not save the theme setting to " + store.file().getFullPathName() + ".");
+    }
+    else if (const auto key = muteShortcutForAppMenuId(id))
+    {
+        if (!hooks.setMuteShortcut || !hooks.setMuteShortcut(*key))
+        {
+            if (hooks.showError) hooks.showError("This shortcut is already used by another app.");
+        }
+        else if (!store.setMuteShortcut(*key) && hooks.showError)
+            hooks.showError("Could not save the shortcut setting to " + store.file().getFullPathName() + ".");
     }
     else if (id == AppMenuId::login)
     {

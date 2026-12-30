@@ -12,6 +12,8 @@ struct Fix
     SettingsStore store { dir };
     bool osDark = false, login = false;
     juce::String loginError, lastError;
+    MuteShortcut registered = MuteShortcut::off;
+    bool refuseShortcut = false;
     int loginSets = 0, changed = 0;
     std::vector<const theme::Palette*> applied;
     std::unique_ptr<AppMenu> menu;
@@ -25,6 +27,8 @@ struct Fix
         h.setLoginEnabled = [this](bool on) { ++loginSets; if (loginError.isEmpty()) login = on; return loginError; };
         h.applyPalette = [this](const theme::Palette& p) { applied.push_back(&p); };
         h.showError = [this](const juce::String& e) { lastError = e; };
+        h.muteShortcut = [this] { return registered; };
+        h.setMuteShortcut = [this](MuteShortcut v) { if (refuseShortcut) return false; registered = v; return true; };
         return h;
     }
     AppMenu& make()
@@ -203,7 +207,7 @@ TEST_CASE("app menu: the PopupMenu has Theme (submenu, one tick) and Launch at L
     f.make();
     f.menu->choose(AppMenuId::themeDark);
     const auto popup = f.menu->popupMenu();
-    CHECK(labels(popup) == juce::StringArray { "Theme >", "Launch at Login [on]", "", "Check for Updates...", "Check Automatically [on]" });
+    CHECK(labels(popup) == juce::StringArray { "Theme >", "Launch at Login [on]", "Mute Shortcut >", "", "Check for Updates...", "Check Automatically [on]" });
     CHECK(labels(sub(popup, "Theme")) == juce::StringArray { "Light", "Dark [on]", "Auto (match macOS)" });
 }
 
@@ -214,7 +218,7 @@ TEST_CASE("app menu: it is its own menu bar item called Settings (like Terminal'
     f.make();
     CHECK(f.menu->getMenuBarNames() == juce::StringArray { "Settings" });
     CHECK(labels(f.menu->getMenuForIndex(0, "Settings"))
-          == juce::StringArray { "Theme >", "Launch at Login [on]", "", "Check for Updates...", "Check Automatically [on]" });
+          == juce::StringArray { "Theme >", "Launch at Login [on]", "Mute Shortcut >", "", "Check for Updates...", "Check Automatically [on]" });
     CHECK(labels(f.menu->getMenuForIndex(1, "")).isEmpty()); // no other menus
     f.menu->choose(AppMenuId::themeLight);
     CHECK(labels(sub(f.menu->getMenuForIndex(0, "Settings"), "Theme")) == juce::StringArray { "Light [on]", "Dark", "Auto (match macOS)" }); // rebuilt on every open
@@ -248,4 +252,57 @@ TEST_CASE("app menu: the update items call the updater, and Check Automatically 
     menu.choose(AppMenuId::autoCheck);
     CHECK_FALSE(f.store.autoCheckUpdates());
     CHECK_FALSE(find(menu.model(), AppMenuId::autoCheck)->ticked);
+}
+
+TEST_CASE("app menu: Mute Shortcut submenu lists the choices, exactly one ticked (#20)")
+{
+    Fix f;
+    f.make();
+    for (auto [v, ticked] : { std::pair { MuteShortcut::off, AppMenuId::muteOff }, { MuteShortcut::controlShiftCommandM, AppMenuId::muteM },
+                              { MuteShortcut::controlShiftCommand0, AppMenuId::mute0 }, { MuteShortcut::f13, AppMenuId::muteF13 } })
+    {
+        f.registered = v; // the tick is what is registered, not what is saved
+        const auto m = f.menu->model();
+        const auto* sub = find(m, AppMenuId::muteShortcut);
+        REQUIRE(sub != nullptr);
+        juce::StringArray labels;
+        for (auto& c : sub->children) { labels.add(c.label); CHECK(c.ticked == (c.id == ticked)); }
+        CHECK(labels == juce::StringArray { "Off", "Control-Shift-Command-M", "Control-Shift-Command-0", "F13" });
+    }
+}
+
+TEST_CASE("app menu: choosing a mute shortcut registers and saves it (#20)")
+{
+    Fix f;
+    f.make();
+    f.menu->choose(AppMenuId::muteF13);
+    CHECK(f.registered == MuteShortcut::f13);
+    CHECK(f.store.muteShortcut() == MuteShortcut::f13);
+    CHECK(f.changed == 1);
+    f.menu->choose(AppMenuId::muteOff);
+    CHECK(f.registered == MuteShortcut::off);
+    CHECK(f.store.muteShortcut() == MuteShortcut::off);
+    CHECK(f.lastError.isEmpty());
+}
+
+TEST_CASE("app menu: a refused mute shortcut reports it and is not saved (#20)")
+{
+    Fix f;
+    f.make();
+    f.menu->choose(AppMenuId::mute0);
+    f.refuseShortcut = true;
+    f.menu->choose(AppMenuId::muteF13);
+    CHECK(f.lastError.contains("another app"));
+    CHECK(f.registered == MuteShortcut::controlShiftCommand0);
+    CHECK(f.store.muteShortcut() == MuteShortcut::controlShiftCommand0);
+}
+
+TEST_CASE("app menu: without the hot key hooks the shortcut shows as Off (#20)")
+{
+    Fix f;
+    AppMenu menu(f.store, {});
+    const auto m = menu.model();
+    const auto* off = find(m, AppMenuId::muteOff);
+    REQUIRE(off != nullptr);
+    CHECK(off->ticked);
 }

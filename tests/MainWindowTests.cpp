@@ -4,6 +4,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include "ContentFixture.h"
 #include "nodes/GainNode.h"
+#include "ui/MicChainLookAndFeel.h"
 #include "persistence/AutoSaver.h"
 using namespace micchain;
 using namespace micchain::test;
@@ -57,6 +58,123 @@ TEST_CASE("Content: Processing checkbox and R fire onRawCompareChanged(!processi
     w.header.refresh();
     CHECK(box.getToggleState());
     CHECK(raw.size() == 2); // model sync never fires
+}
+
+TEST_CASE("Content: the mute checkbox fires onMutedChanged and follows the model (#20)", "[ui][window]")
+{
+    ContentRig f;
+    f.c.insert(0, "compressor");
+    auto& w = f.build();
+    std::vector<bool> asked;
+    w.header.onMutedChanged = [&](bool on) { asked.push_back(on); };
+    auto& box = w.muteToggle;
+    CHECK_FALSE(box.getToggleState());
+    CHECK(box.getButtonText() == "Mute microphone");
+    CHECK(box.getTooltip().contains("Settings > Mute Shortcut"));
+
+    box.setToggleState(true, juce::dontSendNotification); // a user click
+    box.onClick();
+    CHECK(asked == std::vector<bool> { true });
+
+    HeaderBar::Model m;
+    m.muted = true;
+    w.header.pollModel = [&] { w.setModel(m); return m; };
+    box.setToggleState(false, juce::dontSendNotification);
+    w.header.refresh();
+    CHECK(box.getToggleState());
+    CHECK(box.getButtonText() == "Microphone is muted");
+    m.muted = false;
+    w.header.refresh();
+    CHECK_FALSE(box.getToggleState());
+    CHECK(box.getButtonText() == "Mute microphone");
+    CHECK_FALSE(box.isColourSpecified(juce::ToggleButton::textColourId)); // back to the theme's ink
+    CHECK(asked.size() == 1); // model sync never fires
+
+    w.setUpdate("Downloading update... 100%", false);
+    w.setSize(826, 560);
+    for (auto id : { NodeCanvas::sourceEntryId, f.c.entryId(0), NodeCanvas::sinkEntryId, NodeCanvas::addChainEntryId, micchain::ChainController::invalidId })
+    {
+        w.select(id);
+        CHECK(box.isVisible());
+        CHECK(w.getComponentAt(box.getBounds().getCentre()) == &box); // nothing covers it
+        CHECK(box.getX() >= MainWindow::Content::sidebarW);
+        CHECK(box.getBottom() <= w.getHeight());
+        CHECK(box.getY() >= w.getHeight() - MainWindow::Content::versionStripH); // below the body screens
+        CHECK_FALSE(box.getBounds().intersects(w.version.getBounds()));
+    }
+}
+
+TEST_CASE("Content: \"Microphone is muted\" is readable in both themes (#20)", "[ui][window]")
+{
+    const auto contrast = [](juce::Colour a, juce::Colour b) // WCAG 2
+    {
+        const auto luminance = [](juce::Colour c)
+        {
+            const auto lin = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+            return 0.2126f * lin(c.getFloatRed()) + 0.7152f * lin(c.getFloatGreen()) + 0.0722f * lin(c.getFloatBlue());
+        };
+        const float x = luminance(a) + 0.05f, y = luminance(b) + 0.05f;
+        return std::max(x, y) / std::min(x, y);
+    };
+    ContentRig f;
+    auto& w = f.build();
+    MicChainLookAndFeel lf; // the app's: the pixels depend on where it draws the box and the label
+    w.setLookAndFeel(&lf);
+    auto& box = w.muteToggle;
+    for (const auto* palette : { &theme::light(), &theme::dark() })
+    {
+        lf.applyPalette(*palette);
+        w.sendLookAndFeelChange();
+        HeaderBar::Model m;
+        const auto behindText = [&] // just left of the label, which starts 20 px in
+        {
+            return w.createComponentSnapshot(w.getLocalBounds(), true, 1.f).getPixelAt(box.getX() + 19, box.getBounds().getCentreY());
+        };
+        const auto near = [](juce::Colour c, juce::uint32 argb) // the snapshot's colour conversion is not exact
+        {
+            const juce::Colour e(argb);
+            return std::abs(c.getRed() - e.getRed()) <= 2 && std::abs(c.getGreen() - e.getGreen()) <= 2 && std::abs(c.getBlue() - e.getBlue()) <= 2;
+        };
+        m.muted = true;
+        w.setModel(m);
+        CHECK(near(behindText(), theme::danger));
+        CHECK(contrast(box.findColour(juce::ToggleButton::textColourId), juce::Colour(theme::danger)) >= 4.5f);
+        m.muted = false;
+        w.setModel(m);
+        CHECK(near(behindText(), palette->surface));
+    }
+    lf.applyPalette(theme::light());
+    w.setLookAndFeel(nullptr);
+}
+
+TEST_CASE("Content: a model refresh repaints for mute only when it changes, and only there (#20)", "[ui][window]")
+{
+    struct Dirty : juce::CachedComponentImage // records what is asked to be repainted
+    {
+        explicit Dirty(std::vector<juce::Rectangle<int>>& a) : areas(a) {}
+        void paint(juce::Graphics&) override {}
+        bool invalidateAll() override { areas.push_back({ 0, 0, 10000, 10000 }); return true; }
+        bool invalidate(const juce::Rectangle<int>& r) override { areas.push_back(r); return true; }
+        void releaseResources() override {}
+        std::vector<juce::Rectangle<int>>& areas;
+    };
+    ContentRig f;
+    auto& w = f.build();
+    std::vector<juce::Rectangle<int>> areas;
+    w.setCachedComponentImage(new Dirty(areas));
+    HeaderBar::Model m;
+    for (const bool muted : { true, false })
+    {
+        m.muted = muted;
+        areas.clear();
+        w.setModel(m);
+        CHECK(std::any_of(areas.begin(), areas.end(), [&](auto r) { return r.intersects(w.muteToggle.getBounds()); }));
+        CHECK(std::none_of(areas.begin(), areas.end(), [&](auto r) { return r.contains(w.getLocalBounds()); }));
+        areas.clear();
+        w.setModel(m); // the next refresh, 4 a second
+        CHECK(std::none_of(areas.begin(), areas.end(), [&](auto r) { return r.intersects(w.muteToggle.getBounds()); }));
+    }
+    w.setCachedComponentImage(nullptr);
 }
 
 TEST_CASE("MainWindow: opens at 826x720, min 826x560", "[ui][window]")

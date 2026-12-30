@@ -108,6 +108,10 @@ public:
             saveWarning.setBorderSize({}); // lines up with the screen titles
             saveWarning.setMinimumHorizontalScale(1.f);
             addChildComponent(saveWarning);
+            muteToggle.setTooltip("Other apps receive silence. Choose a system-wide shortcut in Settings > Mute Shortcut.");
+            muteToggle.onClick = [this] { if (header.onMutedChanged) header.onMutedChanged(muteToggle.getToggleState()); };
+            showMuted(false);
+            addAndMakeVisible(muteToggle);
             version.onClick = [this] { if (onUpdateClicked) onUpdateClicked(); };
             addAndMakeVisible(version); // added last: stays above every body screen
             tooltips.setOpaque(false); // TooltipWindow forces opaque; the LookAndFeel paints radius-4 corners that must stay clear
@@ -179,6 +183,15 @@ public:
             canvas.setModel(m);
             inspector.setInputModel(m);
             inspector.setOutputModel(m);
+            showMuted(m.muted);
+        }
+        void showMuted(bool muted)
+        {
+            muteToggle.setToggleState(muted, juce::dontSendNotification);
+            muteToggle.setButtonText(muted ? "Microphone is muted" : "Mute microphone");
+            // black on the danger colour behind it (see paint): danger-coloured text is too faint on either theme's surface
+            if (muted) muteToggle.setColour(juce::ToggleButton::textColourId, juce::Colours::black);
+            else muteToggle.removeColour(juce::ToggleButton::textColourId);
         }
 
         // Selects a sidebar item (or invalidId = Home) and shows its body screen.
@@ -223,6 +236,12 @@ public:
             g.fillAll(juce::Colour(theme::current().surface));
             const auto body = getLocalBounds().withTrimmedLeft(sidebarW).toFloat();
             theme::drawShadow(g, getLocalBounds().withWidth(sidebarW).toFloat(), theme::sidebarEdgeShadow(), 0.f);
+            if (muteToggle.getToggleState())
+            {
+                const auto label = juce::GlyphArrangement::getStringWidth(theme::font(theme::fontBody), muteToggle.getButtonText());
+                g.setColour(juce::Colour(theme::danger)); // behind the label, not the box, which starts 4 px left of it
+                g.fillRoundedRectangle(muteToggle.getBounds().toFloat().withTrimmedLeft(18.f).withWidth(label + 4.f), theme::radius);
+            }
             if (screen == Screen::home)
             {
                 g.setColour(juce::Colour(theme::current().watermark));
@@ -238,6 +257,7 @@ public:
             if (saveWarning.isVisible()) saveWarning.setBounds(b.removeFromTop(60).reduced(12, 6));
             inspector.setBounds(b);
             addPanel.setBounds(b);
+            muteToggle.setBounds(sidebarW + 12, getHeight() - 26, 150, 18); // bottom-left of the version strip
             // bottom-right, body's 12 px padding, on the sidebar footer's line (NodeCanvas::layoutFooter: y = h - 24, h 15)
             const int w = (int) std::ceil(juce::GlyphArrangement::getStringWidth(version.font, version.text)) + 1;
             version.setBounds(getWidth() - 12 - w, getHeight() - 24, w, 15);
@@ -352,6 +372,7 @@ public:
         int loads = 0; // presets loaded so far
         micchain::NodeCanvas canvas;
         micchain::Inspector inspector;
+        juce::ToggleButton muteToggle;
         micchain::AddChainPanel addPanel;
         micchain::PluginEditorManager editors;
         micchain::PluginScanJob scanJob;

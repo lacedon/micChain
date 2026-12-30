@@ -62,6 +62,7 @@ public:
         double cpu = 0.0;                           // fraction
         juce::String status;
         bool rawCompare = false;                    // A/B: raw mic instead of the processed signal
+        bool muted = false;                         // every output is silent
         ListenMode listenMode = ListenMode::On;
         bool autoAvailable = true;                  // false greys the "Auto" item
         bool blackHoleInstalled = true;             // false shows the Output screen's "Install BlackHole" button
@@ -82,6 +83,7 @@ public:
     std::function<void(float)> onMonitorGainChanged;                  // dB
     std::function<void(int)> onBufferSizeChanged;
     std::function<void(bool)> onRawCompareChanged;                    // user toggled processing (sidebar checkbox or R): true = raw mic
+    std::function<void(bool)> onMutedChanged;                         // user toggled the window's mute checkbox: true = mute
     std::function<void(ListenMode)> onListenModeChanged;              // user picked a mode in listenPicker
 
     // Mic: "Default" first, then input-capable, not the sink. Output: sinkCandidates (not the mic), Bluetooth suffixed; channelPicker: channel pairs of the sink.

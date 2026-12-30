@@ -212,6 +212,7 @@ void NodeCanvas::setModel(const HeaderBar::Model& m)
     for (auto& d : m.devices) { if (d.uid == m.micUid) mic = d.name; if (d.uid == m.sinkUid) out = d.name; }
     setSourceName(mic);
     setSinkName(out);
+    if (m.muted) sink->setSubtitle("Muted - " + sink->subtitle());
     const bool error = m.status.startsWith("Error:");
     source->setListening(error ? "Error" : listenName(m.listenMode), error ? m.status : juce::String(), m.status); // tooltip: mic + full status
     processingToggle.setToggleState(!m.rawCompare, juce::dontSendNotification);
