@@ -4,6 +4,7 @@
 #include <thread>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <util.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -964,6 +965,13 @@ TEST_CASE("cli: import does not read before it knows that the app is there", "[c
 
     CliRig f;
     Served app(f);
+    int screen = -1, keyboard = -1;
+    REQUIRE(::openpty(&screen, &keyboard, nullptr, nullptr, nullptr) == 0);
+    const auto typed = command({ "preset", "import" }, app.name, 5, true, ::fdopen(keyboard, "r")); // no file given: it must not wait for one
+    ::close(screen);
+    CHECK(typed.code == 2);
+    CHECK(typed.err == "Give the preset file as the input: micchain preset import < FILE\n");
+    CHECK(typed.seconds < 1);
     auto* folder = std::fopen("/", "r");
     REQUIRE(folder != nullptr);
     CHECK(command({ "preset", "import" }, app.name, 5, true, folder).err == "Could not read the input.\n");
@@ -1175,15 +1183,17 @@ TEST_CASE("cli: no setting goes past what the window's slider allows", "[cli]")
 TEST_CASE("cli: a changed node sounds the same as when it is changed in the window", "[cli]")
 {
     const auto [type, id, text] = GENERATE(table<const char*, const char*, const char*>({
-        { "gain", "gain", "24" }, { "compressor", "makeup", "24" }, { "eq", "b3_gain", "18" }, { "limiter", "ceiling", "-24" }, { "gain", "", "off" } }));
+        { "gain", "gain", "24" }, { "compressor", "makeup", "24" }, { "eq", "b3_gain", "18" }, { "limiter", "ceiling", "-24" }, { "compressor", "", "off" } }));
     CAPTURE(type, id);
     CliRig byCommand, byWindow;
     for (auto* f : { &byCommand, &byWindow })
     {
         f->c.loadEntries({ { type } });
-        f->rig.blocks(100);
+        for (int i = 0; i < kBlock; ++i) f->rig.in[(size_t) i] = 0.9f * std::sin(juce::MathConstants<float>::twoPi * (float) i / kBlock); // 750 Hz
+        f->rig.blocks(1000);
         f->w.select(f->c.entryId(0));
     }
+    const auto before = byCommand.rig.out1;
     if (String(id).isEmpty())
     {
         byCommand.check({ "node", "1", text }, 0, "");
@@ -1202,6 +1212,7 @@ TEST_CASE("cli: a changed node sounds the same as when it is changed in the wind
         byWindow.rig.block();
         REQUIRE(byCommand.rig.out1 == byWindow.rig.out1);
     }
+    CHECK(byCommand.rig.out1 != before);
 }
 
 TEST_CASE("cli: every command but mute is refused while the chain or the audio is busy", "[cli]")
