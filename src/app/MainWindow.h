@@ -29,6 +29,7 @@ public:
     void onRetryPlugin(std::function<void(const juce::String&)> f) { content.onRetryPlugin = std::move(f); }
     void reportUnfinishedLoad(const juce::StringArray& plugins) { content.reportUnfinishedLoad(plugins); }
     void showError(const juce::String& message) { content.showError(message); }
+    void closePluginWindows() { content.editors.closeAll(); }
     const juce::String& currentPreset() const { return content.current; }
     // From the status item menu: the window may be closed and another app in front, so a message must bring MicChain forward.
     void loadPreset(const juce::String& name)
