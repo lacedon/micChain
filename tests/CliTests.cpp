@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include "ContentFixture.h"
+#include "FileSizeLimit.h"
 #include "PumpUntil.h"
 #include "app/Cli.h"
 #include "persistence/SettingsStore.h"
@@ -21,7 +22,8 @@ namespace
 struct CliRig : ContentRig
 {
     MainWindow::Content& w { build() };
-    bool login = false;
+    bool login = false, approval = false;
+    int loginChanges = 0;
     String loginProblem;
     int alerts = 0;
     HeaderBar::Model model;
@@ -49,7 +51,8 @@ struct CliRig : ContentRig
     }
     CliReply run(const StringArray& args)
     {
-        return runCommand(args, w, { [this] { return login; }, [this](bool on) { if (loginProblem.isEmpty()) login = on; return loginProblem; },
+        return runCommand(args, w, { [this] { return login; }, [this](bool on) { ++loginChanges; if (loginProblem.isEmpty()) login = on; return loginProblem; },
+                                      [this] { return login && approval; },
                                       [this] { return settings.problem(); } });
     }
     void check(const StringArray& args, int code, const String& text)
@@ -209,6 +212,26 @@ TEST_CASE("cli: login and latency", "[cli]")
     }
 }
 
+TEST_CASE("cli: login says so while macOS still waits for the user's approval", "[cli]")
+{
+    const String waiting = "MicChain is a login item, but macOS does not start it at login before you allow it in System Settings > General > Login Items.";
+    CliRig f;
+    f.approval = true;
+    f.check({ "login" }, 0, "off");
+    f.check({ "login", "on" }, 1, waiting);
+    CHECK(f.login);
+    f.check({ "login" }, 1, waiting);
+    f.check({ "login", "on" }, 1, waiting); // still, though nothing is left to change
+    CHECK(f.loginChanges == 1);
+    f.approval = false; // allowed
+    f.check({ "login" }, 0, "on");
+    f.check({ "login", "on" }, 0, "");
+    CHECK(f.loginChanges == 1); // it was on already
+    f.approval = true;
+    f.check({ "login", "off" }, 0, "");
+    CHECK_FALSE(f.login);
+}
+
 TEST_CASE("cli: mute shows and changes the state, and the window and the settings follow", "[cli]")
 {
     CliRig f;
@@ -293,6 +316,94 @@ TEST_CASE("cli: commands leave no gap in the audio", "[cli]")
     CHECK(highest < 1.01f);
 }
 
+TEST_CASE("cli: a preset can be selected by its name as it is listed", "[cli]")
+{
+    CliRig f;
+    const auto hidden = [](const String& a, int c, const String& b) { return a + String::charToString((juce::juce_wchar) c) + b; };
+    f.save(hidden("Vo", 0xad, "ice"), { "gate" }); // a soft hyphen
+    f.save("Calls", { "gain", "eq" });
+    f.save(hidden("Ca", 0x200b, "lls"), { "gain" });
+    f.save(hidden("Tw", 0x200b, "in"), { "gain" });
+    f.save(hidden("Twi", 0x200b, "n"), { "gain" });
+
+    f.check({ "preset", "select", "Voice" }, 0, "");
+    CHECK(f.w.current == hidden("Vo", 0xad, "ice"));
+    CHECK(f.run({ "preset" }).text.contains("*\tVoice"));
+    f.check({ "preset", "select", "Calls" }, 0, ""); // the exact name comes first
+    CHECK(f.w.current == "Calls");
+    CHECK(f.c.size() == 2);
+    f.check({ "preset", "select", "Twin" }, 1, "More than one preset is shown as \"Twin\". Select it in the window.");
+    CHECK(f.w.current == "Calls");
+}
+
+TEST_CASE("cli: a huge preset name is refused at once", "[cli]")
+{
+    CliRig f;
+    f.save("Voice", { "gate" });
+    const auto start = juce::Time::getMillisecondCounter();
+    const auto reply = f.run({ "preset", "select", String::repeatedString("a", 300000) });
+    CHECK(juce::Time::getMillisecondCounter() - start < 500);
+    CHECK(reply.code == 1);
+    CHECK(reply.text.length() < 400);
+}
+
+// A plugin can run a message loop while it is created or its editor is bound again, and a command arrives in there.
+TEST_CASE("cli: a command during a chain change is refused and does not disturb it", "[cli]")
+{
+    CliRig f;
+    std::function<void()> inside;
+    const auto d = desc("Slow", "Maker");
+    f.r.registerNode(typeOf(d), "Slow", [&]
+    {
+        if (inside) std::exchange(inside, nullptr)();
+        return std::make_unique<PluginNode>(std::make_unique<Fake>("Slow"), d);
+    });
+    f.save("A", { "gate" });
+    f.save("B", { typeOf(d), "eq", "gain" });
+    f.save("Start", { "limiter", "gain" });
+    f.check({ "preset", "select", "Start" }, 0, "");
+    int code = -1;
+    const auto command = [&]
+    {
+        code = codeOf(answerCommand(commandRequest({ "preset", "select", "A" }, inTime()), f.rig.e.isBusy(), [&](const StringArray& a) { return f.run(a); }));
+    };
+    CHECK_FALSE(f.rig.e.isBusy());
+
+    SECTION("while a preset loads in the window")
+    {
+        inside = command;
+        CHECK(f.w.loadPreset("B").isEmpty());
+        CHECK(f.w.current == "B");
+        CHECK(f.c.size() == 3);
+    }
+    SECTION("while the window follows the loaded preset")
+    {
+        struct Listener : juce::ChangeListener
+        {
+            std::function<void()> action;
+            void changeListenerCallback(juce::ChangeBroadcaster*) override { if (action) std::exchange(action, nullptr)(); }
+        } listener;
+        listener.action = command;
+        f.c.addChangeListener(&listener);
+        CHECK(f.w.loadPreset("B").isEmpty());
+        f.c.removeChangeListener(&listener);
+        CHECK(f.w.current == "B");
+        CHECK(f.c.size() == 3);
+    }
+    SECTION("while a plugin is added")
+    {
+        inside = command;
+        f.w.appendNode(typeOf(d));
+        CHECK(f.w.current == "Start");
+        CHECK(f.c.size() == 3);
+    }
+    CHECK(code == 1);
+    CHECK_FALSE(f.rig.e.isBusy());
+    command();
+    CHECK(code == 0);
+    CHECK(f.w.current == "A");
+}
+
 TEST_CASE("cli: names are printed without control characters", "[cli]")
 {
     CliRig f;
@@ -325,8 +436,13 @@ TEST_CASE("cli: wrong usage gives 2 and the help text", "[cli]")
     for (auto* line : { "micchain preset ", "micchain preset select NAME ", "micchain latency ", "micchain login [on|off] ", "micchain mute [on|off] ", "micchain help " })
         CHECK(help.out.contains(line));
     CHECK(command({ "--help" }, randomName()).out == help.out);
+    CHECK(command({ "-h" }, randomName()).out == help.out);
+    const auto version = command({ "--version" }, randomName());
+    CHECK(version.code == 0);
+    CHECK(version.out == "MicChain " + appVersionLabel() + "\n");
 
-    for (auto& args : { StringArray { "nonsense" }, StringArray { "" }, StringArray { "help", "me" } })
+    for (auto& args : { StringArray { "nonsense" }, StringArray { "" }, StringArray { "help", "me" },
+                        StringArray {}, StringArray { "--nonsense" }, StringArray { "-psn_0_1" }, StringArray { "-h", "x" }, StringArray { "--version", "x" } })
     {
         CAPTURE(args.joinIntoString(" "));
         const auto wrong = command(args, randomName());
@@ -347,14 +463,28 @@ TEST_CASE("cli: wrong usage gives 2 and the help text", "[cli]")
     CHECK(f.w.current.isEmpty());
 }
 
-TEST_CASE("cli: only a first argument without a dash is a command", "[cli]")
+TEST_CASE("cli: the app's own name starts the app, unless a command follows", "[cli]")
 {
-    CHECK_FALSE(isCommand({}));
-    CHECK_FALSE(isCommand({ "-psn_0_1" }));
-    CHECK_FALSE(isCommand({ "-NSDocumentRevisionsDebugMode", "YES" }));
-    CHECK(isCommand({ "--help" }));
-    CHECK(isCommand({ "help" }));
-    CHECK(isCommand({ "nonsense" }));
+    for (auto* program : { "/Applications/MicChain.app/Contents/MacOS/MicChain", "./MicChain", "MicChain", "/tmp/micchain/MicChain", "" })
+    {
+        CAPTURE(program);
+        CHECK_FALSE(isCommand(program, {}));
+        CHECK_FALSE(isCommand(program, { "-psn_0_1" }));
+        CHECK_FALSE(isCommand(program, { "-NSDocumentRevisionsDebugMode", "YES" }));
+        CHECK(isCommand(program, { "--help" }));
+        CHECK(isCommand(program, { "help" }));
+        CHECK(isCommand(program, { "nonsense" }));
+    }
+}
+
+TEST_CASE("cli: every call by the name of the installed link is a command", "[cli]")
+{
+    for (auto* program : { "micchain", "./micchain", "/usr/local/bin/micchain" })
+    {
+        CAPTURE(program);
+        for (auto& args : { StringArray {}, StringArray { "-h" }, StringArray { "--version" }, StringArray { "-psn_0_1" }, StringArray { "" }, StringArray { "preset" } })
+            CHECK(isCommand(program, args));
+    }
 }
 
 TEST_CASE("cli: request and reply survive encoding", "[cli]")
@@ -407,6 +537,18 @@ TEST_CASE("cli: a damaged reply gives 3", "[cli]")
     }
 }
 
+TEST_CASE("cli: an answer is printed without what could control the terminal", "[cli]") // another program may hold the port's name
+{
+    const auto name = randomName();
+    CliReply reply;
+    platform::CommandPort port(name, maxRequestBytes, [&](const juce::MemoryBlock& r) { return answerCommand(r, false, [&](const StringArray&) { return reply; }); });
+    const auto raw = "*\t\x1b]0;x\x07" + String::charToString(0x202e) + "A\n\n  b\t\tc\t\n";
+    reply = { 0, raw };
+    CHECK(command({ "preset" }, name).out == "*\t]0;xA\n\n  b\t\tc\t\n");
+    reply = { 1, raw };
+    CHECK(command({ "preset" }, name).err == "*\t]0;xA\n\n  b\t\tc\t\n");
+}
+
 TEST_CASE("cli: another version, a late request and a request during another one do not run", "[cli]")
 {
     const auto text = [](const juce::MemoryBlock& reply) { return String::fromUTF8((const char*) reply.getData() + 4, (int) reply.getSize() - 4); };
@@ -446,7 +588,7 @@ TEST_CASE("cli: another version, a late request and a request during another one
     CHECK(runs == 1);
     REQUIRE(second != nullptr);
     CHECK(second->exitCode() == 1);
-    CHECK(second->output.endsWith("MicChain is busy with another command or is starting the audio. Nothing was changed. Try again.\n")); // JUCE's Debug build prints its version first
+    CHECK(second->output.endsWith("MicChain is busy with another command, a change of the chain or the start of the audio. Nothing was changed. Try again.\n")); // JUCE's Debug build prints its version first
     CHECK_FALSE(f.login);
     CHECK(first.code == 0);
     CHECK(first.out == "off\n");
@@ -459,7 +601,7 @@ TEST_CASE("cli: no app and no answer give 3 with different messages", "[cli]")
     const auto name = randomName();
     const auto none = command({ "preset" }, name);
     CHECK(none.code == 3);
-    CHECK(none.err == "MicChain is not running.\n");
+    CHECK(none.err == "MicChain is not running, or it is still starting.\n");
     CHECK(none.seconds < 1);
 
     int runs = 0;
@@ -503,4 +645,12 @@ TEST_CASE("cli: output that cannot be written gives 1", "[cli]")
     CHECK(commandMain({ "help" }, readOnly, err, randomName()) == 1);
     std::fclose(readOnly);
     CHECK(contents(err) == "Could not write the whole output.\n");
+
+    auto *full = std::tmpfile(), *problem = std::tmpfile();
+    {
+        const FileSizeLimit limit(10); // a full disk: noticed only when the buffer is written out
+        CHECK(commandMain({ "help" }, full, problem, randomName()) == 1);
+    }
+    std::fclose(full);
+    std::fclose(problem);
 }

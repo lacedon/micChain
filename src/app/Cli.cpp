@@ -29,17 +29,27 @@ CliReply help(int code)
     return { code, text + "\nMicChain must be running, except for help." };
 }
 
+juce::String shownName(const juce::String& preset) { return visibleText(preset, 200); }
+
 CliReply selectPreset(MainWindow::Content& content, const juce::String& wanted)
 {
-    const auto name = content.store.listedName(wanted); // loadPreset() makes its argument the current name
+    // Looked up, because loadPreset() makes its argument the current name. No name is over 1 KB, and the store takes seconds for a huge one.
+    const auto names = content.store.presetNames();
+    auto name = wanted.getNumBytesAsUTF8() > 1024 ? juce::String() : content.store.listedName(wanted);
+    if (name.isEmpty()) // typed as `preset` lists it: without the characters that cannot be seen
+    {
+        juce::StringArray alike;
+        for (auto& n : names) if (shownName(n) == wanted) alike.add(n);
+        if (alike.size() > 1) return { 1, "More than one preset is shown as " + wanted.quoted() + ". Select it in the window." };
+        name = alike[0];
+    }
     if (name.isEmpty())
     {
-        const auto names = content.store.presetNames();
         return { 1, "There is no preset " + visibleText(wanted, 200).quoted() + ". "
                         + (names.isEmpty() ? juce::String("There are no presets yet.") : "The presets are: " + shownList(names, true) + ".") };
     }
     const auto problem = content.loadPreset(name);
-    return { problem.isEmpty() ? 0 : 1, problem.replace(name, visibleText(name, 200)) };
+    return { problem.isEmpty() ? 0 : 1, problem.replace(name, shownName(name)) };
 }
 
 // Request: version, deadline, number of arguments, arguments. The version stays first, so that any app can name a mismatch.
@@ -78,29 +88,45 @@ int print(const CliReply& reply, FILE* out, FILE* err)
     return 1;
 }
 
+// The answer can come from any program that holds the port's name. Keeps its lines and columns.
+juce::String printable(const juce::String& text)
+{
+    auto lines = juce::StringArray::fromLines(text);
+    for (auto& line : lines)
+    {
+        auto columns = juce::StringArray::fromTokens(line, "\t", {});
+        for (auto& column : columns) column = visibleText(column, std::numeric_limits<int>::max());
+        line = columns.joinIntoString("\t");
+    }
+    return lines.joinIntoString("\n");
+}
+
 CliReply ask(const juce::StringArray& args, const juce::String& portName, double timeoutSeconds)
 {
     juce::MemoryBlock data;
     const auto request = commandRequest(args, juce::Time::getMillisecondCounterHiRes() + timeoutSeconds * 1000.0);
     const auto sent = platform::sendCommand(portName, request, data, timeoutSeconds);
-    if (sent == platform::Sent::notRunning) return { 3, "MicChain is not running." };
+    if (sent == platform::Sent::notRunning) return { 3, "MicChain is not running, or it is still starting." };
     if (sent == platform::Sent::noAnswer) return { 3, "MicChain did not answer. If it had already started the command, it may still finish it." };
     juce::MemoryInputStream in(data, false);
     CliReply reply { in.getTotalLength() < 4 ? -1 : in.readInt(), {} };
     if (reply.code < 0 || reply.code > 3 || !toText(static_cast<const char*>(data.getData()) + 4, in.getNumBytesRemaining(), reply.text))
         return { 3, "MicChain sent an answer that this command cannot read. Quit and reopen MicChain." };
+    reply.text = printable(reply.text);
     return reply;
 }
 }
 
-bool isCommand(const juce::StringArray& args)
+bool isCommand(const juce::String& program, const juce::StringArray& args)
 {
+    if (program.fromLastOccurrenceOf("/", false, false) == "micchain") return true;
     return !args.isEmpty() && (args[0] == "--help" || !args[0].startsWithChar('-')); // macOS and Xcode start apps with -options
 }
 
 int commandMain(const juce::StringArray& args, FILE* out, FILE* err, const juce::String& portName, double timeoutSeconds)
 {
-    if (args[0] == "help" || args[0] == "--help") return print(help(args.size() == 1 ? 0 : 2), out, err);
+    if (args[0] == "help" || args[0] == "--help" || args[0] == "-h") return print(help(args.size() == 1 ? 0 : 2), out, err);
+    if (args[0] == "--version" && args.size() == 1) return print({ 0, "MicChain " + appVersionLabel() }, out, err);
     return print(isKnown(args[0]) ? ask(args, portName, timeoutSeconds) : help(2), out, err);
 }
 
@@ -137,7 +163,7 @@ juce::MemoryBlock answerCommand(const juce::MemoryBlock& request, bool busy, con
         }
         if (count < 0 || !in.isExhausted()) return unreadable;
         if (!(juce::Time::getMillisecondCounterHiRes() < deadline)) return { 3, "MicChain got the command too late and did not start it." };
-        if (busy || running) return { 1, "MicChain is busy with another command or is starting the audio. Nothing was changed. Try again." };
+        if (busy || running) return { 1, "MicChain is busy with another command, a change of the chain or the start of the audio. Nothing was changed. Try again." };
         const juce::ScopedValueSetter<bool> now(running, true, false);
         return run(args);
     };
@@ -156,7 +182,7 @@ CliReply runCommand(const juce::StringArray& args, MainWindow::Content& content,
     {
         juce::StringArray lines;
         const auto current = content.store.listedName(content.current);
-        for (auto& name : content.store.presetNames()) lines.add((name == current ? "*\t" : "-\t") + visibleText(name, 200));
+        for (auto& name : content.store.presetNames()) lines.add((name == current ? "*\t" : "-\t") + shownName(name));
         return { 0, lines.joinIntoString("\n") };
     }
     if (command == "preset" && args.size() == 3 && args[1] == "select") return selectPreset(content, args[2]);
@@ -167,11 +193,13 @@ CliReply runCommand(const juce::StringArray& args, MainWindow::Content& content,
         if (model.status.startsWith("Running") || model.status.startsWith("Auto: running")) return { 0, formatLatency(model.latency).text };
         return { 1, "There is no latency to show, because the audio is not running: " + visibleText(model.status, 1000) };
     }
-    if (command == "login" && args.size() == 1) return { 0, hooks.loginEnabled() ? "on" : "off" };
-    if (command == "login" && sets)
+    if (command == "login" && (sets || args.size() == 1))
     {
-        const auto problem = hooks.setLoginEnabled(on);
-        return { problem.isEmpty() ? 0 : 1, problem };
+        const auto problem = sets && hooks.loginEnabled() != on ? hooks.setLoginEnabled(on) : juce::String();
+        if ((!sets || on) && hooks.loginNeedsApproval())
+            return { 1, "MicChain is a login item, but macOS does not start it at login before you allow it in System Settings > General > Login Items." };
+        if (problem.isNotEmpty()) return { 1, problem };
+        return { 0, sets ? "" : hooks.loginEnabled() ? "on" : "off" };
     }
     if (command == "mute" && (sets || args.size() == 1))
     {

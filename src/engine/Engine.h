@@ -34,6 +34,8 @@ public:
     void prepare(double sampleRate, int maxBlock);
     // Message thread. True while prepare() runs: plugin code may run a message loop in there, and the device must not be closed.
     bool isPreparing() const { return preparing; }
+    // Message thread. True also while the chain is being changed or plugin code runs that a GarbageHold protects.
+    bool isBusy() const { return preparing || holds > 0; }
 
     // Message thread. Engine prepares the chain itself (with the last prepare() values) before making it visible,
     // so any freshly built Chain may be passed. nullptr = pass-through. The audio thread crossfades (~5 ms, linear)

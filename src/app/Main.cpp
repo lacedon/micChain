@@ -67,10 +67,11 @@ public:
         // last: no command may arrive before the chain is loaded
         commandPort = std::make_unique<micchain::platform::CommandPort>(cliPortName, micchain::maxRequestBytes, [this](const juce::MemoryBlock& request)
         {
-            return micchain::answerCommand(request, engine.isPreparing(), [this](const juce::StringArray& args)
+            return micchain::answerCommand(request, engine.isBusy(), [this](const juce::StringArray& args)
             {
-                return micchain::runCommand(args, window->body(), { micchain::mac::loginItemEnabled, micchain::mac::setLoginItemEnabled,
-                                                                    [this] { return settings.problem(); } });
+                using namespace micchain;
+                return runCommand(args, window->body(), { mac::loginItemEnabled, mac::setLoginItemEnabled, mac::loginItemNeedsApproval,
+                                                          [this] { return settings.problem(); } });
             });
         });
     }
@@ -618,7 +619,7 @@ int main(int argc, char* argv[])
 {
     juce::StringArray args;
     for (int i = 1; i < argc; ++i) args.add(juce::CharPointer_UTF8(argv[i]));
-    if (micchain::isCommand(args)) return micchain::commandMain(args, stdout, stderr, cliPortName);
+    if (micchain::isCommand(juce::CharPointer_UTF8(argc > 0 ? argv[0] : ""), args)) return micchain::commandMain(args, stdout, stderr, cliPortName);
     juce::JUCEApplicationBase::createInstance = &juce_CreateApplication;
     return juce::JUCEApplicationBase::main(argc, (const char**) argv);
 }

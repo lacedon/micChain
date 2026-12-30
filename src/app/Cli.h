@@ -12,11 +12,13 @@ struct CliHooks // what MainWindow::Content does not know
 {
     std::function<bool()> loginEnabled;
     std::function<juce::String(bool)> setLoginEnabled; // empty, or the problem
+    std::function<bool()> loginNeedsApproval;          // it is a login item, but macOS does not start it yet
     std::function<juce::String()> muteProblem;         // why the mute state is not saved; empty if it is
 };
 
-// Whether these arguments (without the program's name) are a command; else the app starts.
-bool isCommand(const juce::StringArray& args);
+// Whether this call is a command; else the app starts. `program` is argv[0], `args` what follows it. Under the name of the link
+// that README.md installs, every call is one; macOS itself starts the app by its full path, .../MacOS/MicChain.
+bool isCommand(const juce::String& program, const juce::StringArray& args);
 // The command's side: returns the exit code. Uses nothing that needs JUCE or AppKit to be started.
 int commandMain(const juce::StringArray& args, FILE* out, FILE* err, const juce::String& portName, double timeoutSeconds = 60);
 
