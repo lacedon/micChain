@@ -16,6 +16,18 @@ static juce::AudioProcessorValueTreeState::ParameterLayout layout()
     return l;
 }
 
+// Sum of a[i] * b[i] in sixteen partial sums, so that the compiler may use SIMD (it must not reorder a single float sum).
+static float dot(const float* a, const float* b, int n) noexcept
+{
+    float lanes[16] = {}, sum = 0.f;
+    int i = 0;
+    for (; i + 16 <= n; i += 16)
+        for (int k = 0; k < 16; ++k) lanes[k] += a[i + k] * b[i + k];
+    for (; i < n; ++i) sum += a[i] * b[i];
+    for (float v : lanes) sum += v;
+    return sum;
+}
+
 PitchNode::PitchNode()
     : NodeBase(layout()),
       pitchParam(apvts.getRawParameterValue("pitch")),
@@ -27,7 +39,7 @@ PitchNode::PitchNode()
 void PitchNode::prepareToPlay(double sr, int)
 {
     sampleRate = sr;
-    latency = juce::roundToInt(0.010 * sr);
+    latency = juce::roundToInt(0.007 * sr);
     ring.assign((size_t) juce::nextPowerOfTwo((int) (0.064 * sr)), 0.f); // all buffers are allocated here only
     mask = (std::int64_t) ring.size() - 1;
 
@@ -37,7 +49,11 @@ void PitchNode::prepareToPlay(double sr, int)
     low.assign((size_t) (2 * maxLag + 2), 0.f);
     window.assign(low.size(), 0.f);
     score.assign((size_t) maxLag + 2, 0.0);
-    hop = std::max(1, (int) (0.0027 * sr));
+    hop = std::max(1, (int) (0.00135 * sr));
+    // refine() compares (window - maxLag - 1) decimated samples at lags of up to (maxLag + 3) decimated samples.
+    stride = std::max(1, decimation / 4);
+    phaseSize = ((int) low.size() + 2) * decimation / stride + 1;
+    phases.assign((size_t) (stride * phaseSize), 0.f);
     reset();
     setLatencySamples(latency);
 }
@@ -90,9 +106,7 @@ void PitchNode::detectPeriod() noexcept
     for (int lag = minLag - 1; lag <= maxLag + 1; ++lag)
     {
         const float* y = x - lag;
-        double cross = 0, shifted = 0;
-        for (int i = 0; i < n; ++i) { cross += x[i] * y[i]; shifted += y[i] * y[i]; }
-        score[(size_t) lag] = 2.0 * cross / (energy + shifted);
+        score[(size_t) lag] = 2.0 * dot(x, y, n) / (energy + dot(y, y, n));
         if (lag >= minLag && lag <= maxLag) best = std::max(best, score[(size_t) lag]);
     }
     if (best < 0.7) return;
@@ -107,18 +121,22 @@ void PitchNode::detectPeriod() noexcept
 }
 
 // The ~12 kHz estimate is too coarse to overlap high harmonics: search again next to it in the full-rate history.
-double PitchNode::refine(double coarse) const noexcept
+double PitchNode::refine(double coarse) noexcept
 {
-    const int stride = std::max(1, decimation / 4), length = ((int) low.size() - maxLag - 1) * decimation;
-    const int first = juce::roundToInt(coarse) - decimation;
-    auto at = [&](int age) { return (double) ring[(size_t) ((now - age) & mask)]; };
+    const int length = ((int) low.size() - maxLag - 1) * decimation, count = (length + stride - 1) / stride;
+    const int first = juce::roundToInt(coarse) - decimation, last = first + 2 * decimation + 1;
+    // Only every stride-th sample is compared. Sorted into stride rows, newest first, each sum runs over adjacent floats.
+    const int ages = (count - 1) * stride + last + 1;
+    for (int age = 0; age < ages; ++age)
+        phases[(size_t) (age % stride * phaseSize + age / stride)] = ring[(size_t) ((now - age) & mask)];
+    const float* a = phases.data();
+    const double newest = dot(a, a, count);
     double previous = 0, best = 0, before = 0, after = 0;
     int bestLag = 0;
-    for (int lag = first - 1; lag <= first + 2 * decimation + 1; ++lag)
+    for (int lag = first - 1; lag <= last; ++lag)
     {
-        double cross = 0, energy = 0;
-        for (int k = 0; k < length; k += stride) { const double a = at(k), b = at(k + lag); cross += a * b; energy += a * a + b * b; }
-        const double s = energy > 0 ? 2.0 * cross / energy : 0.0;
+        const float* b = a + lag % stride * phaseSize + lag / stride;
+        const double energy = newest + dot(b, b, count), s = energy > 0 ? 2.0 * dot(a, b, count) / energy : 0.0;
         if (lag == bestLag + 1) after = s;
         if (lag >= first && lag <= first + 2 * decimation && s > best) { best = s; bestLag = lag; before = previous; after = s; }
         previous = s;
@@ -159,10 +177,12 @@ void PitchNode::nextGrain(double pitchRatio, double formantRatio) noexcept
     offset += (from.aligned ? 0.02 : 1.0) * std::remainder(centre - (to.centre + offset), period);
     to.aligned = true;
     to.offset = std::remainder(offset, period);
+    // A head may not pass the newest input (read() looks two samples ahead): take the same point one cycle earlier.
+    if (to.offset > latency - 2 - fadeLen * (1.0 - formantRatio)) to.offset -= period;
 }
 
 // Correlation of the two heads over the coming fade, each around its own mean: a DC offset is alike in both whatever the
-// rest does. The fade out of a voiced grain can reach up to about 1.3 ms past the newest sample; read() clamps that.
+// rest does. The fade out of a voiced grain can reach about 4 ms past the newest sample here; read() clamps that.
 double PitchNode::likeness() noexcept
 {
     double p1 = 0, q1 = 0, pq = 0, pp = 0, qq = 0;
@@ -180,7 +200,7 @@ double PitchNode::likeness() noexcept
 
 float PitchNode::read(const Grain& g, double t) const noexcept
 {
-    // Never past the newest input (the interpolator looks two samples ahead); only low sample rates get that close.
+    // Never past the newest input (the interpolator looks two samples ahead); likeness(), looking ahead, gets that far.
     const double pos = std::min(t + g.offset + (t - g.centre) * g.slope, (double) (now - 2)), whole = std::floor(pos);
     const float f = (float) (pos - whole);
     auto at = [&](int k) { return ring[(size_t) (((std::int64_t) whole + k) & mask)]; };
