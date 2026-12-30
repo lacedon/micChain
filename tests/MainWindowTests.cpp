@@ -89,7 +89,6 @@ TEST_CASE("Content: the mute checkbox fires onMutedChanged and follows the model
     w.header.refresh();
     CHECK_FALSE(box.getToggleState());
     CHECK(box.getButtonText() == "Mute microphone");
-    CHECK_FALSE(box.isColourSpecified(juce::ToggleButton::textColourId)); // back to the theme's ink
     CHECK(asked.size() == 1); // model sync never fires
 
     w.setUpdate("Downloading update... 100%", false);
@@ -106,7 +105,7 @@ TEST_CASE("Content: the mute checkbox fires onMutedChanged and follows the model
     }
 }
 
-TEST_CASE("Content: \"Microphone is muted\" is readable in both themes (#20)", "[ui][window]")
+TEST_CASE("Content: the mute checkbox has no colour highlight and is readable in both themes (#20, #119)", "[ui][window]")
 {
     const auto contrast = [](juce::Colour a, juce::Colour b) // WCAG 2
     {
@@ -137,13 +136,16 @@ TEST_CASE("Content: \"Microphone is muted\" is readable in both themes (#20)", "
             const juce::Colour e(argb);
             return std::abs(c.getRed() - e.getRed()) <= 2 && std::abs(c.getGreen() - e.getGreen()) <= 2 && std::abs(c.getBlue() - e.getBlue()) <= 2;
         };
-        m.muted = true;
-        w.setModel(m);
-        CHECK(near(behindText(), theme::danger));
-        CHECK(contrast(box.findColour(juce::ToggleButton::textColourId), juce::Colour(theme::danger)) >= 4.5f);
-        m.muted = false;
-        w.setModel(m);
-        CHECK(near(behindText(), palette->surface));
+        for (const bool muted : { true, false })
+        {
+            m.muted = muted;
+            w.setModel(m);
+            const auto text = box.findColour(juce::ToggleButton::textColourId);
+            CAPTURE(muted, palette == &theme::dark());
+            CHECK(near(behindText(), palette->surface));
+            CHECK(text == juce::Colour(palette->ink)); // like every other checkbox
+            CHECK(contrast(text, juce::Colour(palette->surface)) >= 4.5f);
+        }
     }
     lf.applyPalette(theme::light());
     w.setLookAndFeel(nullptr);
