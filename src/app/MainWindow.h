@@ -3,6 +3,7 @@
 
 #include "app/AppVersion.h"
 #include "persistence/ChainSerializer.h"
+#include "persistence/PresetLink.h"
 #include "persistence/PresetStore.h"
 #include "engine/PlaceholderNode.h"
 #include "ui/AddChainPanel.h"
@@ -73,7 +74,7 @@ public:
         static constexpr int versionStripH = 30; // body bottom strip that holds the version label (y = h - 24)
         Content(micchain::ChainController& c, const micchain::NodeRegistry& r, micchain::PresetStore& s,
                 juce::KnownPluginList& k, micchain::PluginScanner& sc, juce::File xml, bool showEditorWindows = true)
-            : controller(c), store(s), canvas(c, r), addPanel(r, k), editors(c, showEditorWindows), scanJob(k, sc, xml)
+            : controller(c), store(s), known(k), canvas(c, r), addPanel(r, k), editors(c, showEditorWindows), scanJob(k, sc, xml)
         {
             addPanel.onScan = [this] { scanJob.start(); };
             addPanel.onAdd = [this](const juce::String& typeId) { appendNode(typeId); };
@@ -156,7 +157,8 @@ public:
         std::function<void(const juce::String&)> showError = showAlert;
         void savePreset(const juce::String& name, const juce::ValueTree& chain, int load)
         {
-            if (store.savePreset(name, chain)) { if (load == loads) current = store.listedName(name); } // else the window shows another preset by now
+            // load != loads: an import, or the window shows another preset by now. Its name may be saved in another case now.
+            if (store.savePreset(name, chain)) current = store.listedName(load == loads ? name : current);
             else showError("Could not save the preset \"" + name + "\". Check the free disk space, and that the files are not locked or read-only in "
                            + store.presetsDir().getFullPathName() + ".");
         }
@@ -303,24 +305,113 @@ public:
         } version;
         void showMenu()
         {
-            juce::PopupMenu m;
             const auto names = store.presetNames();
+            presetsMenu(names).showMenuAsync(juce::PopupMenu::Options().withTargetComponent(canvas.presetsBox),
+                                             [safe = juce::Component::SafePointer<Content>(this), names](int r)
+            {
+                if (safe == nullptr) return;
+                safe->canvas.presetsBox.hidePopup(); // ends the "open" look
+                safe->menuChosen(r, names);
+            });
+        }
+        juce::PopupMenu presetsMenu(const juce::StringArray& names) const
+        {
+            juce::PopupMenu m;
             for (int i = 0; i < names.size(); ++i) m.addItem(i + 1, names[i], true, names[i] == current);
             m.addSeparator();
             m.addItem(1000, "Save as...");
             m.addItem(1001, "Delete current", current.isNotEmpty());
-            m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(canvas.presetsBox), [safe = juce::Component::SafePointer<Content>(this), names](int r)
+            m.addSeparator();
+            m.addItem(1002, "Import from file...");
+            m.addItem(1003, "Import from link...");
+            m.addItem(1004, "Export...");
+            return m;
+        }
+        void menuChosen(int r, const juce::StringArray& names)
+        {
+            if (r >= 1 && r <= names.size())
+            {
+                if (const auto problem = loadPreset(names[r - 1]); problem.isNotEmpty()) showError(problem);
+            }
+            else if (r == 1000) saveAs();
+            else if (r == 1001) deleteCurrent();
+            else if (r == 1002) importFile();
+            else if (r == 1003) importLink();
+            else if (r == 1004) exportPreset();
+        }
+
+        // Import and export. An imported preset is only saved: the chain, the current preset and the plugins are not touched.
+        void importFile()
+        {
+            chooseFile(false, {}, [safe = juce::Component::SafePointer<Content>(this)](juce::File file)
+            {
+                if (safe == nullptr || file == juce::File()) return;
+                juce::FileInputStream in(file);
+                safe->offerImport(in.openedOk() ? micchain::readPreset(in) : micchain::ImportedPreset { {}, "The file cannot be read.", {} });
+            });
+        }
+        void importLink()
+        {
+            askText("Import preset", "Direct link to a preset file (https://):", {}, "Load",
+                    [safe = juce::Component::SafePointer<Content>(this)](const juce::String& link)
             {
                 if (safe == nullptr) return;
-                auto& c = *safe;
-                c.canvas.presetsBox.hidePopup(); // ends the "open" look
-                if (r >= 1 && r <= names.size())
-                {
-                    if (const auto problem = c.loadPreset(names[r - 1]); problem.isNotEmpty()) c.showError(problem);
-                }
-                else if (r == 1001) c.deleteCurrent();
-                else if (r == 1000) c.saveAs();
+                safe->loadLink(link.trim(), [safe](micchain::ImportedPreset p) { if (safe != nullptr) safe->offerImport(std::move(p)); });
             });
+        }
+        void offerImport(micchain::ImportedPreset preset)
+        {
+            if (preset.error.isNotEmpty()) { showError("Could not import the preset. " + preset.error); return; }
+            const auto plugins = micchain::matchPlugins(preset.tree, known);
+            auto text = plugins.used.isEmpty() ? juce::String("This preset uses no plugins.")
+                                               : "This preset uses these plugins: " + micchain::shownList(plugins.used) + ".";
+            if (!plugins.missing.isEmpty())
+                text << "\nNot installed or not scanned: " << micchain::shownList(plugins.missing) << ". Their settings are kept.";
+            askPresetName(text + "\n\nPreset name:", preset.name, saver(preset.tree, -1)); // -1: never becomes current
+        }
+        void exportPreset()
+        {
+            const auto name = current.isNotEmpty() ? current : juce::String("Preset");
+            const auto json = micchain::presetToJson(name, toValueTree(controller)); // the chain as it is now
+            const juce::MemoryBlock bytes(json.toRawUTF8(), json.getNumBytesAsUTF8());
+            if (const auto problem = micchain::presetFromJson(bytes).error; problem.isNotEmpty()) // nothing we could not import
+            {
+                showError("Could not export the preset. " + problem);
+                return;
+            }
+            chooseFile(true, name + ".json", [safe = juce::Component::SafePointer<Content>(this), bytes](juce::File file)
+            {
+                if (safe != nullptr && file != juce::File() && !micchain::writeWhole(file, bytes.getData(), bytes.getSize()))
+                    safe->showError("Could not export the preset to " + file.getFullPathName()
+                                    + ". Check the free disk space, and that the folder is not read-only.");
+            });
+        }
+        // The tests replace these three: they open windows or go to the network.
+        std::function<void(bool save, const juce::String& suggestedName, std::function<void(juce::File)>)> chooseFile =
+            [this](bool save, const juce::String& suggestedName, std::function<void(juce::File)> done)
+        {
+            const auto folder = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+            chooser = std::make_unique<juce::FileChooser>(save ? "Export preset" : "Import preset",
+                                                          save ? folder.getChildFile(suggestedName) : folder, "*.json");
+            using F = juce::FileBrowserComponent;
+            chooser->launchAsync(F::canSelectFiles | (save ? F::saveMode | F::warnAboutOverwriting : F::openMode),
+                                 [then = std::move(done)](const juce::FileChooser& c) { then(c.getResult()); });
+        };
+        std::function<void(const juce::String&, std::function<void(micchain::ImportedPreset)>)> loadLink =
+            [this](const juce::String& link, std::function<void(micchain::ImportedPreset)> done) { presetLink.load(link, std::move(done)); };
+        std::function<void(const juce::String& title, const juce::String& message, const juce::String& initial, const juce::String& button,
+                           std::function<void(const juce::String&)>)> askText = showTextDialog;
+        static void showTextDialog(const juce::String& title, const juce::String& message, const juce::String& initial,
+                                   const juce::String& button, std::function<void(const juce::String&)> done)
+        {
+            auto* w = new juce::AlertWindow(title, message, juce::MessageBoxIconType::NoIcon);
+            w->addTextEditor("text", initial);
+            w->addButton(button, 1, juce::KeyPress(juce::KeyPress::returnKey));
+            w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+            w->enterModalState(true, juce::ModalCallbackFunction::create([w, then = std::move(done)](int r)
+            {
+                if (r == 1) then(w->getTextEditorContents("text"));
+            }), true);
         }
         void deleteCurrent()
         {
@@ -339,26 +430,29 @@ public:
         }
         void saveAs()
         {
-            auto* w = new juce::AlertWindow("Save preset", "Preset name:", juce::MessageBoxIconType::NoIcon);
-            w->addTextEditor("name", current);
-            w->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
-            w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-            w->enterModalState(true, juce::ModalCallbackFunction::create([w, save = prepareSave()](int r)
-            {
-                if (r == 1) save(w->getTextEditorContents("name"));
-            }), true);
+            const auto name = current; // before prepareSave(), which may run a message loop that loads another preset
+            askPresetName("Preset name:", name, prepareSave());
+        }
+        void askPresetName(const juce::String& message, const juce::String& initial, std::function<void(const juce::String&)> save)
+        {
+            askText("Save preset", message, initial, "Save", std::move(save));
         }
         // Call the result with the typed name. The chain is fixed here: the status item menu can load another preset while the user answers.
         std::function<void(const juce::String&)> prepareSave()
         {
             const int load = loads; // before the chain: reading a plugin's state may run a message loop that loads a preset
-            return [safe = juce::Component::SafePointer<Content>(this), chain = toValueTree(controller), load](const juce::String& typed)
+            return saver(toValueTree(controller), load);
+        }
+        // The same for a given tree. It becomes the current preset only while `loads` is still `load`.
+        std::function<void(const juce::String&)> saver(juce::ValueTree chain, int load)
+        {
+            return [safe = juce::Component::SafePointer<Content>(this), chain, load](const juce::String& typed)
             {
                 if (safe == nullptr) return;
                 const auto name = micchain::PresetStore::sanitizeName(typed);
                 if (name.isEmpty())
                 {
-                    safe->showError("Illegal preset name (empty, starts with '.', or too long).");
+                    safe->showError("Illegal preset name (empty, starts with '.' or '~', or too long).");
                     return;
                 }
                 auto save = [safe, name, chain, load] { if (safe != nullptr) safe->savePreset(name, chain, load); };
@@ -369,6 +463,7 @@ public:
         micchain::HeaderBar header;
         micchain::ChainController& controller;
         micchain::PresetStore& store;
+        juce::KnownPluginList& known;
         juce::String current;
         int loads = 0; // presets loaded so far
         micchain::NodeCanvas canvas;
@@ -378,6 +473,8 @@ public:
         micchain::PluginEditorManager editors;
         micchain::PluginScanJob scanJob;
         juce::TooltipWindow tooltips { nullptr, 700 }; // desktop tooltip window: without one no setTooltip text ever shows
+        micchain::PresetLink presetLink;
+        std::unique_ptr<juce::FileChooser> chooser; // last: its dialog is closed before anything else goes
     };
 
 private:
