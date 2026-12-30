@@ -1,6 +1,7 @@
 // Issue #20: the system-wide mute shortcut. These register real hot keys for a moment (the destructor releases them) and send
 // no key events: a press is a Carbon event posted to this process only.
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <juce_core/juce_core.h>
 #include <Carbon/Carbon.h>
 #include "platform/mac/HotKey.h"
@@ -43,18 +44,25 @@ TEST_CASE("hot key: the key and the modifiers of each choice")
     check(MuteShortcut::f13, kVK_F13, 0);
 }
 
-// Only an exclusive registration can refuse another app's, and macOS shows that only between two processes: see tests/Main.cpp.
-TEST_CASE("hot key: the registration is exclusive, so another app that asks for it is refused")
+// What is really registered. Only an exclusive registration refuses another app's, and macOS shows that only between two
+// processes: the second one (see tests/Main.cpp) asks for the key and modifiers that each choice stands for.
+TEST_CASE("hot key: another app is refused exactly the chosen key and modifiers")
 {
+    const auto [choice, code, modifiers] = GENERATE(table<MuteShortcut, int, int>({
+        { MuteShortcut::controlShiftCommandM, kVK_ANSI_M, controlKey | shiftKey | cmdKey },
+        { MuteShortcut::controlShiftCommand0, kVK_ANSI_0, controlKey | shiftKey | cmdKey },
+        { MuteShortcut::f13, kVK_F13, 0 },
+    }));
+    CAPTURE((int) choice);
     HotKey key([] {});
-    if (!key.set(MuteShortcut::f13)) SKIP("F13 cannot be registered");
+    if (!key.set(choice)) SKIP("in use, or no window server session");
     const auto self = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFullPathName();
     juce::ChildProcess other;
-    REQUIRE(other.start(juce::StringArray { self, "--try-hot-key" }));
+    REQUIRE(other.start(juce::StringArray { self, "--try-hot-key", juce::String(code), juce::String(modifiers) }));
     const bool finished = other.waitForProcessToFinish(10000);
     if (!finished) other.kill();
     REQUIRE(finished);
-    CHECK(other.getExitCode() == 3); // refused; 4 = it got the shortcut too
+    CHECK(other.getExitCode() == 3); // refused; 4 = it got the shortcut too, so MicChain holds something else
 }
 
 TEST_CASE("hot key: a refused shortcut keeps the previous one; Off releases it")

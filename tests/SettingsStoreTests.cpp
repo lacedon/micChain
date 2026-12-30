@@ -179,12 +179,15 @@ TEST_CASE("settings: a damaged file is kept as a copy and reported once, then re
     s.file().replaceWithText("<settings muted=\"false\"/>");
     CHECK(s.resetIfUnreadable().isEmpty());
 
-    const juce::String damaged = GENERATE("<<< not xml", "", "<other/>");
+    // the last two are cut off after a whole attribute, which JUCE's parser accepts
+    const juce::String damaged = GENERATE("<<< not xml", "", "<other/>", "<settings muted=\"true\"",
+                                          "<?xml version=\"1.0\"?>\n<settings muted=\"true\" themeMode=\"dark\" ");
     s.file().replaceWithText(damaged);
+    const auto before = s.file().loadFileAsString(); // replaceWithText changes the line endings
     const auto told = s.resetIfUnreadable();
     const auto copies = t.dir.findChildFiles(juce::File::findFiles, false, "settings.bad-*.xml");
     REQUIRE(copies.size() == 1);
-    CHECK(copies[0].loadFileAsString() == damaged);
+    CHECK(copies[0].loadFileAsString() == before);
     CHECK(told.contains("mute"));
     CHECK(told.contains("reset"));
     CHECK(told.contains(copies[0].getFullPathName()));
@@ -221,4 +224,41 @@ TEST_CASE("settings: a file that cannot be read is left alone and reported (#20)
     CHECK_FALSE(s.setMuted(true));
     ::chmod(s.file().getFullPathName().toRawUTF8(), 0644);
     CHECK(s.file().loadFileAsString() == before);
+}
+
+TEST_CASE("settings: a damaged file in a read-only folder is not said to be reset (#20)")
+{
+    TempDir t;
+    t.dir.createDirectory();
+    SettingsStore s(t.dir);
+    s.file().replaceWithText("<<< not xml");
+    SECTION("no copy can be made") {}
+    SECTION("a copy from before exists, but the file cannot be replaced")
+    {
+        t.dir.getChildFile("settings.bad-20260101-000000.xml").replaceWithText("<<< not xml");
+    }
+    ::chmod(t.dir.getFullPathName().toRawUTF8(), 0555);
+    const auto told = s.resetIfUnreadable();
+    ::chmod(t.dir.getFullPathName().toRawUTF8(), 0755);
+    CHECK_FALSE(told.contains("were reset"));
+    CHECK(told.contains("mute"));
+    CHECK(told.contains("not replaced"));
+    CHECK(s.file().loadFileAsString() == "<<< not xml");
+}
+
+TEST_CASE("settings: a saved mute state is not written again by every retry (#20)")
+{
+    TempDir t;
+    SettingsStore s(t.dir);
+    t.dir.replaceWithText("a file where the directory should be");
+    CHECK_FALSE(s.setMuted(true));
+    t.dir.deleteFile();
+    s.retry();
+    REQUIRE(s.file().deleteFile());
+    s.retry(); // runs 4 times a second
+    CHECK_FALSE(s.file().existsAsFile());
+    CHECK(s.setMuted(true));
+    REQUIRE(s.file().deleteFile());
+    s.retry();
+    CHECK_FALSE(s.file().existsAsFile());
 }

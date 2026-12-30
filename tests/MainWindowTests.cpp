@@ -147,6 +147,36 @@ TEST_CASE("Content: \"Microphone is muted\" is readable in both themes (#20)", "
     w.setLookAndFeel(nullptr);
 }
 
+TEST_CASE("Content: a model refresh repaints for mute only when it changes, and only there (#20)", "[ui][window]")
+{
+    struct Dirty : juce::CachedComponentImage // records what is asked to be repainted
+    {
+        explicit Dirty(std::vector<juce::Rectangle<int>>& a) : areas(a) {}
+        void paint(juce::Graphics&) override {}
+        bool invalidateAll() override { areas.push_back({ 0, 0, 10000, 10000 }); return true; }
+        bool invalidate(const juce::Rectangle<int>& r) override { areas.push_back(r); return true; }
+        void releaseResources() override {}
+        std::vector<juce::Rectangle<int>>& areas;
+    };
+    ContentRig f;
+    auto& w = f.build();
+    std::vector<juce::Rectangle<int>> areas;
+    w.setCachedComponentImage(new Dirty(areas));
+    HeaderBar::Model m;
+    for (const bool muted : { true, false })
+    {
+        m.muted = muted;
+        areas.clear();
+        w.setModel(m);
+        CHECK(std::any_of(areas.begin(), areas.end(), [&](auto r) { return r.intersects(w.muteToggle.getBounds()); }));
+        CHECK(std::none_of(areas.begin(), areas.end(), [&](auto r) { return r.contains(w.getLocalBounds()); }));
+        areas.clear();
+        w.setModel(m); // the next refresh, 4 a second
+        CHECK(std::none_of(areas.begin(), areas.end(), [&](auto r) { return r.intersects(w.muteToggle.getBounds()); }));
+    }
+    w.setCachedComponentImage(nullptr);
+}
+
 TEST_CASE("MainWindow: opens at 826x720, min 826x560", "[ui][window]")
 {
     ContentRig f;

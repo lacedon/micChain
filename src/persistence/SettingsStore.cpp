@@ -16,7 +16,9 @@ const char* toText(Mode m) { return m == Mode::light ? "light" : m == Mode::dark
 
 std::unique_ptr<juce::XmlElement> readRoot(const juce::File& f)
 {
-    auto xml = juce::XmlDocument::parse(f);
+    const auto text = f.loadFileAsString();
+    if (isCut(text)) return nullptr;
+    auto xml = juce::parseXML(text);
     return xml != nullptr && xml->hasTagName("settings") ? std::move(xml) : nullptr;
 }
 }
@@ -75,10 +77,10 @@ juce::String SettingsStore::resetIfUnreadable()
 {
     if (!file().existsAsFile() || readRoot(file()) != nullptr) return {};
     juce::File copy;
-    if (!keepCopy(file(), &copy))
+    if (!keepCopy(file(), &copy) || !set(mutedKey, "false")) // set(): a fresh file, so that a reset is said once
         return "The settings file could not be read, so the settings, including mute, are at their defaults: the microphone is not muted. "
-               "Check the file's permissions, then quit and reopen MicChain. File: " + file().getFullPathName();
-    set(mutedKey, "false"); // a fresh file, so that this is said once
+               "The file was not replaced: check the permissions of the file and its folder, then quit and reopen MicChain. File: "
+               + file().getFullPathName();
     return "The settings file was damaged, so the settings, including mute, were reset: the microphone is not muted.\n\n"
            "The original file is kept as " + copy.getFullPathName() + ".";
 }

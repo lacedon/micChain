@@ -23,8 +23,6 @@ bool isMissing(const juce::File& f)
     return std::filesystem::status(toPath(f), ec).type() == std::filesystem::file_type::not_found;
 }
 bool readWhole(const juce::File& f, juce::MemoryBlock& bytes) { return f.loadFileAsData(bytes) && (juce::int64) bytes.getSize() == f.getSize(); }
-// JUCE also parses XML that was cut off: inside a closing tag it drops what follows, inside a tag it keeps the element.
-bool isCut(const juce::String& xml) { return xml.lastIndexOfChar('>') < xml.lastIndexOfChar('<'); }
 // Damage for which PluginNode::setStateTree() would leave the plugin with its default settings.
 // A state is empty or "<bytes>.<data>", with a data character for every 6 bits, rounded up.
 bool isDamaged(const juce::ValueTree& plugin)
@@ -50,6 +48,8 @@ juce::ValueTree read(const juce::File& f)
     return tree;
 }
 }
+
+bool isCut(const juce::String& xml) { return xml.lastIndexOfChar('>') < xml.lastIndexOfChar('<'); }
 
 // JUCE's replaceWithText ignores write errors (full disk), hence the size check.
 bool writeWhole(const juce::File& f, const void* data, size_t size)

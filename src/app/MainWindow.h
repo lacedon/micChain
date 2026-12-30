@@ -192,7 +192,6 @@ public:
             // black on the danger colour behind it (see paint): danger-coloured text is too faint on either theme's surface
             if (muted) muteToggle.setColour(juce::ToggleButton::textColourId, juce::Colours::black);
             else muteToggle.removeColour(juce::ToggleButton::textColourId);
-            repaint();
         }
 
         // Selects a sidebar item (or invalidId = Home) and shows its body screen.

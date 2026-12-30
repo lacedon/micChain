@@ -8,6 +8,8 @@ bool writeWhole(const juce::File& f, const void* data, size_t size);
 // Copies `f` to <name>.bad-<timestamp>.xml beside it, once per content; `copy` gets the file that holds it.
 // True also if there is no `f`; false if it could not be kept.
 bool keepCopy(const juce::File& f, juce::File* copy = nullptr);
+// JUCE also parses XML that was cut off: inside a closing tag it drops what follows, inside a tag it keeps the element.
+bool isCut(const juce::String& xml);
 
 class PresetStore
 {
