@@ -69,6 +69,13 @@ void drawKeyValue(juce::Graphics&, juce::Rectangle<float> area, const juce::Stri
                   std::optional<juce::Colour> valueColour = std::nullopt, bool alignRight = false, float size = fontBody);
 void drawMeterBar(juce::Graphics&, juce::Rectangle<float> area, float level01, juce::Colour fill);
 void drawSelection(juce::Graphics&, juce::Rectangle<float>, float cornerRadius = radius, juce::Colour = juce::Colour(select));
+// Keyboard focus: a 2 px ink stroke inside the rect with a 1 px surface line inside that. It stands out on every background
+// in both themes; select yellow hardly does on the light one.
+void drawFocusRing(juce::Graphics&, juce::Rectangle<float>);
+constexpr int focusRingOutset = 3; // from the edge of a control to the outer edge of its ring
+// Call it once for every button, checkbox and dropdown: a ring while the control has the keyboard focus
+// (MicChainLookAndFeel::createFocusOutlineForComponent). A click does not focus it, so mouse users see no ring.
+void showKeyboardFocus(juce::Component&);
 
 enum class Icon { checkboxOn, checkboxOff, dragHandle, chevron, edit, remove, question };
 std::unique_ptr<juce::Drawable> icon(Icon);

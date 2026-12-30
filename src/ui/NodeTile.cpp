@@ -255,16 +255,10 @@ void NodeTile::paintOverChildren(juce::Graphics& g)
         theme::drawSelection(g, b, theme::radius, bypassed && tileKind == Kind::node && !unfaded
                                                       ? juce::Colour(theme::current().sidebar).interpolatedWith(juce::Colour(theme::select), 0.5f)
                                                       : juce::Colour(theme::select));
-    // Keyboard focus rings are painted here, not by the buttons, so a bypassed tile does not fade them. Ink with a surface
-    // line inside stands out on every tile colour in both themes; select yellow hardly does on the light one.
+    // Keyboard focus rings are painted here, not by the buttons, so a bypassed tile does not fade them.
     for (auto* c : { &bypass, &remove, &edit })
         if (c->hasRing())
-        {
-            const auto r = c == &edit ? c->getBounds().toFloat().reduced(2.f) : c->getBounds().toFloat().expanded(1.f);
-            theme::drawSelection(g, r, theme::radius, juce::Colour(theme::current().ink));
-            g.setColour(juce::Colour(theme::current().surface));
-            g.drawRoundedRectangle(r.reduced(2.5f), theme::radius - 2.f, 1.f);
-        }
+            theme::drawFocusRing(g, c == &edit ? c->getBounds().toFloat().reduced(2.f) : c->getBounds().toFloat().expanded(1.f));
 }
 
 void NodeTile::resized()

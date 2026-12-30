@@ -112,6 +112,7 @@ AddChainPanel::AddChainPanel(const NodeRegistry& r, const juce::KnownPluginList&
     noPlugins.setFont(theme::font(theme::fontBody));
     noPlugins.setText("No plugins found.", juce::dontSendNotification);
     scan.onClick = [this] { if (onScan) onScan(); };
+    theme::showKeyboardFocus(scan);
     content.addAndMakeVisible(scan);
     vp.setViewedComponent(&content, false);
     vp.setScrollBarsShown(true, false);
@@ -131,6 +132,7 @@ void AddChainPanel::refresh()
         auto& b = *items.emplace_back(std::make_unique<OutlinedButton>("+ " + label));
         b.setTitle("Add " + label);
         b.onClick = [this, typeId] { if (onAdd) onAdd(typeId); };
+        theme::showKeyboardFocus(b);
         content.addAndMakeVisible(b);
         return &b;
     };
@@ -146,6 +148,7 @@ void AddChainPanel::refresh()
             if (!expanded.erase(m)) expanded.insert(m);
             resized(); // only visibility and positions change: the clicked button stays alive
         };
+        theme::showKeyboardFocus(*btn);
         content.addAndMakeVisible(*btn);
         for (auto& e : grp.entries) entries.push_back(add(e.label, e.typeId));
     }

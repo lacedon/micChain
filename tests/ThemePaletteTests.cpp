@@ -74,3 +74,28 @@ TEST_CASE("palette: resolve(mode, osIsDark) picks the palette")
     CHECK(&theme::resolve(M::automatic, false) == &theme::light());
     CHECK(&theme::resolve(M::automatic, true) == &theme::dark());
 }
+
+TEST_CASE("palette: the focus ring is 2 px ink with a 1 px surface line inside and stands out in both themes (#124)")
+{
+    const struct Restore { ~Restore() { theme::setCurrent(theme::light()); } } restore;
+    const auto luminance = [](juce::Colour c)
+    {
+        const auto lin = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+        return 0.2126f * lin(c.getFloatRed()) + 0.7152f * lin(c.getFloatGreen()) + 0.0722f * lin(c.getFloatBlue());
+    };
+    for (auto* p : { &theme::light(), &theme::dark() })
+        for (auto background : { p->surface, p->sidebar })
+        {
+            theme::setCurrent(*p);
+            juce::Image img(juce::Image::ARGB, 40, 20, true, juce::SoftwareImageType());
+            juce::Graphics g(img);
+            g.fillAll(juce::Colour(background));
+            theme::drawFocusRing(g, img.getBounds().toFloat());
+            CHECK(img.getPixelAt(20, 0).getARGB() == p->ink);
+            CHECK(img.getPixelAt(20, 1).getARGB() == p->ink);
+            CHECK(img.getPixelAt(20, 2).getARGB() == p->surface);
+            CHECK(img.getPixelAt(20, 3).getARGB() == background);
+            const float a = luminance(img.getPixelAt(20, 0)), b = luminance(juce::Colour(background));
+            CHECK((juce::jmax(a, b) + 0.05f) / (juce::jmin(a, b) + 0.05f) >= 3.f);
+        }
+}

@@ -236,6 +236,30 @@ void MicChainLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& 
 
 juce::Font MicChainLookAndFeel::getTextButtonFont(juce::TextButton&, int) { return theme::font(theme::fontLabel, true); }
 
+//==============================================================================
+std::unique_ptr<juce::FocusOutline> MicChainLookAndFeel::createFocusOutlineForComponent(juce::Component&)
+{
+    struct Ring : juce::FocusOutline::OutlineWindowProperties
+    {
+        juce::Rectangle<int> getOutlineBounds(juce::Component& c) override { return c.getScreenBounds().expanded(theme::focusRingOutset); }
+        void drawOutline(juce::Graphics& g, int width, int height) override
+        {
+            theme::drawFocusRing(g, juce::Rectangle<int>(width, height).toFloat());
+        }
+    };
+    return std::make_unique<juce::FocusOutline>(std::make_unique<Ring>());
+}
+
+//==============================================================================
+juce::AlertWindow* MicChainLookAndFeel::createAlertWindow(const juce::String& title, const juce::String& message, const juce::String& button1,
+                                                          const juce::String& button2, const juce::String& button3, juce::MessageBoxIconType icon,
+                                                          int numButtons, juce::Component* associated)
+{
+    auto* w = LookAndFeel_V4::createAlertWindow(title, message, button1, button2, button3, icon, numButtons, associated);
+    for (int i = 0; i < w->getNumButtons(); ++i) theme::showKeyboardFocus(*w->getButton(i));
+    return w;
+}
+
 int MicChainLookAndFeel::getAlertWindowButtonHeight() { return 23; } // like the Add Chain list items
 
 juce::Font MicChainLookAndFeel::getAlertWindowTitleFont() { return theme::font(theme::fontCta, true); }

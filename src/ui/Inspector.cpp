@@ -94,6 +94,9 @@ Inspector::Inspector()
     bhButton.onClick = [this] { if (openUrl) openUrl(blackHoleUrl); };
     micSettings.onClick = [this] { if (openUrl) openUrl(micSettingsUrl); };
     retry.onClick = [this] { if (onRetry) onRetry(); };
+    for (auto* c : std::initializer_list<juce::Component*> { &micPicker, &listenPicker, &outPicker, &chPicker, &monPicker, &bufPicker,
+                                                             &bhButton, &micSettings, &retry })
+        theme::showKeyboardFocus(*c);
 }
 Inspector::~Inspector() { if (controller) controller->removeChangeListener(this); }
 
@@ -151,6 +154,7 @@ void Inspector::setNode(NodeBase* n)
         c->setComponentID(p->paramID);
         c->setTitle(text);
         c->setHelpText(text);
+        if (r->sa == nullptr) theme::showKeyboardFocus(*c); // a slider's value field shows its text selected
         panel.addAndMakeVisible(r->label);
         panel.addAndMakeVisible(*c);
         rows.push_back(std::move(r));
@@ -374,8 +378,11 @@ void Inspector::resized()
         eq->setBounds(pad, top, getWidth() - 2 * pad, juce::jmin(220, getHeight() / 2));
         top = eq->getBottom() + 16;
     }
+    // The list starts a bit above its first row: room for that row's focus ring.
+    constexpr int ringGap = theme::focusRingOutset;
+    top -= ringGap;
     vp.setBounds(0, top, getWidth(), juce::jmax(0, getHeight() - top));
-    int y = 0;
+    int y = ringGap;
     for (size_t i = 0; i < rows.size(); ++i)
     {
         if (i > 0) y = nextY(y, rows[i - 1]->ctl.get(), rows[i]->ctl.get());
