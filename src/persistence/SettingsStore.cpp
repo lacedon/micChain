@@ -7,6 +7,9 @@ namespace
 using Mode = theme::ThemeMode;
 const char* const themeKey = "themeMode";
 const char* const autoCheckKey = "autoCheckUpdates";
+const char* const mutedKey = "muted";
+const char* const muteShortcutKey = "muteShortcut";
+const char* const shortcutText[] = { "off", "ctrl-opt-cmd-m", "ctrl-opt-cmd-0", "f13" }; // in MuteShortcut's order
 
 const char* toText(Mode m) { return m == Mode::light ? "light" : m == Mode::dark ? "dark" : "auto"; }
 
@@ -32,6 +35,24 @@ bool SettingsStore::autoCheckUpdates() const
 
 bool SettingsStore::setThemeMode(Mode m) { return set(themeKey, toText(m)); }
 bool SettingsStore::setAutoCheckUpdates(bool on) { return set(autoCheckKey, on ? "true" : "false"); }
+
+bool SettingsStore::muted() const
+{
+    const auto root = readRoot(file());
+    return root != nullptr && root->getStringAttribute(mutedKey) == "true";
+}
+
+MuteShortcut SettingsStore::muteShortcut() const
+{
+    const auto root = readRoot(file());
+    const auto text = root != nullptr ? root->getStringAttribute(muteShortcutKey) : juce::String();
+    for (int i = 0; i < juce::numElementsInArray(shortcutText); ++i)
+        if (text == shortcutText[i]) return (MuteShortcut) i;
+    return MuteShortcut::controlOptionCommandM;
+}
+
+bool SettingsStore::setMuted(bool on) { return set(mutedKey, on ? "true" : "false"); }
+bool SettingsStore::setMuteShortcut(MuteShortcut s) { return set(muteShortcutKey, shortcutText[(int) s]); }
 
 bool SettingsStore::set(const juce::String& key, const juce::String& value)
 {

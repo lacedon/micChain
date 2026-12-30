@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_core/juce_core.h>
+#include "app/MuteShortcut.h"
 #include "ui/Theme.h"
 
 namespace micchain
@@ -15,6 +16,10 @@ public:
     bool setThemeMode(theme::ThemeMode); // false if the file cannot be written; other attributes of the file are kept
     bool autoCheckUpdates() const;        // true unless switched off
     bool setAutoCheckUpdates(bool);       // same rules as setThemeMode
+    bool muted() const;                   // false unless mute was left on
+    bool setMuted(bool);                  // same rules as setThemeMode
+    MuteShortcut muteShortcut() const;    // Control-Option-Command-M if the file is missing, corrupt or holds an unknown value
+    bool setMuteShortcut(MuteShortcut);   // same rules as setThemeMode
 
 
 private:

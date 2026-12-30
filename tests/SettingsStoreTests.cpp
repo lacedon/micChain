@@ -80,3 +80,32 @@ TEST_CASE("settings: automatic update checks are on by default and the choice ro
     CHECK(s.setAutoCheckUpdates(true));
     CHECK(SettingsStore(t.dir).autoCheckUpdates());
 }
+
+TEST_CASE("settings: mute is off by default and round-trips beside the theme (#20)")
+{
+    TempDir t;
+    SettingsStore s(t.dir);
+    CHECK_FALSE(s.muted());
+    CHECK(s.setThemeMode(Mode::dark));
+    CHECK(s.setMuted(true));
+    CHECK(SettingsStore(t.dir).muted());
+    CHECK(SettingsStore(t.dir).themeMode() == Mode::dark);
+    CHECK(s.setMuted(false));
+    CHECK_FALSE(SettingsStore(t.dir).muted());
+    s.file().replaceWithText("<<< not xml");
+    CHECK_FALSE(s.muted());
+}
+
+TEST_CASE("settings: the mute shortcut defaults to Control-Option-Command-M and round-trips (#20)")
+{
+    TempDir t;
+    SettingsStore s(t.dir);
+    CHECK(s.muteShortcut() == MuteShortcut::controlOptionCommandM);
+    for (auto v : { MuteShortcut::off, MuteShortcut::controlOptionCommandM, MuteShortcut::controlOptionCommand0, MuteShortcut::f13 })
+    {
+        CHECK(s.setMuteShortcut(v));
+        CHECK(SettingsStore(t.dir).muteShortcut() == v);
+    }
+    s.file().replaceWithText("<settings muteShortcut=\"f99\"/>");
+    CHECK(s.muteShortcut() == MuteShortcut::controlOptionCommandM);
+}
