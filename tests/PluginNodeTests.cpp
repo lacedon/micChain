@@ -658,6 +658,7 @@ TEST_CASE("PluginNode: a device start during the restart wins", "[plugin][node][
     n.setBypassed(false);
     CHECK(p.getSampleRate() == 2 * kSr);
     CHECK(p.getBlockSize() == 4 * kBlock);
+    CHECK(p.prepares == 4); // start, restart, device start, and the restart again with the new values
     std::vector<float> x(4 * kBlock, 0.25f); run(n, x); // ASan: the scratch buffer fits the new block size
 }
 

@@ -118,10 +118,12 @@ void PluginNode::releaseResources() { instance->releaseResources(); prepared = f
 
 void PluginNode::setBypassed(bool b)
 {
+    // Nothing can restart: leave the lock alone, or the audio thread could skip the plugin for a block.
+    if (b || !isBypassed()) { NodeBase::setBypassed(b); return; }
     // Not taken: the audio thread is still in the last block before the bypass, or this is a nested call during a restart,
     // so there is nothing old to forget. Waiting here would freeze the app if the plugin hangs.
     const juce::SpinLock::ScopedTryLockType lock(inUse);
-    const bool restart = lock.isLocked() && prepared && !preparing && isBypassed() && !b;
+    const bool restart = lock.isLocked() && prepared && !preparing;
     NodeBase::setBypassed(b); // before the restart, so a bypass clicked while the plugin runs a message loop wins
     if (!restart) return;
     // That message loop may also start the audio device with other values: then prepare again with those.
