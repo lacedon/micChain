@@ -1446,3 +1446,17 @@ TEST_CASE("a plugin whose state cannot be read keeps its last known state, and t
         CHECK(s.loadCurrent().getChildWithName("Chain").getChild(0).getChild(0)["state"].toString().isEmpty());
     }
 }
+
+TEST_CASE("PresetStore: JUCE's limits for XML files are in place (8.0.17 and later)")
+{
+    TempDir t; PresetStore s(t.dir);
+    REQUIRE(s.presetsDir().createDirectory());
+    const auto preset = [&](const juce::String& text) { REQUIRE(s.presetsDir().getChildFile("p.xml").replaceWithText(text)); return s.loadPreset("p"); };
+    const auto nested = [](int n) { return juce::String("<MicChain>") + juce::String::repeatedString("<a>", n) + juce::String::repeatedString("</a>", n) + "</MicChain>"; };
+
+    CHECK(preset(nested(20)).isValid());
+    CHECK_FALSE(preset(nested(300)).isValid()); // the reader calls itself for each level
+
+    REQUIRE(s.presetsDir().getChildFile("other.txt").replaceWithText("<!ENTITY e \"from another file\">"));
+    CHECK(preset("<!DOCTYPE MicChain SYSTEM \"other.txt\"><MicChain marker=\"&e;\"/>")["marker"].toString() != "from another file");
+}

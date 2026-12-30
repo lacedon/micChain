@@ -136,7 +136,7 @@ Latency inside the receiving app is outside MicChain's control.
 
 ## Build from source
 
-Prerequisites: Xcode Command Line Tools, CMake ≥ 3.22, Ninja (`brew install cmake ninja`). JUCE 8.0.13 and Catch2 are fetched by CMake.
+Prerequisites: Xcode Command Line Tools, CMake ≥ 3.22, Ninja (`brew install cmake ninja`). JUCE 8.0.18-security and Catch2 are fetched by CMake.
 
 ```sh
 scripts/build.sh Release     # configure + build into ./build
