@@ -59,6 +59,51 @@ TEST_CASE("Content: Processing checkbox and R fire onRawCompareChanged(!processi
     CHECK(raw.size() == 2); // model sync never fires
 }
 
+TEST_CASE("Content: the mute checkbox fires onMutedChanged and follows the model (#20)", "[ui][window]")
+{
+    ContentRig f;
+    f.c.insert(0, "compressor");
+    auto& w = f.build();
+    std::vector<bool> asked;
+    w.header.onMutedChanged = [&](bool on) { asked.push_back(on); };
+    auto& box = w.muteToggle;
+    CHECK_FALSE(box.getToggleState());
+    CHECK(box.getButtonText() == "Mute microphone");
+    CHECK(box.getTooltip().contains("Settings > Mute Shortcut"));
+
+    box.setToggleState(true, juce::dontSendNotification); // a user click
+    box.onClick();
+    CHECK(asked == std::vector<bool> { true });
+
+    HeaderBar::Model m;
+    m.muted = true;
+    w.header.pollModel = [&] { w.setModel(m); return m; };
+    box.setToggleState(false, juce::dontSendNotification);
+    w.header.refresh();
+    CHECK(box.getToggleState());
+    CHECK(box.getButtonText() == "Microphone is muted");
+    CHECK(box.findColour(juce::ToggleButton::textColourId) == juce::Colour(theme::danger));
+    m.muted = false;
+    w.header.refresh();
+    CHECK_FALSE(box.getToggleState());
+    CHECK(box.getButtonText() == "Mute microphone");
+    CHECK_FALSE(box.isColourSpecified(juce::ToggleButton::textColourId)); // back to the theme's ink
+    CHECK(asked.size() == 1); // model sync never fires
+
+    w.setUpdate("Downloading update... 100%", false);
+    w.setSize(826, 560);
+    for (auto id : { NodeCanvas::sourceEntryId, f.c.entryId(0), NodeCanvas::sinkEntryId, NodeCanvas::addChainEntryId, micchain::ChainController::invalidId })
+    {
+        w.select(id);
+        CHECK(box.isVisible());
+        CHECK(w.getComponentAt(box.getBounds().getCentre()) == &box); // nothing covers it
+        CHECK(box.getX() >= MainWindow::Content::sidebarW);
+        CHECK(box.getBottom() <= w.getHeight());
+        CHECK(box.getY() >= w.getHeight() - MainWindow::Content::versionStripH); // below the body screens
+        CHECK_FALSE(box.getBounds().intersects(w.version.getBounds()));
+    }
+}
+
 TEST_CASE("MainWindow: opens at 826x720, min 826x560", "[ui][window]")
 {
     ContentRig f;

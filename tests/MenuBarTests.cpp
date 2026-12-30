@@ -26,11 +26,12 @@ TEST_CASE("tray menu: layout, ticks and status")
     TrayState s; s.status = "Running";
     s.presets = { "a", "b" }; s.currentPreset = "b";
     auto m = buildTrayMenuModel(s);
-    REQUIRE(m.size() == 6);
+    REQUIRE(m.size() == 7);
     CHECK(m[0].label == "Running");
     CHECK_FALSE(m[0].enabled);
     CHECK(m[1].id == 0);
-    CHECK(m[2].label == "Presets");
+    CHECK(m[2].label == "Mute Microphone");
+    CHECK(m[3].label == "Presets");
     CHECK(find(m, TrayId::open) != nullptr);
     CHECK(m.back().label == "Quit");
     auto* p = find(m, TrayId::presetBase - 1);
@@ -55,7 +56,7 @@ TEST_CASE("tray menu: no Listening or Compare items (the main window owns those)
         INFO(i.label);
         CHECK_FALSE(i.label.startsWith("Listening"));
         CHECK_FALSE(i.label.startsWith("Compare"));
-        CHECK(((i.id >= -1 && i.id <= TrayId::update) || i.id >= TrayId::presetBase - 1));
+        CHECK(((i.id >= -1 && i.id <= TrayId::mute) || i.id >= TrayId::presetBase - 1));
     }
 }
 
@@ -80,7 +81,7 @@ TEST_CASE("tray NSMenu built from the model")
 {
     TrayState s; s.status = "Running"; s.presets = { "a", "b" }; s.currentPreset = "b";
     auto d = mac::describeTrayMenu(buildTrayMenuModel(s));
-    const juce::StringArray expected { "Running [disabled]", "-", "Presets", "  a", "  b [on]", "Open MicChain", "-", "Quit" };
+    const juce::StringArray expected { "Running [disabled]", "-", "Mute Microphone", "Presets", "  a", "  b [on]", "Open MicChain", "-", "Quit" };
     CHECK(d == expected);
 }
 
@@ -106,14 +107,16 @@ TEST_CASE("tray menu: Launch at Login lives in the app menu, not the tray")
 TEST_CASE("app menu: the Settings menu holds Theme (a submenu) and Launch at Login")
 {
     auto m = buildAppMenuModel({ theme::ThemeMode::dark, true });
-    REQUIRE(m.size() == 5); // no update known
+    REQUIRE(m.size() == 6); // no update known
     CHECK(m[0].label == "Theme");
     CHECK(m[0].id == AppMenuId::theme);
     CHECK(m[1].label == "Launch at Login");
     CHECK(m[1].id == AppMenuId::login);
-    CHECK(m[2].id == 0);
-    CHECK(m[3].label == "Check for Updates...");
-    CHECK(m[4].label == "Check Automatically");
+    CHECK(m[2].label == "Mute Shortcut");
+    CHECK(m[2].id == AppMenuId::muteShortcut);
+    CHECK(m[3].id == 0);
+    CHECK(m[4].label == "Check for Updates...");
+    CHECK(m[5].label == "Check Automatically");
 }
 
 TEST_CASE("app menu: a known update appears above Check for Updates, disabled while downloading")
@@ -123,13 +126,13 @@ TEST_CASE("app menu: a known update appears above Check for Updates, disabled wh
     s.updateEnabled = true;
     s.autoCheck = false;
     auto m = buildAppMenuModel(s);
-    REQUIRE(m.size() == 6);
-    CHECK(m[3].label == "Update to v0.2.0");
-    CHECK(m[3].id == AppMenuId::update);
-    CHECK(m[3].enabled);
-    CHECK_FALSE(m[5].ticked);
+    REQUIRE(m.size() == 7);
+    CHECK(m[4].label == "Update to v0.2.0");
+    CHECK(m[4].id == AppMenuId::update);
+    CHECK(m[4].enabled);
+    CHECK_FALSE(m[6].ticked);
     s.updateEnabled = false;
-    CHECK_FALSE(buildAppMenuModel(s)[3].enabled);
+    CHECK_FALSE(buildAppMenuModel(s)[4].enabled);
 }
 
 TEST_CASE("tray menu: a known update has its own item")
@@ -187,8 +190,9 @@ TEST_CASE("app menu: ids map back to theme modes")
 
 TEST_CASE("app menu: the ids do not clash with the tray's")
 {
-    for (int id : { AppMenuId::theme, AppMenuId::themeLight, AppMenuId::themeDark, AppMenuId::themeAuto, AppMenuId::login })
-        CHECK(id > TrayId::quit);
+    for (int id : { AppMenuId::theme, AppMenuId::themeLight, AppMenuId::themeDark, AppMenuId::themeAuto, AppMenuId::login,
+                    AppMenuId::muteShortcut, AppMenuId::muteOff, AppMenuId::muteM, AppMenuId::mute0, AppMenuId::muteF13 })
+        CHECK(id > TrayId::mute);
 }
 
 TEST_CASE("tray menu: says when changes are not being saved")
@@ -201,4 +205,34 @@ TEST_CASE("tray menu: says when changes are not being saved")
     CHECK(m[1].label == "Changes are not being saved");
     CHECK_FALSE(m[1].enabled);
     CHECK(m[2].id == 0); // separator
+}
+
+TEST_CASE("tray menu: Mute Microphone is ticked while muted, and works also with audio stopped (#20)")
+{
+    TrayState s; s.status = "Stopped (mic released)";
+    for (const bool muted : { false, true })
+    {
+        s.muted = muted;
+        const auto m = buildTrayMenuModel(s);
+        const auto* item = find(m, TrayId::mute);
+        REQUIRE(item != nullptr);
+        CHECK(item->label == "Mute Microphone");
+        CHECK(item->enabled);
+        CHECK(item->ticked == muted);
+        CHECK(mac::describeTrayMenu(m).contains(muted ? "Mute Microphone [on]" : "Mute Microphone"));
+    }
+}
+
+TEST_CASE("tray menu: Mute Microphone stays right under the status when an update is known (#20)")
+{
+    TrayState s; s.updateLabel = "Update to v0.3.0";
+    const auto m = buildTrayMenuModel(s);
+    CHECK(m[2].id == TrayId::mute);
+    CHECK(m[3].id == TrayId::update);
+}
+
+TEST_CASE("status item: the icon and its accessibility title say when muted (#20)")
+{
+    CHECK(mac::describeStatusButton(false) == "mic.fill | MicChain");
+    CHECK(mac::describeStatusButton(true) == "mic.slash.fill | MicChain, muted");
 }

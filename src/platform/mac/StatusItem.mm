@@ -49,6 +49,36 @@ static NSMenu* buildMenu(const std::vector<TrayItem>& model, MCStatusTarget* tar
     return menu;
 }
 
+// The icon, tooltip and accessibility title for the muted state. Returns the SF Symbol used.
+static NSString* showMuted(NSButton* button, bool muted)
+{
+    NSString* title = muted ? @"MicChain, muted" : @"MicChain";
+    NSString* symbol = muted ? @"mic.slash.fill" : @"mic.fill";
+    NSImage* image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:title];
+    if (image == nil)
+        image = [NSImage imageWithSize:NSMakeSize(18, 18) flipped:NO drawingHandler:^BOOL(NSRect) {
+            [NSColor.blackColor setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(6, 7, 6, 10) xRadius:3 yRadius:3] fill];
+            [[NSBezierPath bezierPathWithRect:NSMakeRect(8, 2, 2, 4)] fill];
+            [[NSBezierPath bezierPathWithRect:NSMakeRect(5, 1, 8, 1.5)] fill];
+            if (muted)
+            {
+                [NSColor.blackColor setStroke];
+                NSBezierPath* slash = [NSBezierPath bezierPath];
+                slash.lineWidth = 2;
+                [slash moveToPoint:NSMakePoint(2, 16)];
+                [slash lineToPoint:NSMakePoint(16, 2)];
+                [slash stroke];
+            }
+            return YES;
+        }];
+    [image setTemplate:YES];
+    button.image = image;
+    button.toolTip = title;
+    button.accessibilityTitle = title;
+    return symbol;
+}
+
 namespace micchain::mac
 {
 struct StatusItem::Impl
@@ -66,19 +96,7 @@ StatusItem::StatusItem(std::function<TrayState()> getState, std::function<void(i
     t.rebuild = ^NSMenu*() { return buildMenu(buildTrayMenuModel(getState ? getState() : TrayState{}), t); };
 
     impl->item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-    NSImage* image = [NSImage imageWithSystemSymbolName:@"mic.fill" accessibilityDescription:@"MicChain"];
-    if (image == nil)
-        image = [NSImage imageWithSize:NSMakeSize(18, 18) flipped:NO drawingHandler:^BOOL(NSRect) {
-            [NSColor.blackColor setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(6, 7, 6, 10) xRadius:3 yRadius:3] fill];
-            [[NSBezierPath bezierPathWithRect:NSMakeRect(8, 2, 2, 4)] fill];
-            [[NSBezierPath bezierPathWithRect:NSMakeRect(5, 1, 8, 1.5)] fill];
-            return YES;
-        }];
-    [image setTemplate:YES];
-    impl->item.button.image = image;
-    impl->item.button.toolTip = @"MicChain";
-    impl->item.button.accessibilityTitle = @"MicChain";
+    showMuted(impl->item.button, false);
     impl->item.autosaveName = @MICCHAIN_BUNDLE_ID;
 
     NSMenu* menu = [[NSMenu alloc] init];
@@ -92,6 +110,15 @@ StatusItem::~StatusItem()
     impl->target.onChoose = nil; // break block captures; menu may still hold the target
     impl->target.rebuild = nil;
     [NSStatusBar.systemStatusBar removeStatusItem:impl->item];
+}
+
+void StatusItem::setMuted(bool muted) { showMuted(impl->item.button, muted); }
+
+juce::String describeStatusButton(bool muted)
+{
+    NSButton* button = [NSButton buttonWithTitle:@"" target:nil action:nil];
+    NSString* symbol = showMuted(button, muted);
+    return juce::String::fromUTF8(symbol.UTF8String) + " | " + juce::String::fromUTF8(button.accessibilityTitle.UTF8String);
 }
 
 juce::StringArray describeTrayMenu(const std::vector<TrayItem>& model)

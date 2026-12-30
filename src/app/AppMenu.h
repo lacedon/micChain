@@ -6,8 +6,8 @@
 
 namespace micchain
 {
-// The app's settings as a menu bar item of its own, "Settings" (like Terminal's Shell menu, next to the app menu): Theme (Light / Dark / Auto)
-// Launch at Login and updates. It is a MenuBarModel with one menu; Main.cpp installs it with setMacMainMenu and calls menuItemsChanged() after a
+// The app's settings as a menu bar item of its own, "Settings" (like Terminal's Shell menu, next to the app menu): Theme (Light / Dark / Auto),
+// Launch at Login, Mute Shortcut and updates. It is a MenuBarModel with one menu; Main.cpp installs it with setMacMainMenu and calls menuItemsChanged() after a
 // change. The menu is rebuilt from the current state every time it opens.
 // Everything OS-specific comes in through Hooks so the logic is testable.
 class AppMenu : public juce::MenuBarModel
@@ -23,6 +23,8 @@ public:
         std::function<juce::String()> updateLabel;           // see Updater::menuLabel
         std::function<bool()> updateEnabled;
         std::function<void()> startUpdate, checkForUpdates;
+        std::function<MuteShortcut()> muteShortcut;          // what is registered; missing = Off
+        std::function<bool(MuteShortcut)> setMuteShortcut;   // false: refused, the previous one stays
     };
     AppMenu(SettingsStore&, Hooks); // applies the stored theme straight away
     ~AppMenu() override = default;
