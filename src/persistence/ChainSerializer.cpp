@@ -1,5 +1,6 @@
 #include "ChainSerializer.h"
 #include "nodes/ParamUnits.h"
+#include "platform/Text.h"
 #include <utility>
 #include <vector>
 namespace micchain
@@ -50,33 +51,68 @@ bool restore(ChainController& c, const juce::ValueTree& t, juce::StringArray& wa
     return true;
 }
 
+juce::String visibleText(const juce::String& text, int maxLength)
+{
+    juce::String out;
+    juce::juce_wchar last = ' ', joiner = 0; // a joiner waits for something visible to follow it
+    int length = 0; // counted here: the text can be millions of characters that are left out
+    for (auto p = text.getCharPointer(); !p.isEmpty() && length < maxLength;)
+    {
+        auto c = p.getAndAdvance();
+        if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+        if (c == 0x200c || c == 0x200d) // they join emoji and shape words of some scripts
+        {
+            if (last != ' ') joiner = c;
+            continue;
+        }
+        // Then three that look blank though they are letters or marks, and the emoji selector where it cannot pick an emoji.
+        const bool picksEmoji = last > 127 || juce::CharacterFunctions::isDigit(last) || last == '#' || last == '*';
+        if (platform::isInvisible(c) || c == 0x3164 || c == 0x34f || c == 0x2800 || (c == 0xfe0f && !picksEmoji)) continue;
+        if (joiner != 0 && c != ' ') { out << joiner; ++length; }
+        joiner = 0;
+        out << c;
+        last = c;
+        ++length;
+    }
+    return out;
+}
+
 namespace
 {
 // The id comes from a file, and JUCE's text layout in the message can take seconds for one very long word (before JUCE 8.0.11
 // some non-ASCII characters froze it). So it is cut short and only printable ASCII is kept (MicChain's own ids are ASCII).
-juce::String shown(const juce::String& id)
+// `anyScript`, for plugin names: other characters too, but none that hide or reorder text.
+juce::String shown(const juce::String& id, bool anyScript)
 {
     juce::String text;
-    for (auto p = id.getCharPointer(); !p.isEmpty() && text.length() <= 60;)
-    {
-        const auto c = p.getAndAdvance();
-        text << (c >= 32 && c <= 126 ? c : (juce::juce_wchar) '?');
-    }
+    if (anyScript) text = visibleText(id, 61);
+    else
+        for (auto p = id.getCharPointer(); !p.isEmpty() && text.length() <= 60;)
+        {
+            const auto c = p.getAndAdvance();
+            text << (c >= 32 && c <= 126 ? c : (juce::juce_wchar) '?');
+        }
     if (text.trim().isEmpty()) return "a node without a name";
     return (text.length() > 60 ? text.substring(0, 57) + "..." : text).quoted();
 }
 }
 
-juce::String unknownNodes(const ChainController& c, const juce::ValueTree& t)
+juce::String shownList(const juce::StringArray& ids, bool anyScript)
 {
-    juce::StringArray ids, names; // duplicates go by the id itself: different ids can look the same once shortened
-    for (auto node : t.getChildWithName("Chain"))
-        if (const auto id = node["typeId"].toString(); !c.isKnownType(id)) ids.addIfNotAlreadyThere(id);
-    for (auto& id : ids) names.add(shown(id));
+    juce::StringArray names;
+    for (auto& id : ids) names.add(shown(id, anyScript));
     const int more = names.size() - 10;
     if (more <= 0) return names.joinIntoString(", ");
     names.removeRange(10, more);
     return names.joinIntoString(", ") + " and " + juce::String(more) + " more";
+}
+
+juce::String unknownNodes(const ChainController& c, const juce::ValueTree& t)
+{
+    juce::StringArray ids; // duplicates go by the id itself: different ids can look the same once shortened
+    for (auto node : t.getChildWithName("Chain"))
+        if (const auto id = node["typeId"].toString(); !c.isKnownType(id)) ids.addIfNotAlreadyThere(id);
+    return shownList(ids);
 }
 
 float savedMonitorGainDb(const juce::ValueTree& root)

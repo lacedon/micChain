@@ -43,10 +43,15 @@ juce::ValueTree read(const juce::File& f)
     const auto xml = juce::parseXML(f);
     if (xml == nullptr) return {};
     const auto tree = juce::ValueTree::fromXml(*xml);
-    for (auto node : tree.getChildWithName("Chain"))
-        if (const auto plugin = node.getChildWithName("Plugin"); plugin.isValid() && isDamaged(plugin)) return {};
-    return tree;
+    return hasDamagedPlugin(tree) ? juce::ValueTree() : tree;
 }
+}
+
+bool hasDamagedPlugin(const juce::ValueTree& root)
+{
+    for (auto node : root.getChildWithName("Chain"))
+        if (const auto plugin = node.getChildWithName("Plugin"); plugin.isValid() && isDamaged(plugin)) return true;
+    return false;
 }
 
 bool isCut(const juce::String& xml) { return xml.lastIndexOfChar('>') < xml.lastIndexOfChar('<'); }
@@ -77,6 +82,20 @@ bool writeWhole(const juce::File& f, const void* data, size_t size)
     return false;
 }
 
+Written writeInto(const juce::File& f, const void* data, size_t size)
+{
+    // Asked before the file is emptied. What the old content takes is not counted: a snapshot or a copy of it can keep it.
+    if ((juce::int64) size > f.getBytesFreeOnVolume()) return Written::nothing;
+    {
+        juce::FileOutputStream out(f);
+        if (!out.openedOk() || !out.setPosition(0) || out.truncate().failed()) return Written::nothing;
+        out.write(data, size);
+        out.flush();
+        if (out.getStatus().failed()) return Written::part;
+    }
+    return f.getSize() == (juce::int64) size ? Written::all : Written::part;
+}
+
 PresetStore::PresetStore(juce::File b) : base(std::move(b)) {}
 juce::File PresetStore::defaultBaseDir() { return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Application Support/MicChain"); }
 bool PresetStore::migrateLegacyDir(const juce::File& legacy, const juce::File& target)
@@ -102,7 +121,9 @@ juce::String PresetStore::sanitizeName(const juce::String& name)
     auto n = name.trim();
     juce::String safe;
     for (auto c : n) safe << (c < 32 || c == 127 || juce::String("/\\:*?\"<>|").containsChar(c) ? (juce::juce_wchar) '_' : c);
-    return safe.isEmpty() || safe.startsWithChar('.') || safe.getNumBytesAsUTF8() > 200 ? juce::String() : safe;
+    // '~': juce::File takes such a child name for a home folder, not for a file in the folder
+    const bool usable = safe.isNotEmpty() && !safe.startsWithChar('.') && !safe.startsWithChar('~') && safe.getNumBytesAsUTF8() <= 200;
+    return usable ? safe : juce::String();
 }
 static juce::File presetFile(const PresetStore& s, const juce::String& name)
 {

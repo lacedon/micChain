@@ -17,7 +17,7 @@ Latency target: under 10 ms from mic in to virtual device out at a 64-sample buf
 - **Selectable output device and channel pair** (default BlackHole 2ch, channels 1–2).
 - **Headphone monitor** with its own level control.
 - **Mute** from any app with a system-wide shortcut (Control-Shift-Command-M by default), from the menu bar menu, or with the checkbox at the bottom of the window. Other apps and the monitor get silence; audio keeps running and the microphone stays open, so the macOS microphone indicator stays on. Mute is remembered after a restart; if it cannot be saved, the window and the menu bar menu say so.
-- **Presets** (whole chain, saved by name) and **autosave** of the current chain and settings in `~/Library/Application Support/MicChain`.
+- **Presets** (whole chain, saved by name), with [import and export](#import-and-export) as a file, and **autosave** of the current chain and settings in `~/Library/Application Support/MicChain`.
 - **Light and dark themes** (or follow macOS), and **launch at login**, both in the Settings menu. A status item (top right) keeps the presets close. The audio keeps running when the window is closed.
 - **Device hot-plug and sleep/wake handling:** the audio path is rebuilt when devices change or the Mac wakes.
 - **Updates from inside the app**, from this repository's GitHub releases.
@@ -79,6 +79,33 @@ Selecting the **Input** tile shows the microphone (**Default**, the Mac's input,
 
 Status (read-only), Mute Microphone (ticked while muted), Update to vX.Y.Z (when there is one), Presets (switch the current preset), Open MicChain, Quit. While muted, the icon is a crossed-out microphone.
 
+### Import and export
+
+The **Presets** menu in the window has:
+
+- **Export...** saves the chain as it is now to a `.json` file, named after the current preset.
+- **Import from file...** and **Import from link...** read such a file, list its plugins and the missing ones, and save it as a preset under the name you choose. The chain you are using does not change. Select the preset to use it.
+
+A link must start with `https://` and lead straight to the file: the share page of a cloud service is a web page, not the file. The server has to send the file uncompressed, which MicChain asks for: a compressed answer can unpack to any size, so it is refused. While a link loads, the menu has **Cancel loading the link** in place of **Import from link...**.
+
+A preset includes the settings of its plugins, which MicChain cannot look into. Import presets only from people you trust, and before you share one, remember that a plugin may keep a licence name or file paths in its settings. MicChain itself puts no devices into the file, and of the place where a plugin is installed only its file name or its place in the standard plug-in folders.
+
+The file is JSON (UTF-8):
+
+```json
+{
+  "format": "MicChain preset",
+  "version": 1,
+  "name": "Voice",
+  "plugins": [ { "name": "Example EQ", "manufacturer": "Example", "format": "VST3", "version": "1.2" } ],
+  "chain": { "type": "Chain", "properties": {}, "children": [
+    { "type": "Node", "properties": { "typeId": "gate", "bypassed": "0" }, "children": [] }
+  ] }
+}
+```
+
+`chain` is the tree that `presets/<name>.xml` holds, with every value as a string; `plugins` is there for the reader, and an import goes by the chain. An import refuses a file that is over 64 MB, has more than 100 nodes, more than 20,000 commas (far above what 100 built-in nodes need) or more than 32 objects and arrays inside each other. In `chain` it also refuses more than 100 properties on one tree, a name or value over 16 KB, more than 1 MB of them in all, and `<!` anywhere (a plugin's base64 `state` counts for none of these three). Export says so if the chain is over one of these limits, and writes nothing.
+
 ### Settings
 
 The settings are in the **Settings** menu in the menu bar (between the app menu and the system menus, like Terminal's Shell menu):
@@ -89,7 +116,7 @@ The settings are in the **Settings** menu in the menu bar (between the app menu 
 
 ### Updates
 
-MicChain asks GitHub for the latest release at launch and once a day. This is the only network request it makes, and it sends no data about you beyond what any HTTPS request does. Turn it off with **Settings → Check Automatically**; **Settings → Check for Updates...** checks on demand.
+MicChain asks GitHub for the latest release at launch and once a day. Apart from **Import from link...**, which fetches the link you give it, this is the only network request it makes, and it sends no data about you beyond what any HTTPS request does. Turn it off with **Settings → Check Automatically**; **Settings → Check for Updates...** checks on demand.
 
 When a newer release exists, an **update** link appears next to the version in the bottom-right corner of the window, and **Update to vX.Y.Z** appears in the Settings menu and in the status item menu. Clicking any of them downloads the release, checks its SHA-256, signature, version and architecture, and asks before restarting into it. If MicChain cannot replace itself (no write access, or macOS is running it from a read-only location), the zip is saved to Downloads for you to install by hand.
 
