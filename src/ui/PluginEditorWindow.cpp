@@ -93,6 +93,25 @@ struct PluginEditorManager::Busy
     const Engine::GarbageHold hold;
 };
 
+// Any resize, also by the user or the system, runs the plugin's code in resized().
+struct PluginEditorManager::Window : PluginEditorWindow
+{
+    Window(PluginEditorManager& x, const juce::String& t, std::function<void()> c) : PluginEditorWindow(t, std::move(c)), m(x) {}
+    void resized() override
+    {
+        auto b = std::make_unique<Busy>(m);
+        {
+            const juce::ScopedValueSetter<bool> inCall(showing, true); // close() must not delete the editor at once
+            PluginEditorWindow::resized();
+        }
+        if (m.busy > 1 || m.dying.empty()) return;
+        m.resizeHold = std::move(b); // JUCE and the system still use this window: delete it from the message loop
+        m.triggerAsyncUpdate();
+    }
+    PluginEditorManager& m;
+};
+void PluginEditorManager::handleAsyncUpdate() { resizeHold.reset(); }
+
 PluginEditorManager::PluginEditorManager(ChainController& c, bool s) : controller(c), show(s)
 {
     controller.addChangeListener(this);
@@ -115,6 +134,7 @@ PluginEditorManager::~PluginEditorManager()
     controller.beforeChange = nullptr;
     controller.removeChangeListener(this);
     closeAll();
+    resizeHold.reset(); // the message loop may not run again
 }
 
 bool PluginEditorManager::open(ChainController::EntryId id)
@@ -127,7 +147,7 @@ bool PluginEditorManager::open(ChainController::EntryId id)
     {
         if (n->creatingEditor) return true; // a second createEditor() inside the first one crashes plugins
         // Listed before it is bound, so a close or a chain edit during bind() reaches it.
-        auto& w = *(windows[id] = std::make_unique<PluginEditorWindow>(n->plugin()->getName(), [this, id] { close(id); }));
+        auto& w = *(windows[id] = std::make_unique<Window>(*this, n->plugin()->getName(), [this, id] { close(id); }));
         try { w.bind(*n); }
         catch (...) { close(id); throw; } // no empty window left behind: the next open() tries again
     }
