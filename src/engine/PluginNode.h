@@ -28,6 +28,9 @@ public:
     // Forwards to the plugin and calls setLatencySamples(plugin->getLatencySamples()) so Chain::totalLatencySamples() sees it.
     void prepareToPlay(double sr, int maxBlock) override;
     void releaseResources() override;
+    // Enabling restarts a plugin that was bypassed: it still holds the sound it heard last. Runs plugin code, so the caller
+    // needs an Engine::GarbageHold.
+    void setBypassed(bool) override;
     // No reset() override on purpose: it runs on the audio thread, and JUCE's VST3 host takes a lock in reset().
     void setLoadGuard(PluginLoadGuard* g) { guard = g; } // told while the plugin's own load code runs
 protected:
@@ -42,6 +45,10 @@ private:
     juce::String lastState; // base64, last read or restored: saved instead when the plugin's state cannot be read
     juce::AudioBuffer<float> scratch;
     juce::MidiBuffer midi;
+    // Only ever tried, never waited for. Taken: the audio thread is in processNode(), or the plugin is restarting.
+    juce::SpinLock inUse;
+    double rate = 0.0; // of the last prepareToPlay()
+    bool preparing = false; // message thread: preparePlugin() is on the stack
     bool stereo = false, ready = false, layoutDone = false, layoutOk = false, prepared = false;
     int maxBlock = 0;
 };
