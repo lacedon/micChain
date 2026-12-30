@@ -4,6 +4,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include "ContentFixture.h"
 #include "nodes/GainNode.h"
+#include "ui/MicChainLookAndFeel.h"
 #include "persistence/AutoSaver.h"
 using namespace micchain;
 using namespace micchain::test;
@@ -82,7 +83,6 @@ TEST_CASE("Content: the mute checkbox fires onMutedChanged and follows the model
     w.header.refresh();
     CHECK(box.getToggleState());
     CHECK(box.getButtonText() == "Microphone is muted");
-    CHECK(box.findColour(juce::ToggleButton::textColourId) == juce::Colour(theme::danger));
     m.muted = false;
     w.header.refresh();
     CHECK_FALSE(box.getToggleState());
@@ -102,6 +102,49 @@ TEST_CASE("Content: the mute checkbox fires onMutedChanged and follows the model
         CHECK(box.getY() >= w.getHeight() - MainWindow::Content::versionStripH); // below the body screens
         CHECK_FALSE(box.getBounds().intersects(w.version.getBounds()));
     }
+}
+
+TEST_CASE("Content: \"Microphone is muted\" is readable in both themes (#20)", "[ui][window]")
+{
+    const auto contrast = [](juce::Colour a, juce::Colour b) // WCAG 2
+    {
+        const auto luminance = [](juce::Colour c)
+        {
+            const auto lin = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+            return 0.2126f * lin(c.getFloatRed()) + 0.7152f * lin(c.getFloatGreen()) + 0.0722f * lin(c.getFloatBlue());
+        };
+        const float x = luminance(a) + 0.05f, y = luminance(b) + 0.05f;
+        return std::max(x, y) / std::min(x, y);
+    };
+    ContentRig f;
+    auto& w = f.build();
+    MicChainLookAndFeel lf; // the app's: the pixels depend on where it draws the box and the label
+    w.setLookAndFeel(&lf);
+    auto& box = w.muteToggle;
+    for (const auto* palette : { &theme::light(), &theme::dark() })
+    {
+        lf.applyPalette(*palette);
+        w.sendLookAndFeelChange();
+        HeaderBar::Model m;
+        const auto behindText = [&] // just left of the label, which starts 20 px in
+        {
+            return w.createComponentSnapshot(w.getLocalBounds(), true, 1.f).getPixelAt(box.getX() + 19, box.getBounds().getCentreY());
+        };
+        const auto near = [](juce::Colour c, juce::uint32 argb) // the snapshot's colour conversion is not exact
+        {
+            const juce::Colour e(argb);
+            return std::abs(c.getRed() - e.getRed()) <= 2 && std::abs(c.getGreen() - e.getGreen()) <= 2 && std::abs(c.getBlue() - e.getBlue()) <= 2;
+        };
+        m.muted = true;
+        w.setModel(m);
+        CHECK(near(behindText(), theme::danger));
+        CHECK(contrast(box.findColour(juce::ToggleButton::textColourId), juce::Colour(theme::danger)) >= 4.5f);
+        m.muted = false;
+        w.setModel(m);
+        CHECK(near(behindText(), palette->surface));
+    }
+    lf.applyPalette(theme::light());
+    w.setLookAndFeel(nullptr);
 }
 
 TEST_CASE("MainWindow: opens at 826x720, min 826x560", "[ui][window]")
