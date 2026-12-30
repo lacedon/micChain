@@ -191,9 +191,6 @@ public:
         {
             muteToggle.setToggleState(muted, juce::dontSendNotification);
             muteToggle.setButtonText(muted ? "Microphone is muted" : "Mute microphone");
-            // black on the danger colour behind it (see paint): danger-coloured text is too faint on either theme's surface
-            if (muted) muteToggle.setColour(juce::ToggleButton::textColourId, juce::Colours::black);
-            else muteToggle.removeColour(juce::ToggleButton::textColourId);
         }
 
         // Selects a sidebar item (or invalidId = Home) and shows its body screen.
@@ -238,12 +235,6 @@ public:
             g.fillAll(juce::Colour(theme::current().surface));
             const auto body = getLocalBounds().withTrimmedLeft(sidebarW).toFloat();
             theme::drawShadow(g, getLocalBounds().withWidth(sidebarW).toFloat(), theme::sidebarEdgeShadow(), 0.f);
-            if (muteToggle.getToggleState())
-            {
-                const auto label = juce::GlyphArrangement::getStringWidth(theme::font(theme::fontBody), muteToggle.getButtonText());
-                g.setColour(juce::Colour(theme::danger)); // behind the label, not the box, which starts 4 px left of it
-                g.fillRoundedRectangle(muteToggle.getBounds().toFloat().withTrimmedLeft(18.f).withWidth(label + 4.f), theme::radius);
-            }
             if (screen == Screen::home)
             {
                 g.setColour(juce::Colour(theme::current().watermark));
