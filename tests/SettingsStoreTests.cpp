@@ -96,16 +96,16 @@ TEST_CASE("settings: mute is off by default and round-trips beside the theme (#2
     CHECK_FALSE(s.muted());
 }
 
-TEST_CASE("settings: the mute shortcut defaults to Control-Option-Command-M and round-trips (#20)")
+TEST_CASE("settings: the mute shortcut defaults to Control-Shift-Command-M and round-trips (#20)")
 {
     TempDir t;
     SettingsStore s(t.dir);
-    CHECK(s.muteShortcut() == MuteShortcut::controlOptionCommandM);
-    for (auto v : { MuteShortcut::off, MuteShortcut::controlOptionCommandM, MuteShortcut::controlOptionCommand0, MuteShortcut::f13 })
+    CHECK(s.muteShortcut() == MuteShortcut::controlShiftCommandM);
+    for (auto v : { MuteShortcut::off, MuteShortcut::controlShiftCommandM, MuteShortcut::controlShiftCommand0, MuteShortcut::f13 })
     {
         CHECK(s.setMuteShortcut(v));
         CHECK(SettingsStore(t.dir).muteShortcut() == v);
     }
     s.file().replaceWithText("<settings muteShortcut=\"f99\"/>");
-    CHECK(s.muteShortcut() == MuteShortcut::controlOptionCommandM);
+    CHECK(s.muteShortcut() == MuteShortcut::controlShiftCommandM);
 }

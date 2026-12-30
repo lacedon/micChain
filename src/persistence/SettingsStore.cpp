@@ -9,7 +9,7 @@ const char* const themeKey = "themeMode";
 const char* const autoCheckKey = "autoCheckUpdates";
 const char* const mutedKey = "muted";
 const char* const muteShortcutKey = "muteShortcut";
-const char* const shortcutText[] = { "off", "ctrl-opt-cmd-m", "ctrl-opt-cmd-0", "f13" }; // in MuteShortcut's order
+const char* const shortcutText[] = { "off", "ctrl-shift-cmd-m", "ctrl-shift-cmd-0", "f13" }; // in MuteShortcut's order
 
 const char* toText(Mode m) { return m == Mode::light ? "light" : m == Mode::dark ? "dark" : "auto"; }
 
@@ -48,7 +48,7 @@ MuteShortcut SettingsStore::muteShortcut() const
     const auto text = root != nullptr ? root->getStringAttribute(muteShortcutKey) : juce::String();
     for (int i = 0; i < juce::numElementsInArray(shortcutText); ++i)
         if (text == shortcutText[i]) return (MuteShortcut) i;
-    return MuteShortcut::controlOptionCommandM;
+    return MuteShortcut::controlShiftCommandM;
 }
 
 bool SettingsStore::setMuted(bool on) { return set(mutedKey, on ? "true" : "false"); }

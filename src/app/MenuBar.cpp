@@ -30,8 +30,8 @@ std::vector<TrayItem> buildAppMenuModel(const AppMenuState& s)
                         item("Auto (match macOS)", AppMenuId::themeAuto, ThemeMode::automatic) } };
     auto key = [&](const char* label, int id) { return TrayItem { label, id, s.muteShortcut == muteShortcutForAppMenuId(id), true, {} }; };
     TrayItem shortcuts { "Mute Shortcut", AppMenuId::muteShortcut, false, true,
-                         { key("Off", AppMenuId::muteOff), key("Control-Option-Command-M", AppMenuId::muteM),
-                           key("Control-Option-Command-0", AppMenuId::mute0), key("F13", AppMenuId::muteF13) } };
+                         { key("Off", AppMenuId::muteOff), key("Control-Shift-Command-M", AppMenuId::muteM),
+                           key("Control-Shift-Command-0", AppMenuId::mute0), key("F13", AppMenuId::muteF13) } };
     std::vector<TrayItem> items { themes, { "Launch at Login", AppMenuId::login, s.launchAtLogin, true, {} }, shortcuts,
                                   { {}, 0, false, true, {} } };
     if (s.updateLabel.isNotEmpty()) items.push_back({ s.updateLabel, AppMenuId::update, false, s.updateEnabled, {} });
@@ -57,8 +57,8 @@ std::optional<MuteShortcut> muteShortcutForAppMenuId(int id)
     switch (id)
     {
         case AppMenuId::muteOff: return MuteShortcut::off;
-        case AppMenuId::muteM: return MuteShortcut::controlOptionCommandM;
-        case AppMenuId::mute0: return MuteShortcut::controlOptionCommand0;
+        case AppMenuId::muteM: return MuteShortcut::controlShiftCommandM;
+        case AppMenuId::mute0: return MuteShortcut::controlShiftCommand0;
         case AppMenuId::muteF13: return MuteShortcut::f13;
         default: return std::nullopt;
     }

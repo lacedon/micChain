@@ -47,17 +47,10 @@ bool HotKey::set(MuteShortcut shortcut)
     EventHotKeyRef key = nullptr;
     if (shortcut != MuteShortcut::off)
     {
-        UInt32 code = 0, modifiers = controlKey | optionKey | cmdKey;
-        switch (shortcut)
-        {
-            case MuteShortcut::controlOptionCommandM: code = kVK_ANSI_M; break;
-            case MuteShortcut::controlOptionCommand0: code = kVK_ANSI_0; break;
-            case MuteShortcut::f13: code = kVK_F13; modifiers = 0; break;
-            case MuteShortcut::off: break;
-        }
+        const auto chord = keyChord(shortcut);
         // Exclusive: the only mode in which macOS says that another app holds the shortcut.
         if (impl->handler == nullptr
-            || RegisterEventHotKey(code, modifiers, { signature, (UInt32) shortcut }, GetEventDispatcherTarget(),
+            || RegisterEventHotKey(chord.keyCode, chord.modifiers, { signature, (UInt32) shortcut }, GetEventDispatcherTarget(),
                                    kEventHotKeyExclusive, &key) != noErr)
             return false;
     }
@@ -68,4 +61,18 @@ bool HotKey::set(MuteShortcut shortcut)
 }
 
 MuteShortcut HotKey::current() const { return impl->current; }
+
+KeyChord keyChord(MuteShortcut shortcut)
+{
+    // Not Control-Option: that is VoiceOver's modifier, and VO-Command-M is one of its commands.
+    constexpr unsigned modifiers = controlKey | shiftKey | cmdKey;
+    switch (shortcut)
+    {
+        case MuteShortcut::controlShiftCommandM: return { kVK_ANSI_M, modifiers };
+        case MuteShortcut::controlShiftCommand0: return { kVK_ANSI_0, modifiers };
+        case MuteShortcut::f13: return { kVK_F13, 0 };
+        case MuteShortcut::off: break;
+    }
+    return {};
+}
 }

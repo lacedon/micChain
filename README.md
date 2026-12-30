@@ -16,7 +16,7 @@ Latency target: under 10 ms from mic in to virtual device out at a 64-sample buf
 - **Listening mode:** *Off* releases the mic, *On* holds it, *Auto* opens the mic only while another app is reading the output device and releases it otherwise (no permanent orange mic indicator).
 - **Selectable output device and channel pair** (default BlackHole 2ch, channels 1–2).
 - **Headphone monitor** with its own level control.
-- **Mute** from any app with a system-wide shortcut (Control-Option-Command-M by default), from the menu bar menu, or with the checkbox at the bottom of the window. Other apps and the monitor get silence; audio keeps running and the microphone stays open, so the macOS microphone indicator stays on. Mute is remembered after a restart.
+- **Mute** from any app with a system-wide shortcut (Control-Shift-Command-M by default), from the menu bar menu, or with the checkbox at the bottom of the window. Other apps and the monitor get silence; audio keeps running and the microphone stays open, so the macOS microphone indicator stays on. Mute is remembered after a restart.
 - **Presets** (whole chain, saved by name) and **autosave** of the current chain and settings in `~/Library/Application Support/MicChain`.
 - **Light and dark themes** (or follow macOS), and **launch at login**, both in the Settings menu. A status item (top right) keeps the presets close. The audio keeps running when the window is closed.
 - **Device hot-plug and sleep/wake handling:** the audio path is rebuilt when devices change or the Mac wakes.
@@ -85,7 +85,7 @@ The settings are in the **Settings** menu in the menu bar (between the app menu 
 
 - **Theme**: Light, Dark, or Auto (match macOS). Auto follows the system appearance live. The choice is saved in `settings.xml` next to the presets.
 - **Launch at Login**: ticked while MicChain is a login item. macOS owns this setting, so it also follows changes made in System Settings.
-- **Mute Shortcut**: Off, Control-Option-Command-M (default), Control-Option-Command-0 or F13. It works while another app is in front and needs no Accessibility permission. Shortcuts follow key positions, not the letters of your keyboard layout. While MicChain holds a shortcut, the same one in another app may not work; choose Off to release it. The tick shows what is really registered: it is on Off if another app already held the saved shortcut at launch.
+- **Mute Shortcut**: Off, Control-Shift-Command-M (default), Control-Shift-Command-0 or F13. It works while another app is in front and needs no Accessibility permission. Shortcuts follow key positions, not the letters of your keyboard layout. While MicChain holds a shortcut, the same one in another app may not work; choose Off to release it. The tick shows what is really registered: it is on Off if another app already held the saved shortcut at launch.
 
 ### Updates
 

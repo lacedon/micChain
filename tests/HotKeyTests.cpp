@@ -1,6 +1,7 @@
 // Issue #20: the system-wide mute shortcut. These register real hot keys for a moment (the destructor releases them) and send
 // no key events: a press is a Carbon event posted to this process only.
 #include <catch2/catch_test_macros.hpp>
+#include <juce_core/juce_core.h>
 #include <Carbon/Carbon.h>
 #include "platform/mac/HotKey.h"
 
@@ -20,15 +21,51 @@ void deliverHotKeyEvent(OSType signature, MuteShortcut id)
 }
 }
 
+TEST_CASE("hot key: changing the shortcut releases the old one") // first: a leaked key would make the others skip
+{
+    HotKey a([] {}), b([] {});
+    if (!a.set(MuteShortcut::f13) || !a.set(MuteShortcut::controlShiftCommandM))
+        SKIP("the shortcuts cannot be registered: in use, or no window server session");
+    CHECK(b.set(MuteShortcut::f13));
+}
+
+TEST_CASE("hot key: the key and the modifiers of each choice")
+{
+    const auto check = [](MuteShortcut s, int code, int modifiers)
+    {
+        const auto chord = micchain::mac::keyChord(s);
+        CHECK(chord.keyCode == (unsigned) code);
+        CHECK(chord.modifiers == (unsigned) modifiers);
+    };
+    // nothing with Control-Option: that is VoiceOver's own modifier
+    check(MuteShortcut::controlShiftCommandM, kVK_ANSI_M, controlKey | shiftKey | cmdKey);
+    check(MuteShortcut::controlShiftCommand0, kVK_ANSI_0, controlKey | shiftKey | cmdKey);
+    check(MuteShortcut::f13, kVK_F13, 0);
+}
+
+// Only an exclusive registration can refuse another app's, and macOS shows that only between two processes: see tests/Main.cpp.
+TEST_CASE("hot key: the registration is exclusive, so another app that asks for it is refused")
+{
+    HotKey key([] {});
+    if (!key.set(MuteShortcut::f13)) SKIP("F13 cannot be registered");
+    const auto self = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFullPathName();
+    juce::ChildProcess other;
+    REQUIRE(other.start(juce::StringArray { self, "--try-hot-key" }));
+    const bool finished = other.waitForProcessToFinish(10000);
+    if (!finished) other.kill();
+    REQUIRE(finished);
+    CHECK(other.getExitCode() == 3); // refused; 4 = it got the shortcut too
+}
+
 TEST_CASE("hot key: a refused shortcut keeps the previous one; Off releases it")
 {
     HotKey a([] {}), b([] {});
     CHECK(a.current() == MuteShortcut::off);
-    if (!a.set(MuteShortcut::f13) || !b.set(MuteShortcut::controlOptionCommand0))
+    if (!a.set(MuteShortcut::f13) || !b.set(MuteShortcut::controlShiftCommand0))
         SKIP("the shortcuts cannot be registered: in use, or no window server session");
     CHECK(a.set(MuteShortcut::f13)); // unchanged
     CHECK_FALSE(b.set(MuteShortcut::f13));
-    CHECK(b.current() == MuteShortcut::controlOptionCommand0);
+    CHECK(b.current() == MuteShortcut::controlShiftCommand0);
     REQUIRE(a.set(MuteShortcut::off));
     CHECK(a.current() == MuteShortcut::off);
     CHECK(b.set(MuteShortcut::f13));
@@ -53,7 +90,7 @@ TEST_CASE("hot key: only a press of its own registered shortcut calls back")
     deliverHotKeyEvent('MCmu', MuteShortcut::f13);
     CHECK(presses == 1);
     deliverHotKeyEvent('plug', MuteShortcut::f13); // a hosted plugin's own hot key
-    deliverHotKeyEvent('MCmu', MuteShortcut::controlOptionCommandM);
+    deliverHotKeyEvent('MCmu', MuteShortcut::controlShiftCommandM);
     CHECK(presses == 1);
     REQUIRE(key.set(MuteShortcut::off));
     deliverHotKeyEvent('MCmu', MuteShortcut::f13); // already queued when the shortcut was released
@@ -64,7 +101,7 @@ TEST_CASE("hot key: each shortcut registers and answers its own press")
 {
     int presses = 0;
     HotKey key([&presses] { ++presses; });
-    for (auto v : { MuteShortcut::controlOptionCommandM, MuteShortcut::controlOptionCommand0, MuteShortcut::f13 })
+    for (auto v : { MuteShortcut::controlShiftCommandM, MuteShortcut::controlShiftCommand0, MuteShortcut::f13 })
     {
         CAPTURE((int) v);
         if (!key.set(v)) SKIP("in use, or no window server session");

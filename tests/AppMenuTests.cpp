@@ -258,8 +258,8 @@ TEST_CASE("app menu: Mute Shortcut submenu lists the choices, exactly one ticked
 {
     Fix f;
     f.make();
-    for (auto [v, ticked] : { std::pair { MuteShortcut::off, AppMenuId::muteOff }, { MuteShortcut::controlOptionCommandM, AppMenuId::muteM },
-                              { MuteShortcut::controlOptionCommand0, AppMenuId::mute0 }, { MuteShortcut::f13, AppMenuId::muteF13 } })
+    for (auto [v, ticked] : { std::pair { MuteShortcut::off, AppMenuId::muteOff }, { MuteShortcut::controlShiftCommandM, AppMenuId::muteM },
+                              { MuteShortcut::controlShiftCommand0, AppMenuId::mute0 }, { MuteShortcut::f13, AppMenuId::muteF13 } })
     {
         f.registered = v; // the tick is what is registered, not what is saved
         const auto m = f.menu->model();
@@ -267,7 +267,7 @@ TEST_CASE("app menu: Mute Shortcut submenu lists the choices, exactly one ticked
         REQUIRE(sub != nullptr);
         juce::StringArray labels;
         for (auto& c : sub->children) { labels.add(c.label); CHECK(c.ticked == (c.id == ticked)); }
-        CHECK(labels == juce::StringArray { "Off", "Control-Option-Command-M", "Control-Option-Command-0", "F13" });
+        CHECK(labels == juce::StringArray { "Off", "Control-Shift-Command-M", "Control-Shift-Command-0", "F13" });
     }
 }
 
@@ -293,8 +293,8 @@ TEST_CASE("app menu: a refused mute shortcut reports it and is not saved (#20)")
     f.refuseShortcut = true;
     f.menu->choose(AppMenuId::muteF13);
     CHECK(f.lastError.contains("another app"));
-    CHECK(f.registered == MuteShortcut::controlOptionCommand0);
-    CHECK(f.store.muteShortcut() == MuteShortcut::controlOptionCommand0);
+    CHECK(f.registered == MuteShortcut::controlShiftCommand0);
+    CHECK(f.store.muteShortcut() == MuteShortcut::controlShiftCommand0);
 }
 
 TEST_CASE("app menu: without the hot key hooks the shortcut shows as Off (#20)")

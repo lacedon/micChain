@@ -18,7 +18,7 @@ public:
     bool setAutoCheckUpdates(bool);       // same rules as setThemeMode
     bool muted() const;                   // false unless mute was left on
     bool setMuted(bool);                  // same rules as setThemeMode
-    MuteShortcut muteShortcut() const;    // Control-Option-Command-M if the file is missing, corrupt or holds an unknown value
+    MuteShortcut muteShortcut() const;    // Control-Shift-Command-M if the file is missing, corrupt or holds an unknown value
     bool setMuteShortcut(MuteShortcut);   // same rules as setThemeMode
 
 
