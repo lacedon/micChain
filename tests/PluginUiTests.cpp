@@ -8,6 +8,7 @@
 #include "ui/PluginEditorWindow.h"
 #include "ui/PluginScanJob.h"
 #include "ContentFixture.h"
+#include "PumpUntil.h"
 using namespace micchain;
 using namespace micchain::test;
 
@@ -850,8 +851,7 @@ TEST_CASE("Plugin editor: window closed or chain edited while the window is resi
     CHECK(on == nullptr);
     f.rig.e.collectGarbage();
     CHECK(old != nullptr); // JUCE and the system may still use it
-    juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
-    CHECK(old == nullptr);
+    CHECK(pumpUntil([&] { return old == nullptr; }));
     f.rig.e.collectGarbage();
     if (auto* win = ed.window(a))
     {

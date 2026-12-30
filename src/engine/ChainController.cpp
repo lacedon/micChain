@@ -68,6 +68,7 @@ bool ChainController::move(EntryId id, int newIndex)
 
 bool ChainController::setBypassed(EntryId id, bool b)
 {
+    const Engine::GarbageHold hold(engine); // enabling a plugin restarts it, which may run a message loop that edits the chain
     auto* n = liveNode(id);
     if (n == nullptr) return false;
     n->setBypassed(b);

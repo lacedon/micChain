@@ -7,7 +7,7 @@ NodeBase::NodeBase(juce::AudioProcessorValueTreeState::ParameterLayout layout)
     : juce::AudioProcessor(BusesProperties().withInput("In", juce::AudioChannelSet::mono(), true)
                                             .withOutput("Out", juce::AudioChannelSet::mono(), true)),
       apvts(*this, nullptr, "STATE", std::move(layout)) {}
-void NodeBase::setBypassed(bool b) noexcept { bypassed.store(b); }
+void NodeBase::setBypassed(bool b) { bypassed.store(b); }
 bool NodeBase::isBypassed() const noexcept { return bypassed.load(); }
 void NodeBase::processBlock(juce::AudioBuffer<float>& buf, juce::MidiBuffer&)
 {

@@ -27,4 +27,7 @@ juce::String whyCannotReplace(const juce::File& app);
 // Starts a detached helper that waits for process `pid` to exit, replaces `target` with a copy of `staged` (keeping the old app if
 // that fails) and runs `opener -n target`. Empty if the helper started.
 juce::String startInstall(const juce::File& staged, const juce::File& target, int pid, const juce::File& opener);
+
+// True only if the tool ended normally with exit code 0. Exposed for tests.
+bool runTool(const juce::StringArray& args);
 }
