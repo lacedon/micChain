@@ -10,8 +10,9 @@ namespace micchain
 //   "formant"  st  -3..0   0   moves the vocal-tract resonances separately; 0 keeps them where they are (most natural)
 // Pitch-synchronous overlap-add for one voice, 70..400 Hz: two read heads crossfade once per output period. A head reads
 // at the formant ratio; the distance between heads sets the pitch. Unvoiced sound (s, f, breath) is not repitched.
-// LATENCY: always 10 ms (round(0.010 * sr)); a voiced sound moves by at most half a pitch period around that.
-// 10 ms is the least that works at 70 Hz and -3 st: P/2 + (P / pitchRatio) * (1 - formantRatio) = 9.8 ms, P = 1/70 s.
+// LATENCY: always 7 ms (round(0.007 * sr)); a voiced sound moves by up to about one pitch period around that.
+// A head needs P/2 + (P / pitchRatio) * (1 - formantRatio) of input ahead of the output (P = pitch period): 7.1 ms at
+// 70 Hz and Formant 0, 9.8 ms with both at -3 st. A head that would need more reads one cycle earlier instead.
 class PitchNode : public NodeBase
 {
 public:
@@ -29,7 +30,7 @@ private:
 
     void push(float x) noexcept;
     void detectPeriod() noexcept;
-    double refine(double coarse) const noexcept;
+    double refine(double coarse) noexcept;
     void nextGrain(double pitchRatio, double formantRatio) noexcept;
     float read(const Grain&, double t) const noexcept;
     double likeness() noexcept;
@@ -43,6 +44,8 @@ private:
 
     std::vector<float> low, window;          // input averaged down to ~12 kHz (ring), and the same in time order
     std::vector<double> score;               // normalised autocorrelation per lag
+    std::vector<float> phases;               // refine()'s copy of the newest input, in stride rows of phaseSize
+    int stride = 1, phaseSize = 1;
     int decimation = 1, minLag = 1, maxLag = 1, lowPos = 0, sumCount = 0, hop = 1, hopCount = 0;
     float sum = 0.f;
     double period = 0;                       // samples; 0 = unvoiced

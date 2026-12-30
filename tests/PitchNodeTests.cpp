@@ -2,6 +2,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <limits>
 #include <random>
 #include <vector>
@@ -115,7 +116,7 @@ double centroid(const std::vector<float>& x, double f0, double lo, double hi)
 }
 
 // Power in the harmonics of f0 against everything else (dB), over 32768 samples from 48000: what is left is artefact.
-double harmonicToRestDb(const std::vector<float>& x, double f0)
+double harmonicToRestDb(const std::vector<float>& x, double f0, double sr = 48000.0)
 {
     constexpr int n = 32768;
     double total = 0, harmonic = 0, sum = 0, sum2 = 0;
@@ -132,7 +133,7 @@ double harmonicToRestDb(const std::vector<float>& x, double f0)
         double s = 0, c = 0;
         for (int i = 0; i < n; ++i)
         {
-            const double v = w[(size_t) i] * x[(size_t) (48000 + i)], p = 2.0 * kPi * h * f0 * i / 48000.0;
+            const double v = w[(size_t) i] * x[(size_t) (48000 + i)], p = 2.0 * kPi * h * f0 * i / sr;
             s += v * std::sin(p);
             c += v * std::cos(p);
         }
@@ -155,7 +156,7 @@ bool isDelayed(const std::vector<float>& x, const std::vector<float>& y, size_t 
 }
 }
 
-TEST_CASE("pitch: identity, params with ranges and defaults, latency 10 ms")
+TEST_CASE("pitch: identity, params with ranges and defaults, latency 7 ms")
 {
     Rig r;
     CHECK(r.n.getTypeId() == "pitch");
@@ -175,19 +176,19 @@ TEST_CASE("pitch: identity, params with ranges and defaults, latency 10 ms")
         r.set(p.id, -9.f);
         CHECK(r.n.apvts.getRawParameterValue(p.id)->load() == -3.f);
     }
-    for (auto [sr, latency] : { std::pair { 44100.0, 441 }, { 48000.0, 480 }, { 96000.0, 960 }, { 192000.0, 1920 } })
+    for (auto [sr, latency] : { std::pair { 44100.0, 309 }, { 48000.0, 336 }, { 88200.0, 617 }, { 96000.0, 672 }, { 192000.0, 1344 } })
     {
         CHECK(Rig(sr).n.getLatencySamples() == latency);
     }
 }
 
-TEST_CASE("pitch: 0/0 is an exact 10 ms delay")
+TEST_CASE("pitch: 0/0 is an exact 7 ms delay")
 {
     for (auto& x : { noise(0.5f, 48000), voice(110, 1) })
     {
         Rig r;
         r.both(0, 0);
-        CHECK(isDelayed(x, r.run(x), 480));
+        CHECK(isDelayed(x, r.run(x), 336));
     }
 }
 
@@ -236,7 +237,7 @@ TEST_CASE("pitch: a voice is clean as soon as it starts")
         Rig r;
         r.both(-2, 0);
         const auto y = r.run(x);
-        const int from = 4800 + 480 + 960; // 20 ms after the voice comes out
+        const int from = 4800 + 336 + 1104; // 30 ms after the voice enters
         double cross = 0, a = 0, b = 0;
         for (int i = 0; i < 1920; ++i)
         {
@@ -247,6 +248,56 @@ TEST_CASE("pitch: a voice is clean as soon as it starts")
         INFO(f << " Hz: " << hnr << " dB harmonic to noise");
         CHECK(hnr > 32.0);
     }
+}
+
+// At Formant -3 the longest periods need more lookahead than there is, so a head reads one cycle earlier instead. Held back
+// by read()'s clamp it would stand still for a moment in every grain, which is what this would hear.
+TEST_CASE("pitch: a low voice stays clean at the deepest formant")
+{
+    for (double f : { 71.0, 75.0 })
+        for (float pitch : { -1.f, -3.f })
+        {
+            Rig r;
+            r.both(pitch, -3);
+            const double snr = harmonicToRestDb(r.run(voice(f, 2)), f * std::pow(2.0, pitch / 12.0));
+            INFO(f << " Hz, pitch " << pitch << ": " << snr << " dB");
+            CHECK(snr > 35.0);
+        }
+}
+
+// From 96 kHz up refine() compares every second sample, so its two interleaved rows have to be picked correctly.
+TEST_CASE("pitch: a steady vowel comes out clean at 96 kHz")
+{
+    for (double f : { 150.0, 220.0, 390.0 })
+    {
+        Rig r(96000.0);
+        r.both(-2, 0);
+        const double snr = harmonicToRestDb(r.run(voice(f, 2, 96000.0)), f * std::pow(2.0, -2.0 / 12.0), 96000.0);
+        INFO(f << " Hz: " << snr << " dB");
+        CHECK(snr > 30.0);
+    }
+}
+
+// Where a loudness swell comes out tells how late a voiced sound is: the latency, not a pitch period more.
+TEST_CASE("pitch: a voiced sound comes out as late as the reported latency")
+{
+    auto swellPhase = [](const std::vector<float>& v)
+    {
+        std::complex<double> sum;
+        for (int i = 48000; i < 96000; ++i) sum += std::pow((double) v[(size_t) i], 2) * std::polar(1.0, -2.0 * kPi * 4.0 * i / 48000.0);
+        return sum;
+    };
+    for (double f : { 110.0, 220.0 })
+        for (float pitch : { -1.f, -3.f })
+        {
+            auto x = voice(f, 2);
+            for (size_t i = 0; i < x.size(); ++i) x[i] *= (float) (0.5 - 0.5 * std::cos(2.0 * kPi * 4.0 * (double) i / 48000.0));
+            Rig r;
+            r.both(pitch, 0);
+            const double delay = -std::arg(swellPhase(r.run(x)) / swellPhase(x)) * 48000.0 / (2.0 * kPi * 4.0);
+            INFO(f << " Hz, pitch " << pitch << ": " << delay << " samples");
+            CHECK(std::abs(delay - r.n.getLatencySamples()) < 48.0); // 1 ms
+        }
 }
 
 TEST_CASE("pitch: formants follow only the Formant setting")
@@ -271,7 +322,7 @@ TEST_CASE("pitch: unvoiced noise is only delayed")
     const auto x = noise(0.5f, 96000);
     Rig r;
     r.both(-2, 0);
-    CHECK(isDelayed(x, r.run(x), 480, 1e-6f));
+    CHECK(isDelayed(x, r.run(x), 336, 1e-6f));
 }
 
 // On hiss the two read heads of a formant shift are unrelated signals: a plain crossfade pulses once per grain.
@@ -386,7 +437,7 @@ TEST_CASE("pitch: a voice below -70 dBFS is left alone")
         Rig r;
         r.both(-2, 0);
         INFO(level << " dBFS");
-        CHECK(isDelayed(x, r.run(x), 480, 1e-6f) != shifted);
+        CHECK(isDelayed(x, r.run(x), 336, 1e-6f) != shifted);
     }
 }
 
@@ -401,7 +452,7 @@ TEST_CASE("pitch: a loud sound or a jump in offset just before does not turn qui
         r.both(-2, 0);
         const auto y = r.run(x);
         INFO("offset " << offset);
-        CHECK(isDelayed({ x.begin() + 5520, x.end() }, { y.begin() + 5520, y.end() }, 480, 1e-6f)); // 15 ms after it ended
+        CHECK(isDelayed({ x.begin() + 5520, x.end() }, { y.begin() + 5520, y.end() }, 336, 1e-6f)); // 15 ms after it ended
     }
 }
 
@@ -412,7 +463,7 @@ TEST_CASE("pitch: a DC offset does not turn quiet noise into a voice")
     for (auto& v : x) v += 0.0005f;
     Rig r;
     r.both(-2, 0);
-    CHECK(isDelayed(x, r.run(x), 480, 1e-6f));
+    CHECK(isDelayed(x, r.run(x), 336, 1e-6f));
 }
 
 TEST_CASE("pitch: a DC offset does not change what a formant shift does to quiet noise")
@@ -443,7 +494,7 @@ TEST_CASE("pitch: block size does not matter, prepare and reset start over, sile
     const auto x = voice(110, 1);
     Rig a, b(48000.0, 512), c(48000.0, 1), d(48000.0, 4096);
     const auto out = a.run(x);
-    CHECK_FALSE(isDelayed(x, out, 480));
+    CHECK_FALSE(isDelayed(x, out, 336));
     CHECK(b.run(x) == out);
     CHECK(c.run(x) == out);
     CHECK(d.run(x) == out);
