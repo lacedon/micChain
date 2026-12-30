@@ -65,6 +65,7 @@ public:
         stopTimer();
         hotKey.reset(); // first: a press must not reach a window or status item that is being torn down
         tray.reset(); // before the window: its menu uses it, and a plugin closing below can run a message loop
+        window->closePluginWindows(); // while all else still exists: a plugin can run a message loop here, and timers use the window
         juce::Desktop::getInstance().removeDarkModeSettingListener(&darkModeListener);
         updates.reset();
         juce::MenuBarModel::setMacMainMenu(nullptr);
