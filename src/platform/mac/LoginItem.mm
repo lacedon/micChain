@@ -4,6 +4,7 @@
 namespace micchain::mac
 {
 bool loginItemEnabled() { return loginStatusIsOn((long) SMAppService.mainAppService.status); }
+bool loginItemNeedsApproval() { return SMAppService.mainAppService.status == SMAppServiceStatusRequiresApproval; }
 
 juce::String setLoginItemEnabled(bool on)
 {

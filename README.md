@@ -114,6 +114,42 @@ The settings are in the **Settings** menu in the menu bar (between the app menu 
 - **Launch at Login**: ticked while MicChain is a login item. macOS owns this setting, so it also follows changes made in System Settings.
 - **Mute Shortcut**: Off, Control-Shift-Command-M (default), Control-Shift-Command-0 or F13. It works while another app is in front and needs no Accessibility permission. Shortcuts follow key positions, not the letters of your keyboard layout. While MicChain holds a shortcut, the same one in another app may not work; choose Off to release it. The tick shows what is really registered. If another app already held the saved shortcut at launch, it is on Off and the menu bar menu says so; MicChain tries the saved one again at the next launch.
 
+### Command line
+
+`micchain <command>` in a terminal controls the running MicChain. The command is the app's own executable; to install it, make a link to it once:
+
+```sh
+sudo mkdir -p /usr/local/bin
+sudo ln -sf /Applications/MicChain.app/Contents/MacOS/MicChain /usr/local/bin/micchain
+```
+
+The link stays valid after an update from inside the app. If MicChain is in another folder, change the path; after moving MicChain, make the link again.
+
+| Command | Result | Output |
+|---|---|---|
+| `micchain preset` | Lists the presets | One per line: `*` (the current one) or `-`, a tab, the name |
+| `micchain preset select NAME` | Selects a preset, like the **Presets** menu | |
+| `micchain latency` | Shows the latency, as in the window | For example `8.4ms` |
+| `micchain login` | Shows whether MicChain launches at login. If macOS still waits for you to allow it, the command says so and returns 1 | `on` or `off` |
+| `micchain login on`, `micchain login off` | Sets **Launch at Login** | |
+| `micchain mute` | Shows whether the microphone is muted | `on` or `off` |
+| `micchain mute on`, `micchain mute off` | Mutes or unmutes, like the shortcut and the checkbox in the window | |
+| `micchain help` | Shows the version and the commands. `micchain` alone does so too, but returns 2 | |
+| `micchain --version` | Shows the version | For example `MicChain v1.2.3` |
+
+Put a name with spaces in quotes: `micchain preset select "My calls"`. Results go to standard output, errors to standard error. The exit code says how it went:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | Refused, failed or only partly done; the message says which |
+| 2 | Wrong usage |
+| 3 | No answer from a matching app: MicChain is not running or is still starting, did not answer within 60 seconds, or is another version than the command |
+
+A command does not start MicChain and opens no window. If two MicChains run, the one that was started first answers.
+
+Any program in your login session can send these commands, so it can also unmute the microphone this way; that may include programs you run as another user with `sudo`. Web pages and other computers cannot. From outside the session, for example over ssh or from cron, a command may say that MicChain is not running although it is.
+
 ### Updates
 
 MicChain asks GitHub for the latest release at launch and once a day. Apart from **Import from link...**, which fetches the link you give it, this is the only network request it makes, and it sends no data about you beyond what any HTTPS request does. Turn it off with **Settings → Check Automatically**; **Settings → Check for Updates...** checks on demand.

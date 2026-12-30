@@ -14,5 +14,6 @@ inline juce::String loginErrorText(bool on, const juce::String& domain, long cod
     return systemText;
 }
 bool loginItemEnabled();
+bool loginItemNeedsApproval(); // enabled, but macOS does not start it before the user allows it in System Settings
 juce::String setLoginItemEnabled(bool on); // empty on success, else the error text
 }

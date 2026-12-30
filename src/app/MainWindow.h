@@ -495,6 +495,7 @@ public:
         micchain::PresetLink presetLink;
         std::unique_ptr<juce::FileChooser> chooser; // last: its dialog is closed before anything else goes
     };
+    Content& body() { return content; } // for the command line, see Cli.h
 
 private:
     Content content;
