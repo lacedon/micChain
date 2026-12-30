@@ -45,10 +45,17 @@ struct Fake : juce::AudioPluginInstance
 {
     bool stereoOnly; int channelsSeen = 0;
     bool acceptsBoth = false, active = false; mutable int layoutCallsWhileActive = 0; int prepares = 0;
-    explicit Fake(bool stereo, juce::AudioChannelSet cs = {})
-        : juce::AudioPluginInstance(BusesProperties()
-              .withInput("In", !cs.isDisabled() ? cs : stereo ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono(), true)
-              .withOutput("Out", !cs.isDisabled() ? cs : stereo ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono(), true)),
+    bool refusesBusOff = false; float sidePeak = 0.f;
+    static BusesProperties buses(juce::AudioChannelSet main, int sideChannels, bool secondOutput)
+    {
+        auto b = BusesProperties().withInput("In", main, true).withOutput("Out", main, true);
+        if (sideChannels > 0) b = b.withInput("Side", juce::AudioChannelSet::canonicalChannelSet(sideChannels), true);
+        if (secondOutput) b = b.withOutput("Aux", juce::AudioChannelSet::stereo(), true);
+        return b;
+    }
+    explicit Fake(bool stereo, juce::AudioChannelSet cs = {}, int sideChannels = 0, bool secondOutput = false)
+        : juce::AudioPluginInstance(buses(!cs.isDisabled() ? cs : stereo ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono(),
+                                          sideChannels, secondOutput)),
           stereoOnly(stereo) {}
     void fillInPluginDescription(juce::PluginDescription& d) const override { d.name = "Fake"; d.pluginFormatName = "Fake"; d.fileOrIdentifier = "fake"; d.uniqueId = d.deprecatedUid = 7; }
     const juce::String getName() const override { return "Fake"; }
@@ -58,10 +65,19 @@ struct Fake : juce::AudioPluginInstance
     {
         channelsSeen = b.getNumChannels();
         for (int c = 0; c < b.getNumChannels(); ++c) b.applyGain(c, 0, b.getNumSamples(), 2.f);
+        // Then dirties every extra channel: the next block must get silence there again, and none of it may reach the output.
+        const int in = getMainBusNumInputChannels();
+        for (int c = in; c < getTotalNumInputChannels(); ++c) sidePeak = juce::jmax(sidePeak, b.getMagnitude(c, 0, b.getNumSamples()));
+        for (int c = getMainBusNumOutputChannels(); c < b.getNumChannels(); ++c)
+            juce::FloatVectorOperations::fill(b.getWritePointer(c), 0.9f, b.getNumSamples());
     }
     bool isBusesLayoutSupported(const BusesLayout& l) const override
     {
         if (active) ++layoutCallsWhileActive; // a live, processing plugin must never be probed
+        if (refusesBusOff) // like an Audio Unit: no bus can be switched off
+            for (auto* side : { &l.inputBuses, &l.outputBuses })
+                for (auto& set : *side)
+                    if (set.isDisabled()) return false;
         if (acceptsBoth) return l.getMainInputChannelSet() == l.getMainOutputChannelSet() && l.getMainInputChannelSet().size() <= 2 && l.getMainInputChannelSet().size() > 0;
         auto want = stereoOnly ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono();
         return l.getMainInputChannelSet() == want && l.getMainOutputChannelSet() == want;
@@ -211,12 +227,76 @@ TEST_CASE("PluginNode: plugin whose default is stereo and also accepts mono gets
     CHECK(fp->channelsSeen == 2);
 }
 
+TEST_CASE("PluginNode: plugin that refuses to switch its sidechain off gets silence there", "[plugin][node]")
+{
+    for (bool stereo : { false, true })
+    {
+        auto f = std::make_unique<Fake>(stereo, juce::AudioChannelSet(), 2); auto* fp = f.get(); fp->refusesBusOff = true;
+        PluginNode n(std::move(f), juce::PluginDescription());
+        REQUIRE(n.configureLayout());
+        n.setPlayConfigDetails(1, 1, kSr, kBlock);
+        for (int block : { kBlock, 16 }) // re-prepare with another block size
+        {
+            n.prepareToPlay(kSr, block);
+            for (int i = 0; i < 3; ++i)
+            {
+                std::vector<float> x(kBlock, 0.25f); run(n, x);
+                for (float v : x) REQUIRE(v == Catch::Approx(0.5f));
+            }
+        }
+        CHECK(fp->channelsSeen == (stereo ? 4 : 3));
+        CHECK(fp->sidePeak == 0.f);
+        CHECK(n.getLatencySamples() == 37);
+    }
+}
+
+TEST_CASE("PluginNode: only the main output of a plugin with a second output is used", "[plugin][node]")
+{
+    for (bool stereo : { false, true })
+    {
+        auto f = std::make_unique<Fake>(stereo, juce::AudioChannelSet(), 0, true); auto* fp = f.get(); fp->refusesBusOff = true;
+        PluginNode n(std::move(f), juce::PluginDescription());
+        REQUIRE(n.configureLayout());
+        n.setPlayConfigDetails(1, 1, kSr, kBlock); n.prepareToPlay(kSr, kBlock);
+        for (int i = 0; i < 3; ++i)
+        {
+            std::vector<float> x(kBlock, 0.25f); run(n, x);
+            for (float v : x) REQUIRE(v == Catch::Approx(0.5f));
+        }
+        CHECK(fp->channelsSeen == (stereo ? 4 : 3));
+    }
+}
+
+TEST_CASE("PluginNode: a sidechain that can be switched off is switched off", "[plugin][node]")
+{
+    for (bool stereo : { false, true })
+    {
+        auto f = std::make_unique<Fake>(stereo, juce::AudioChannelSet(), 2); auto* fp = f.get();
+        PluginNode n(std::move(f), juce::PluginDescription());
+        n.setPlayConfigDetails(1, 1, kSr, kBlock); n.prepareToPlay(kSr, kBlock);
+        std::vector<float> x(kBlock, 0.25f); run(n, x);
+        CHECK(fp->channelsSeen == (stereo ? 2 : 1));
+    }
+}
+
+TEST_CASE("PluginNode: 32 or more channels with buses that cannot be switched off is refused", "[plugin][node]")
+{
+    for (int side : { 29, 30, 32 }) // stereo main: 31, 32, 34 channels in total
+    {
+        auto f = std::make_unique<Fake>(true, juce::AudioChannelSet(), side); f->refusesBusOff = true;
+        PluginNode n(std::move(f), juce::PluginDescription());
+        CHECK(n.configureLayout() == (side == 29));
+    }
+}
+
 TEST_CASE("PluginNode: processBlock does not allocate after prepare (wrapper path, fake plugin)", "[plugin][node][rt]")
 {
     // The real AU may allocate internally; this asserts only our wrapper's path (mono and stereo-duplicate).
     for (bool stereo : { false, true })
+    for (int side : { 0, 2 })
     {
-        PluginNode n(std::make_unique<Fake>(stereo), juce::PluginDescription());
+        auto f = std::make_unique<Fake>(stereo, juce::AudioChannelSet(), side); f->refusesBusOff = true;
+        PluginNode n(std::move(f), juce::PluginDescription());
         n.setPlayConfigDetails(1, 1, kSr, kBlock); n.prepareToPlay(kSr, kBlock);
         std::vector<float> x(kBlock, 0.25f);
         run(n, x); // warm-up
