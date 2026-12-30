@@ -25,7 +25,7 @@ public:
     juce::AudioProcessorEditor* editor() const;   // current content editor
     void closeButtonPressed() override;           // calls onClose
     juce::AudioProcessor* inEditorCall = nullptr; // plugin whose editor code, run by bind(), is on the stack (innermost)
-    bool showing = false; // open() is showing the window: runs the code of whichever editor is in it by then
+    bool showing = false; // the window is being shown or resized: runs the code of whichever editor is in it by then
 private:
     std::function<void()> onClose;
     juce::AudioProcessor* bound = nullptr;
@@ -34,7 +34,7 @@ private:
 };
 
 // One window per chain entry id. Re-binds to the new live PluginNode on every controller change; closes windows of removed entries.
-class PluginEditorManager : private juce::ChangeListener
+class PluginEditorManager : private juce::ChangeListener, private juce::AsyncUpdater
 {
 public:
     // showWindows=false: windows are created but never made visible/added to the desktop (tests).
@@ -50,11 +50,14 @@ public:
     void closeAll();
 private:
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
+    void handleAsyncUpdate() override;
     ChainController& controller;
     bool show;
     std::map<ChainController::EntryId, std::unique_ptr<PluginEditorWindow>> windows;
     struct Busy;
+    struct Window;
     std::vector<std::unique_ptr<juce::Component>> dying; // see Busy
     int busy = 0;
+    std::unique_ptr<Busy> resizeHold; // set after a resize in which something was removed
 };
 }

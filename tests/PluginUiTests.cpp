@@ -793,3 +793,71 @@ TEST_CASE("Plugin editor: a re-bind does not recreate the window, which would fr
     }
     w.release();
 }
+
+namespace
+{
+// A plugin whose editor runs `onResize` once in resized(), as a message loop in there would.
+struct ResizeFake : Fake
+{
+    struct Editor : juce::AudioProcessorEditor
+    {
+        explicit Editor(ResizeFake& p) : juce::AudioProcessorEditor(p), owner(p) { setResizable(true, false); setSize(200, 100); }
+        ~Editor() override { processor.editorBeingDeleted(this); }
+        void resized() override
+        {
+            if (auto f = std::exchange(owner.onResize, nullptr)) { f(); owner.name << "!" << getWidth(); } // touches both after the loop
+        }
+        ResizeFake& owner;
+    };
+    std::function<void()>& onResize;
+    explicit ResizeFake(std::function<void()>& f) : Fake("Resize"), onResize(f) {}
+    bool hasEditor() const override { return true; }
+    juce::AudioProcessorEditor* createEditor() override { return new Editor(*this); }
+};
+}
+TEST_CASE("Plugin editor: window closed or chain edited while the window is resized", "[plugin][ui][reentrant]")
+{
+    std::function<void()> on;
+    ContentRig f;
+    const auto d = desc("Resize", "Acme");
+    f.r.registerNode(typeOf(d), "Resize", [&] { return std::make_unique<PluginNode>(std::make_unique<ResizeFake>(on), d); });
+    const auto gain = f.c.insert(0, "gain");
+    const auto a = f.c.insert(1, typeOf(d));
+    auto& ed = f.build().editors;
+    REQUIRE(ed.open(a));
+    f.rig.e.collectGarbage();
+    const juce::Component::SafePointer<juce::Component> w(ed.window(a)), old(ed.window(a)->editor());
+    const bool system = GENERATE(false, true); // resized by MicChain or JUCE, or by the system
+    const auto resizeDuring = [&](std::function<void()> edit)
+    {
+        on = [&f, edit] { edit(); f.rig.e.collectGarbage(); };
+        if (!system) { w->setSize(300, 200); return; }
+        w->addToDesktop(ed.window(a)->getDesktopWindowStyleFlags()); // it is never shown
+        w->getPeer()->setBounds({ 100, 100, 300, 200 }, false);
+    };
+    SECTION("closed") { resizeDuring([&] { ed.close(a); }); CHECK_FALSE(ed.isOpen(a)); CHECK(w != nullptr); }
+    SECTION("removed") { resizeDuring([&] { f.c.remove(a); }); CHECK_FALSE(ed.isOpen(a)); CHECK(w != nullptr); }
+    SECTION("moved") { resizeDuring([&] { f.c.move(gain, 1); }); CHECK(ed.isOpen(a)); }
+    SECTION("quit before the message loop runs")
+    {
+        resizeDuring([&] { ed.close(a); });
+        f.content.reset(); // destroys the manager
+        CHECK(w == nullptr);
+        CHECK(old == nullptr);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+        return;
+    }
+    CHECK(on == nullptr);
+    f.rig.e.collectGarbage();
+    CHECK(old != nullptr); // JUCE and the system may still use it
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+    CHECK(old == nullptr);
+    f.rig.e.collectGarbage();
+    if (auto* win = ed.window(a))
+    {
+        auto* live = static_cast<PluginNode*>(f.c.liveNode(a))->plugin();
+        CHECK(win->boundProcessor() == live);
+        REQUIRE(win->editor() != nullptr);
+        CHECK(win->editor()->getAudioProcessor() == live);
+    }
+}
