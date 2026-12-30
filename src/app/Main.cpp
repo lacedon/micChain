@@ -69,7 +69,8 @@ public:
         {
             return micchain::answerCommand(request, engine.isPreparing(), [this](const juce::StringArray& args)
             {
-                return micchain::runCommand(args, window->body(), { micchain::mac::loginItemEnabled, micchain::mac::setLoginItemEnabled });
+                return micchain::runCommand(args, window->body(), { micchain::mac::loginItemEnabled, micchain::mac::setLoginItemEnabled,
+                                                                    [this] { return settings.problem(); } });
             });
         });
     }

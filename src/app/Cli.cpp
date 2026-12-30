@@ -12,6 +12,7 @@ constexpr Command commands[] {
     { "preset select NAME", "Select a preset" },
     { "latency", "Show the latency" },
     { "login [on|off]", "Show or set Launch at Login" },
+    { "mute [on|off]", "Show or set mute" },
     { "help", "Show this text" },
 };
 
@@ -147,9 +148,10 @@ juce::MemoryBlock answerCommand(const juce::MemoryBlock& request, bool busy, con
     return out.getMemoryBlock();
 }
 
-CliReply runCommand(const juce::StringArray& args, MainWindow::Content& content, const CliLogin& login)
+CliReply runCommand(const juce::StringArray& args, MainWindow::Content& content, const CliHooks& hooks)
 {
     const auto command = args[0];
+    const bool sets = args.size() == 2 && (args[1] == "on" || args[1] == "off"), on = args[1] == "on";
     if (command == "preset" && args.size() == 1)
     {
         juce::StringArray lines;
@@ -165,11 +167,21 @@ CliReply runCommand(const juce::StringArray& args, MainWindow::Content& content,
         if (model.status.startsWith("Running") || model.status.startsWith("Auto: running")) return { 0, formatLatency(model.latency).text };
         return { 1, "There is no latency to show, because the audio is not running: " + visibleText(model.status, 1000) };
     }
-    if (command == "login" && args.size() == 1) return { 0, login.enabled() ? "on" : "off" };
-    if (command == "login" && args.size() == 2 && (args[1] == "on" || args[1] == "off"))
+    if (command == "login" && args.size() == 1) return { 0, hooks.loginEnabled() ? "on" : "off" };
+    if (command == "login" && sets)
     {
-        const auto problem = login.set(args[1] == "on");
+        const auto problem = hooks.setLoginEnabled(on);
         return { problem.isEmpty() ? 0 : 1, problem };
+    }
+    if (command == "mute" && (sets || args.size() == 1))
+    {
+        content.header.refresh();
+        const bool muted = content.header.currentModel().muted;
+        if (!sets) return { 0, muted ? "on" : "off" };
+        if (muted != on) content.header.onMutedChanged(on);
+        const auto problem = hooks.muteProblem();
+        if (problem.isEmpty()) return {};
+        return { 1, (on ? "The microphone is muted now. " : "The microphone is not muted now. ") + problem };
     }
     return help(2);
 }

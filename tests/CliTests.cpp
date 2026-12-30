@@ -1,10 +1,14 @@
 // Issue #100: the commands of `micchain <command>`. The ports have random names: no test may reach a MicChain the user runs.
+#include <algorithm>
 #include <atomic>
 #include <thread>
+#include <sys/stat.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "ContentFixture.h"
 #include "PumpUntil.h"
 #include "app/Cli.h"
+#include "persistence/SettingsStore.h"
 #include "platform/CommandPort.h"
 
 using namespace micchain;
@@ -21,10 +25,19 @@ struct CliRig : ContentRig
     String loginProblem;
     int alerts = 0;
     HeaderBar::Model model;
+    SettingsStore settings { dir };
+    int muteChanges = 0;
     CliRig()
     {
         w.showError = [this](const String&) { ++alerts; };
-        w.header.pollModel = [this] { return model; };
+        w.header.pollModel = [this] { w.setModel(model); return model; };
+        w.header.onMutedChanged = [this](bool on) // as setMuted() in Main.cpp
+        {
+            ++muteChanges;
+            model.muted = on;
+            settings.setMuted(on);
+            w.header.refresh();
+        };
         model.status = "Running: mic -> BlackHole 2ch";
     }
     ~CliRig() { CHECK(alerts == 0); } // a problem is printed, never shown
@@ -36,7 +49,8 @@ struct CliRig : ContentRig
     }
     CliReply run(const StringArray& args)
     {
-        return runCommand(args, w, { [this] { return login; }, [this](bool on) { if (loginProblem.isEmpty()) login = on; return loginProblem; } });
+        return runCommand(args, w, { [this] { return login; }, [this](bool on) { if (loginProblem.isEmpty()) login = on; return loginProblem; },
+                                      [this] { return settings.problem(); } });
     }
     void check(const StringArray& args, int code, const String& text)
     {
@@ -195,6 +209,90 @@ TEST_CASE("cli: login and latency", "[cli]")
     }
 }
 
+TEST_CASE("cli: mute shows and changes the state, and the window and the settings follow", "[cli]")
+{
+    CliRig f;
+    f.check({ "mute" }, 0, "off");
+    f.check({ "mute", "on" }, 0, "");
+    CHECK(f.w.header.currentModel().muted);
+    CHECK(f.w.muteToggle.getToggleState());
+    CHECK(f.settings.muted());
+    f.check({ "mute" }, 0, "on");
+    f.check({ "mute", "on" }, 0, "");
+    CHECK(f.muteChanges == 1); // it was muted already
+    CHECK(f.w.header.currentModel().muted);
+
+    f.check({ "mute", "off" }, 0, "");
+    CHECK_FALSE(f.w.header.currentModel().muted);
+    CHECK_FALSE(f.w.muteToggle.getToggleState());
+    CHECK_FALSE(f.settings.muted());
+    f.check({ "mute" }, 0, "off");
+
+    f.model.muted = true; // muted with the shortcut, and the window has not polled yet
+    f.check({ "mute" }, 0, "on");
+    f.check({ "mute", "off" }, 0, "");
+    CHECK_FALSE(f.model.muted);
+
+    const int changes = f.muteChanges;
+    for (auto& args : { StringArray { "mute", "maybe" }, StringArray { "mute", "" }, StringArray { "mute", "on", "off" } }) CHECK(f.run(args).code == 2);
+    CHECK(f.muteChanges == changes);
+}
+
+TEST_CASE("cli: mute applies but gives 1 if it cannot be saved", "[cli]")
+{
+    const bool on = GENERATE(true, false);
+    const String word = on ? "on" : "off";
+    CliRig f;
+    REQUIRE(f.settings.setMuted(!on));
+    f.model.muted = !on;
+    ::chmod(f.dir.getFullPathName().toRawUTF8(), 0555);
+    const String problem = on ? "The microphone is muted now. Mute is not being saved: MicChain may start unmuted next time."
+                              : "The microphone is not muted now. Unmute is not being saved: MicChain may start muted next time.";
+    f.check({ "mute", word }, 1, problem);
+    CHECK(f.w.header.currentModel().muted == on);
+    CHECK(f.w.muteToggle.getToggleState() == on);
+    f.check({ "mute" }, 0, word);
+    f.check({ "mute", word }, 1, problem); // nothing left to change, but it is still not saved
+    CHECK(f.muteChanges == 1);
+    ::chmod(f.dir.getFullPathName().toRawUTF8(), 0755);
+    f.settings.retry(); // as the app does with every poll
+    f.check({ "mute", word }, 0, "");
+    CHECK(f.settings.muted() == on);
+}
+
+TEST_CASE("cli: commands leave no gap in the audio", "[cli]")
+{
+    CliRig f;
+    f.save("One", { "gain" });
+    f.save("Two", { "gain", "gain" });
+    const auto name = randomName();
+    platform::CommandPort port(name, maxRequestBytes, [&](const juce::MemoryBlock& r)
+    {
+        return answerCommand(r, false, [&](const StringArray& a) { return f.run(a); });
+    });
+    f.rig.blocks(100); // past the first fades
+    std::atomic<bool> stop { false };
+    float lowest = 1, highest = 1;
+    std::thread audio([&]
+    {
+        while (!stop)
+        {
+            f.rig.block();
+            const auto [low, high] = std::minmax_element(f.rig.out1.begin(), f.rig.out1.end());
+            lowest = std::min(lowest, *low);
+            highest = std::max(highest, *high);
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+    });
+    for (int i = 0; i < 5; ++i)
+        for (auto& args : { StringArray { "preset", "select", "One" }, StringArray { "latency" }, StringArray { "preset", "select", "Two" }, StringArray { "preset" } })
+            CHECK(command(args, name).code == 0);
+    stop = true;
+    audio.join();
+    CHECK(lowest > 0.99f); // both presets pass the signal, which is 1, through unchanged
+    CHECK(highest < 1.01f);
+}
+
 TEST_CASE("cli: names are printed without control characters", "[cli]")
 {
     CliRig f;
@@ -224,7 +322,7 @@ TEST_CASE("cli: wrong usage gives 2 and the help text", "[cli]")
     CHECK(help.code == 0);
     CHECK(help.err.isEmpty());
     CHECK(help.out.startsWith("MicChain " + appVersionLabel() + "\n"));
-    for (auto* line : { "micchain preset ", "micchain preset select NAME ", "micchain latency ", "micchain login [on|off] ", "micchain help " })
+    for (auto* line : { "micchain preset ", "micchain preset select NAME ", "micchain latency ", "micchain login [on|off] ", "micchain mute [on|off] ", "micchain help " })
         CHECK(help.out.contains(line));
     CHECK(command({ "--help" }, randomName()).out == help.out);
 
@@ -237,7 +335,7 @@ TEST_CASE("cli: wrong usage gives 2 and the help text", "[cli]")
         CHECK(wrong.err == help.out);
     }
     for (auto& args : { StringArray { "preset", "Voice" }, StringArray { "preset", "select" }, StringArray { "preset", "select", "Voice", "x" },
-                        StringArray { "latency", "now" }, StringArray { "login", "ON" }, StringArray { "login", "on", "off" },
+                        StringArray { "latency", "now" }, StringArray { "login", "ON" }, StringArray { "login", "on", "off" }, StringArray { "mute", "ON" },
                         StringArray { "nonsense" }, StringArray {} })
     {
         CAPTURE(args.joinIntoString(" "));

@@ -132,6 +132,8 @@ The link stays valid after an update from inside the app. If MicChain is in anot
 | `micchain latency` | Shows the latency, as in the window | For example `8.4ms` |
 | `micchain login` | Shows whether MicChain launches at login | `on` or `off` |
 | `micchain login on`, `micchain login off` | Sets **Launch at Login** | |
+| `micchain mute` | Shows whether the microphone is muted | `on` or `off` |
+| `micchain mute on`, `micchain mute off` | Mutes or unmutes, like the shortcut and the checkbox in the window | |
 | `micchain help` | Shows the version and the commands | |
 
 Put a name with spaces in quotes: `micchain preset select "My calls"`. Results go to standard output, errors to standard error. The exit code says how it went:
@@ -143,7 +145,7 @@ Put a name with spaces in quotes: `micchain preset select "My calls"`. Results g
 | 2 | Wrong usage |
 | 3 | No answer from a matching app: MicChain is not running, did not answer within 60 seconds, or is another version than the command |
 
-A command does not start MicChain and opens no window. Any program that you run can send these commands; web pages and other computers cannot.
+A command does not start MicChain and opens no window. Any program that you run can send these commands, so it can also unmute the microphone this way; web pages and other computers cannot.
 
 ### Updates
 

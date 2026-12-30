@@ -8,7 +8,12 @@ namespace micchain
 {
 // Exit codes: 0 done, 1 refused or failed, 2 wrong usage, 3 no answer from a matching app.
 struct CliReply { int code = 0; juce::String text; }; // code 0: for standard output, else for standard error
-struct CliLogin { std::function<bool()> enabled; std::function<juce::String(bool)> set; }; // set: empty, or the problem
+struct CliHooks // what MainWindow::Content does not know
+{
+    std::function<bool()> loginEnabled;
+    std::function<juce::String(bool)> setLoginEnabled; // empty, or the problem
+    std::function<juce::String()> muteProblem;         // why the mute state is not saved; empty if it is
+};
 
 // Whether these arguments (without the program's name) are a command; else the app starts.
 bool isCommand(const juce::StringArray& args);
@@ -19,7 +24,7 @@ int commandMain(const juce::StringArray& args, FILE* out, FILE* err, const juce:
 // calls `run` only for one that is whole, in time, from this version, and not `busy` or inside another command.
 inline constexpr size_t maxRequestBytes = 2 * 1024 * 1024; // macOS allows 1 MB of arguments
 juce::MemoryBlock answerCommand(const juce::MemoryBlock& request, bool busy, const std::function<CliReply(const juce::StringArray&)>& run);
-CliReply runCommand(const juce::StringArray& args, MainWindow::Content&, const CliLogin&); // never opens a window or an alert
+CliReply runCommand(const juce::StringArray& args, MainWindow::Content&, const CliHooks&); // never opens a window or an alert
 
 // `deadline` in Time::getMillisecondCounterHiRes(), which is one clock for all processes.
 juce::MemoryBlock commandRequest(const juce::StringArray& args, double deadline, const juce::String& version = appVersionLabel());
