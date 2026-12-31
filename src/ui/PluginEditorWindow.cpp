@@ -174,7 +174,7 @@ bool PluginEditorManager::bind(ChainController::EntryId id, PluginEditorWindow& 
     catch (...)
     {
         // Unless a message loop in there closed or re-bound the window: then only a dropped editor failed.
-        if (window(id) != &w || w.boundProcessor() != p) return true;
+        if (w.boundProcessor() != p) return true;
         close(id); // no empty window left behind: the next open() tries again
         return false;
     }

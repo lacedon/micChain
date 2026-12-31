@@ -2,9 +2,6 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <map>
-#include <objc/message.h>
-#include <objc/runtime.h>
-#include <CoreFoundation/CoreFoundation.h>
 #include "ChainHarness.h"
 #include "engine/PlaceholderNode.h"
 #include "nodes/BuiltInNodes.h"
@@ -13,6 +10,11 @@
 #include "ui/PluginScanJob.h"
 #include "ContentFixture.h"
 #include "PumpUntil.h"
+#if JUCE_MAC
+#include <CoreFoundation/CoreFoundation.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 using namespace micchain;
 using namespace micchain::test;
 
@@ -644,12 +646,14 @@ TEST_CASE("Plugin editor: a window closed inside a loop is hidden at once", "[pl
 
 namespace
 {
-// What a plugin may throw: a C++ exception or, from its own view, an NSException.
-void pluginThrows(bool objc)
+// What a plugin may throw: a C++ exception or, on macOS from its own view, an NSException.
+void pluginThrows([[maybe_unused]] bool objc)
 {
-    if (!objc) throw std::runtime_error("plugin");
+   #if JUCE_MAC
     using Raise = void (*)(Class, SEL, CFStringRef, CFStringRef);
-    reinterpret_cast<Raise>(objc_msgSend)(objc_lookUpClass("NSException"), sel_registerName("raise:format:"), CFSTR("plugin"), CFSTR("plugin"));
+    if (objc) reinterpret_cast<Raise>(objc_msgSend)(objc_lookUpClass("NSException"), sel_registerName("raise:format:"), CFSTR("plugin"), CFSTR("plugin"));
+   #endif
+    throw std::runtime_error("plugin");
 }
 }
 
@@ -770,18 +774,38 @@ TEST_CASE("Plugin editor: an exception while open() shows the window leaves no w
 {
     struct Thrower : juce::ComponentListener // centreWithSize() moves the window before it is visible: nothing gets on the screen
     {
-        void componentMovedOrResized(juce::Component& w, bool, bool) override { w.removeComponentListener(this); thrown = true; throw std::runtime_error("plugin"); }
+        void componentMovedOrResized(juce::Component& w, bool wasMoved, bool) override
+        {
+            if (!wasMoved) return; // bind() only resizes it
+            w.removeComponentListener(this);
+            thrown = true;
+            before();
+            throw std::runtime_error("plugin");
+        }
+        std::function<void()> before;
         bool thrown = false;
     } thrower;
+    const bool reopened = GENERATE(false, true); // in a loop before the exception: that window is fine and stays
+    CAPTURE(reopened);
     StepRig f(200, true);
+    thrower.before = [&]
+    {
+        if (!reopened) return;
+        f.ed.close(f.a);
+        f.move(); // a new plugin: the old one refuses a second editor while its first one is alive
+        bool hidden = false;
+        f.on("create", [&] { f.ed.window(f.a)->removeFromDesktop(); hidden = true; }); // "shown" without putting anything on the screen
+        CHECK(f.ed.open(f.a));
+        CHECK(hidden);
+    };
     f.on("attach", [&] { f.ed.window(f.a)->setAlpha(0.f); f.ed.window(f.a)->addComponentListener(&thrower); });
-    bool opened = true;
+    bool opened = !reopened;
     REQUIRE_NOTHROW(opened = f.ed.open(f.a));
     CHECK(thrower.thrown);
-    CHECK_FALSE(opened);
-    CHECK_FALSE(f.ed.isOpen(f.a));
-    CHECK(f.check(f.a, false) == 0);
-    CHECK(f.alive == 0);
+    CHECK(opened == reopened);
+    CHECK(f.ed.isOpen(f.a) == reopened);
+    CHECK(f.check(f.a, false) == (reopened ? 1 : 0));
+    CHECK(f.alive == (reopened ? 1 : 0));
 }
 
 TEST_CASE("Content: a plugin editor that throws while a preset loads: chain, tiles and marked preset agree", "[plugin][ui][window]")
