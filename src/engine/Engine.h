@@ -41,7 +41,7 @@ public:
     // so any freshly built Chain may be passed. nullptr = pass-through. The audio thread crossfades (~5 ms, linear)
     // from the previous chain (or dry input) to this one. A chain with latency is silent at first: the previous chain
     // plays on alone until that has passed, unless nothing has played since prepare(). The old chain goes to a
-    // fixed-capacity lock-free graveyard only after the crossfade completes, and is freed solely by collectGarbage() on the message thread.
+    // fixed-capacity lock-free graveyard only after the crossfade completes or at the next prepare(), and is freed solely by collectGarbage() on the message thread.
     // Never fails: the graveyard is fixed-size, so publishChain first collects garbage; if the audio thread still
     // can't retire a chain (graveyard full, possible during a long GarbageHold) it keeps it and defers adopting new
     // chains until there is room.
@@ -63,7 +63,7 @@ public:
     ~Engine() override; // device must be stopped; frees every chain
 
     long long callbackCount() const { return count.load(); }
-    // Last-block levels, read from any thread (UI). input = mic block before the chain; output = final block sent to the
+    // Last-block levels, read from any thread (UI). input = mic block before the chain, invalid samples as 0; output = final block sent to the
     // sink (after chain + raw-compare mix, before monitor gain). audioDeviceStopped() resets both, and the node meters of
     // the chain in use, to 0.
     const Meter& inputMeter() const { return inMeter; }
@@ -100,13 +100,13 @@ private:
     std::array<std::atomic<Chain*>, graveyardSize> graveyard {};
     Chain* current = nullptr;   // audio thread
     Chain* fading = nullptr;    // audio thread: outgoing chain (nullptr = dry) while fadeActive
-    Chain* stuck = nullptr;     // audio thread: retired chain waiting for a free graveyard slot
+    Chain* stuck = nullptr;     // audio thread: retired chain waiting for a free graveyard slot; prepare() can set it too
     bool fadeActive = false;
     int fadePos = 0, xfade = 240;
     int waited = 0;             // audio thread: samples `current` has run before its crossfade; negative = there is no old sound, so no wait
     double sr = 48000.0;
     int maxBlock = 512;
-    std::vector<float> work, oldWork; // preallocated in prepare()
+    std::vector<float> mic, work, oldWork; // preallocated in prepare()
 
     bool retire(Chain* c) noexcept;   // audio thread, lock-free; false if graveyard full
     void endFade() noexcept;          // audio thread, or prepare(): the outgoing chain is done

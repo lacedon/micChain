@@ -2,6 +2,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <functional>
 #include <limits>
 #include <cmath>
 #include <cstring>
@@ -41,7 +42,7 @@ void fillSignal(std::vector<float>& v) { for (int i = 0; i < N; ++i) v[i] = std:
 TEST_CASE("engine: mic channel appears bit-exact on both BlackHole channels, other outputs zero")
 {
     Bufs b(2, 4); fillSignal(b.in[1]);
-    Engine e; e.setRouting(1, { 2, 3 });
+    Engine e; e.setRouting(1, { 2, 3 }); e.prepare(48000.0, 48); // the callback is split into two chunks
     b.run(e);
     CHECK(std::memcmp(b.out[2].data(), b.in[1].data(), N * sizeof(float)) == 0);
     CHECK(std::memcmp(b.out[3].data(), b.in[1].data(), N * sizeof(float)) == 0);
@@ -388,4 +389,51 @@ TEST_CASE("engine: mute can be toggled from another thread while audio runs (#20
     stop = true; ui.join();
     CHECK(lowest >= 0.f);  // between silence and the processed level, never outside
     CHECK(highest <= 1.f);
+}
+
+TEST_CASE("engine: an invalid microphone sample acts as one silent sample on every path (#143)")
+{
+    struct Mic // unlike MonRig, starts without a chain
+    {
+        Bufs b { 1, 4 }; Engine e;
+        explicit Mic(int maxBlock)
+        {
+            std::fill(b.in[0].begin(), b.in[0].end(), 0.5f);
+            e.setRouting(0, { 0, 1 }, { 2, 3 }); e.setMonitorGain(1.f); e.prepare(48000.0, maxBlock);
+        }
+        void blocks(int n) { for (int i = 0; i < n; ++i) b.run(e); }
+    };
+    const auto bypassed = [] { auto c = test::gains({ 2.f }); c->node(0)->setBypassed(true); return c; };
+    struct Path { const char* name; std::function<void(Mic&)> start; };
+    const std::vector<Path> paths {
+        { "no chain", [](Mic&) {} },
+        { "first chain fades in", [](Mic& r) { r.e.publishChain(test::gains({ 2.f })); } },
+        { "empty chain", [](Mic& r) { r.e.publishChain(nullptr); r.blocks(6); } },
+        { "all nodes bypassed", [&](Mic& r) { r.e.publishChain(bypassed()); r.blocks(6); } },
+        { "chain to chain", [](Mic& r) { r.e.publishChain(test::gains({ 2.f })); r.blocks(6); r.e.publishChain(test::gains({ 3.f })); } },
+        { "old chain plays until the new one has sound", [](Mic& r) { r.e.publishChain(test::gains({ 2.f })); r.blocks(6); r.e.publishChain(test::chainOf(std::make_unique<test::LateNode>(200))); } },
+        { "processing off", [](Mic& r) { r.e.publishChain(test::gains({ 2.f })); r.e.setRawCompare(true); r.blocks(12); } },
+        { "processing fades off", [](Mic& r) { r.e.publishChain(test::gains({ 2.f })); r.blocks(6); r.e.setRawCompare(true); } },
+        { "processing fades on", [](Mic& r) { r.e.publishChain(test::gains({ 2.f })); r.e.setRawCompare(true); r.blocks(12); r.e.setRawCompare(false); } },
+        { "mute fades in", [](Mic& r) { r.blocks(1); r.e.setMuted(true); } },
+    };
+    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    for (auto& path : paths)
+        for (int maxBlock : { N, 48 }) // 48: the callback is split into two chunks
+            for (float bad : { nan, inf, -inf, 1e30f, 2e5f })
+            {
+                Mic a(maxBlock), b(maxBlock);
+                path.start(a); path.start(b);
+                for (int i = 1; i < N; i += 2) { a.b.in[0][(size_t) i] = bad; b.b.in[0][(size_t) i] = 0.f; } // includes the last sample of each chunk and of the fade, where little of it is left
+                bool outputs = true, outMeter = true, inMeter = true;
+                for (int i = 0; i < 12; ++i)
+                {
+                    a.blocks(1); b.blocks(1);
+                    outputs = outputs && a.b.out == b.b.out;
+                    outMeter = outMeter && a.e.outputMeter().peak.load() == b.e.outputMeter().peak.load() && a.e.outputMeter().rms.load() == b.e.outputMeter().rms.load();
+                    inMeter = inMeter && a.e.inputMeter().peak.load() == b.e.inputMeter().peak.load() && a.e.inputMeter().rms.load() == b.e.inputMeter().rms.load();
+                }
+                INFO(path.name << ", " << bad << ", maxBlock " << maxBlock);
+                CHECK(outputs); CHECK(outMeter); CHECK(inMeter);
+            }
 }

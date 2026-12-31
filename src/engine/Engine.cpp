@@ -1,4 +1,5 @@
 #include "engine/Engine.h"
+#include "engine/Sanitise.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -36,6 +37,7 @@ void Engine::prepare(double sampleRate, int block)
     const juce::ScopedValueSetter<bool> busy(preparing, true);
     sr = sampleRate; maxBlock = std::max(1, block);
     xfade = std::max(1, (int) std::lround(0.005 * sr));
+    mic.assign((size_t) maxBlock, 0.f);
     work.assign((size_t) maxBlock, 0.f);
     oldWork.assign((size_t) maxBlock, 0.f);
     rawStep = 1.f / (float) std::max(1, (int) std::lround(0.01 * sr));
@@ -157,15 +159,17 @@ void Engine::audioDeviceIOCallbackWithContext(const float* const* in, int numIn,
     for (int start = 0; start < numSamples; start += maxBlock) // callbacks > maxBlock are chunked, never overrun scratch
     {
         const int len = std::min(maxBlock, numSamples - start);
-        inMeter.update(in[ic] + start, len);
-        processChunk(in[ic] + start, work.data(), len);
+        std::memcpy(mic.data(), in[ic] + start, sizeof(float) * (size_t) len);
+        sanitise(mic.data(), len); // here, because not every path below goes through a chain
+        inMeter.update(mic.data(), len);
+        processChunk(mic.data(), work.data(), len);
         // Raw path has no chain latency, so with latent plugins the A/B switch also shifts timing.
         const float rawTarget = rawCompare.load() ? 1.f : 0.f;
         if (rawMix != rawTarget || rawTarget != 0.f)
             for (int i = 0; i < len; ++i)
             {
                 rawMix = rawMix < rawTarget ? std::min(rawTarget, rawMix + rawStep) : std::max(rawTarget, rawMix - rawStep);
-                work[(size_t) i] += (in[ic][start + i] - work[(size_t) i]) * rawMix;
+                work[(size_t) i] += (mic[(size_t) i] - work[(size_t) i]) * rawMix;
             }
         // Mute comes last, so it covers the raw mic too, and every output below.
         const float muteTarget = muted.load() ? 0.f : 1.f;
