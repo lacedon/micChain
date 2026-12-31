@@ -96,6 +96,7 @@ public:
     void setSelectedEntry(ChainController::EntryId); // invalidId clears; unknown id clears. Never fires onOpen. Scrolls the tile into view.
     ChainController::EntryId selectedEntry() const { return selected; }
     std::function<void(ChainController::EntryId)> onOpen;
+    std::function<void()> onRebuilt;                  // after every change of the chain, when the tiles are up to date
 
     // -1 up, +1 down: moves the node, scrolls it into view, announces the result. False if nothing moved.
     // `focus` gives the tile the keyboard focus if it moves.

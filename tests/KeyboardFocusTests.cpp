@@ -951,6 +951,23 @@ TEST_CASE("keyboard focus: Try again leads to the tile of the plugin, loaded or 
     CHECK(tile->isSelected());
     CHECK(focused() == &tile->editButton());
     CHECK(tile->hasKeyboardRing());
+    loads = 0;
+    REQUIRE(x.host->tabTo(w.inspector.retryButton()));
+    x.f.c.insert(0, "gain"); // still missing: the screen is not rebuilt (#152)
+    CHECK(focused() == &w.inspector.retryButton());
+    REQUIRE(x.host->tabTo(tile->editButton()));
+    for (const bool onRetry : { false, true })
+    {
+        INFO("focus on Try again " << onRetry);
+        loads = 0;
+        x.f.c.insert(0, "gain");
+        REQUIRE(x.host->tabTo(onRetry ? (juce::Component&) w.inspector.retryButton() : tile->editButton()));
+        loads = 2;
+        x.f.c.insert(0, "gain"); // loads now: the button goes away, the tile keeps or gets the focus (#152)
+        CHECK(w.inspector.retryButton().getParentComponent() == nullptr);
+        CHECK(focused() == &tile->editButton());
+        CHECK(tile->hasKeyboardRing());
+    }
 }
 
 TEST_CASE("main window: the focus reaches the new node when its plugin opens a window while it loads (#135)", "[ui][focus]")
