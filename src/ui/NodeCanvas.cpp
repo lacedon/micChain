@@ -97,6 +97,7 @@ NodeCanvas::NodeCanvas(ChainController& c, const NodeRegistry& r) : controller(c
     presetsBox.setSelectedId(1, juce::dontSendNotification);
     presetsBox.setTitle("Presets");
     addButton.onClick = [this] { select(addChainEntryId); };
+    for (auto* c : std::initializer_list<juce::Component*> { &processingToggle, &presetsBox, &addButton }) theme::showKeyboardFocus(*c);
     latencyHelp.setTip(latencyHelpText());
 
     list.setViewedComponent(&content, false);

@@ -85,6 +85,19 @@ void drawSelection(juce::Graphics& g, juce::Rectangle<float> r, float cornerRadi
     g.drawRoundedRectangle(r.reduced(1.f), juce::jmax(0.f, cornerRadius - 1.f), 2.f);
 }
 
+void drawFocusRing(juce::Graphics& g, juce::Rectangle<float> r)
+{
+    drawSelection(g, r, radius, juce::Colour(current().ink));
+    g.setColour(juce::Colour(current().surface));
+    g.drawRoundedRectangle(r.reduced(2.5f), radius - 2.f, 1.f);
+}
+
+void showKeyboardFocus(juce::Component& c)
+{
+    c.setHasFocusOutline(true);
+    c.setMouseClickGrabsKeyboardFocus(false);
+}
+
 namespace
 {
 // Drawable::replaceColour only matches a colour with its exact alpha; the icons also use ink at 5% / 50% (drag handle), so swap by RGB

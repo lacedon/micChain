@@ -47,6 +47,12 @@ public:
     void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour& background, bool highlighted, bool down) override;
     juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override;
 
+    // The keyboard focus ring around a control. Switched on per control with theme::showKeyboardFocus.
+    std::unique_ptr<juce::FocusOutline> createFocusOutlineForComponent(juce::Component&) override;
+
+    juce::AlertWindow* createAlertWindow(const juce::String& title, const juce::String& message, const juce::String& button1,
+                                         const juce::String& button2, const juce::String& button3, juce::MessageBoxIconType,
+                                         int numButtons, juce::Component* associated) override;
     int getAlertWindowButtonHeight() override;
     juce::Font getAlertWindowTitleFont() override;
     juce::Font getAlertWindowMessageFont() override;

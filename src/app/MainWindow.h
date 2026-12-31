@@ -113,6 +113,7 @@ public:
             muteToggle.setTooltip("Other apps receive silence. Choose a system-wide shortcut in Settings > Mute Shortcut.");
             muteToggle.onClick = [this] { if (header.onMutedChanged) header.onMutedChanged(muteToggle.getToggleState()); };
             showMuted(false);
+            micchain::theme::showKeyboardFocus(muteToggle);
             addAndMakeVisible(muteToggle);
             version.onClick = [this] { if (onUpdateClicked) onUpdateClicked(); };
             addAndMakeVisible(version); // added last: stays above every body screen
@@ -419,6 +420,7 @@ public:
             w->getTextEditor("text")->setTitle(message.fromLastOccurrenceOf("\n", false, false).trimCharactersAtEnd(":"));
             w->addButton(button, 1, juce::KeyPress(juce::KeyPress::returnKey));
             w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+            for (int i = 0; i < w->getNumButtons(); ++i) micchain::theme::showKeyboardFocus(*w->getButton(i));
             return w;
         }
         static void showTextDialog(const juce::String& title, const juce::String& message, const juce::String& initial,
