@@ -202,6 +202,7 @@ void Inspector::showOutput(const HeaderBar::Model& m)
     for (auto* c : std::initializer_list<juce::Component*> { &outLabel, &outPicker, &chLabel, &chPicker, &chHelp, &bufLabel, &bufPicker,
                                                              &bufHelp, &note, &bhButton, &bhHelp, &monLabel, &monPicker, &monHelp, &levelLabel, &monSlider })
         addAndMakeVisible(*c);
+    sendLookAndFeelChange(); // a theme change does not reach controls that clear() took out; the "?" icons and the level's field store colours
     setOutputModel(m);
     resized();
 }

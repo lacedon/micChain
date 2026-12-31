@@ -13,6 +13,15 @@ bool near(juce::Colour c, juce::uint32 argb, int tol = 2)
     return std::abs(c.getRed() - e.getRed()) <= tol && std::abs(c.getGreen() - e.getGreen()) <= tol && std::abs(c.getBlue() - e.getBlue()) <= tol;
 }
 
+int differentPixels(const juce::Image& a, const juce::Image& b)
+{
+    if (a.getBounds() != b.getBounds()) return -1;
+    int n = 0;
+    for (int y = 0; y < a.getHeight(); ++y)
+        for (int x = 0; x < a.getWidth(); ++x) n += a.getPixelAt(x, y) != b.getPixelAt(x, y);
+    return n;
+}
+
 // A window-less main content with the MicChain look and feel as the default, switchable between the two palettes.
 struct Scene
 {
@@ -146,6 +155,51 @@ TEST_CASE("themed UI: the Inspector's labels are drawn in the current ink after 
         INFO((p == &theme::dark() ? "dark" : "light"));
         CHECK(ink > 15);
     }
+}
+
+TEST_CASE("themed UI: the Output screen opened after a theme change looks like one built in the new theme (#132)", "[ui]")
+{
+    HeaderBar::Model m;
+    m.devices = { { "u1", "Maono Fairy", 1, 0 }, { "bh", "BlackHole 2ch", 2, 2 }, { "hp", "Headphones", 0, 2 } };
+    m.micUid = "u1"; m.sinkUid = "bh"; m.monitorUid = "hp"; m.monitorGainDb = -12.f; m.bufferSize = 128; // a Testing output: its level is shown
+    for (const bool toDark : { true, false })
+        for (const bool blackHole : { true, false })
+            for (const bool open : { false, true }) // during the change
+            {
+                CAPTURE(toDark, blackHole, open);
+                m.blackHoleInstalled = blackHole;
+                const auto& before = toDark ? theme::light() : theme::dark();
+                const auto& after = toDark ? theme::dark() : theme::light();
+                Scene s;
+                int fired = 0;
+                auto showOutput = [&]() -> MainWindow::Content&
+                {
+                    auto& c = s.build();
+                    c.header.onSinkChanged = c.header.onMonitorChanged = [&](juce::String) { ++fired; };
+                    c.header.onSinkChannelChanged = c.header.onBufferSizeChanged = [&](int) { ++fired; };
+                    c.header.onMonitorGainChanged = [&](float) { ++fired; };
+                    c.header.setModel(m);
+                    c.setModel(m);
+                    c.select(NodeCanvas::sinkEntryId);
+                    return c;
+                };
+                auto shot = [](juce::Component& c) { return c.createComponentSnapshot(c.getLocalBounds(), false, 1.f); };
+
+                s.use(before);
+                auto& c = showOutput();
+                const auto old = shot(c.inspector);
+                if (!open) c.select(NodeCanvas::sourceEntryId); // takes the Output controls out of the window
+                s.use(after);
+                if (!open) c.select(NodeCanvas::sinkEntryId);
+                CHECK(c.inspector.monitorLevel().getValue() == -12.0);
+                CHECK(c.inspector.monitorBox().getText() == "Headphones");
+                CHECK(c.inspector.bufferBox().getText() == "128");
+                const auto changed = shot(c.inspector);
+                const auto fresh = shot(showOutput().inspector);
+                CHECK(differentPixels(old, fresh) > 0);
+                CHECK(differentPixels(changed, fresh) == 0);
+                CHECK(fired == 0);
+            }
 }
 
 // Hidden: renders the main window in both themes for a visual check against the issue screenshot.
