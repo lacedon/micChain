@@ -19,7 +19,15 @@ static juce::AudioProcessorValueTreeState::ParameterLayout layout()
 }
 
 CompressorNode::CompressorNode() : NodeBase(layout()) {}
-void CompressorNode::prepareToPlay(double sr, int) { sampleRate = sr; grDb = rmsMeanSq = peakEnv = 0.f; }
+static float makeupGain(juce::AudioProcessorValueTreeState& a) { return juce::Decibels::decibelsToGain(a.getRawParameterValue("makeup")->load()); }
+void CompressorNode::prepareToPlay(double sr, int)
+{
+    sampleRate = sr;
+    grDb = rmsMeanSq = peakEnv = 0.f;
+    makeup.reset(sr, 0.02);
+    reset();
+}
+void CompressorNode::reset() { makeup.setCurrentAndTargetValue(makeupGain(apvts)); }
 float CompressorNode::staticCurveDb(float x, float t, float r, float w)
 {
     const float d = x - t, slope = 1.f / r - 1.f;
@@ -31,13 +39,13 @@ float CompressorNode::staticCurveDb(float x, float t, float r, float w)
 void CompressorNode::processNode(juce::AudioBuffer<float>& b)
 {
     auto p = [this](const char* id) { return apvts.getRawParameterValue(id)->load(); };
-    const float thr = p("threshold"), ratio = p("ratio"), knee = p("knee"), makeup = p("makeup");
+    const float thr = p("threshold"), ratio = p("ratio"), knee = p("knee");
     const bool rms = p("detector") > 0.5f;
     const float aCoef = std::exp(-1.f / (0.001f * p("attack") * (float) sampleRate));
     const float rCoef = std::exp(-1.f / (0.001f * p("release") * (float) sampleRate));
     const float peakDecay = std::exp(-1.f / (0.005f * (float) sampleRate));
     const float rmsCoef = std::exp(-1.f / (0.010f * (float) sampleRate));
-    const float makeupGain = juce::Decibels::decibelsToGain(makeup);
+    makeup.setTargetValue(makeupGain(apvts));
 
     auto* x = b.getWritePointer(0);
     for (int i = 0; i < b.getNumSamples(); ++i)
@@ -61,7 +69,7 @@ void CompressorNode::processNode(juce::AudioBuffer<float>& b)
         grDb = c * grDb + (1.f - c) * target;
         if (grDb < 1e-6f) grDb = 0.f;
 
-        x[i] *= juce::Decibels::decibelsToGain(-grDb) * makeupGain;
+        x[i] *= juce::Decibels::decibelsToGain(-grDb) * makeup.getNextValue();
     }
     gainReductionMeter.gainReduction.store(grDb);
 }

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <vector>
 #include "AllocHook.h"
+#include "ChainHarness.h"
 #include "engine/NodeRegistry.h"
 #include "nodes/CompressorNode.h"
 using namespace micchain;
@@ -261,6 +262,43 @@ TEST_CASE("compressor: makeup gain adds to output but not to GR meter")
     // below threshold: pure makeup
     o = r.feed(1000.f, lin(-40.f), 500.0);
     CHECK_THAT(lastGainDb(o, lin(-40.f)), WithinAbs(6.0, 0.5));
+}
+TEST_CASE("compressor: changing makeup makes no step")
+{
+    for (double gain : { 1.0, 6.0, 24.0 }) // up and down
+        for (int moves : { 1, 30 })
+        {
+            auto c = test::chainOf(std::make_unique<CompressorNode>());
+            c->prepare(test::kSr, test::kBlock);
+            INFO(gain << " dB in " << moves << " moves");
+            CHECK(test::worstStep(*c, [&](double t) { test::set(*c->node(0), "makeup", gain * t); }, moves) <= 1.3f);
+        }
+}
+TEST_CASE("compressor: makeup applies from the first sample after prepare and after a bypass")
+{
+    auto fresh = test::chainOf(std::make_unique<CompressorNode>()), used = test::chainOf(std::make_unique<CompressorNode>());
+    auto& n = *used->node(0);
+    test::set(n, "makeup", 24);
+    used->prepare(test::kSr, test::kBlock);
+    test::Tone before { *used };
+    before.run(4800);
+    test::set(n, "makeup", 6);
+    test::set(*fresh->node(0), "makeup", 6);
+    used->prepare(test::kSr, test::kBlock);
+    fresh->prepare(test::kSr, test::kBlock);
+    test::Tone a { *used }, b { *fresh };
+    a.run(4800); b.run(4800);
+    CHECK(a.out == b.out);
+
+    test::set(n, "makeup", 24);
+    a.run(4800);
+    n.setBypassed(true);
+    a.run(4800);
+    test::set(n, "makeup", 0);
+    n.setBypassed(false);
+    const auto from = a.out.size();
+    a.run(4800);
+    for (size_t i = from; i < a.out.size(); ++i) REQUIRE(std::abs(a.out[i]) <= std::abs(a.in[i])); // no trace of the 24 dB
 }
 TEST_CASE("compressor: parameters set via apvts are picked up by processBlock")
 {

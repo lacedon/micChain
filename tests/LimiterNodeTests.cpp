@@ -5,6 +5,7 @@
 #include <random>
 #include <vector>
 #include "AllocHook.h"
+#include "ChainHarness.h"
 #include "engine/NodeRegistry.h"
 #include "nodes/LimiterNode.h"
 using namespace micchain;
@@ -239,11 +240,39 @@ TEST_CASE("limiter: ceiling changes apply live via apvts")
 {
     Rig r;
     r.set("ceiling", -3.f);
+    r.n.prepareToPlay(kSr, kBlock); // the first ceiling applies at once
     CHECK(maxAbs(r.run(sine(1000.f, 2.f, 200.0))) <= lin(-3.f));
     r.set("ceiling", -12.f);
     auto o = r.run(sine(1000.f, 2.f, 200.0));
-    CHECK(maxAbs(o) <= lin(-12.f));
+    // It moves there in a straight line over 20 ms (960 samples), and no sample is above it on the way.
+    for (size_t i = 0; i < o.size(); ++i)
+        REQUIRE(std::abs(o[i]) <= std::max(lin(-12.f), lin(-3.f) + (lin(-12.f) - lin(-3.f)) * (float) (i + 1) / 960.f + 1e-5f));
+    CHECK(maxAbs(o, 960) <= lin(-12.f));
     CHECK(maxAbs(o, 4800) > 0.5f * lin(-12.f));
+}
+TEST_CASE("limiter: changing the ceiling makes no step")
+{
+    for (double lookahead : { 0.0, 3.0 })
+        for (int moves : { 1, 30 })
+        {
+            auto c = test::chainOf(std::make_unique<LimiterNode>());
+            test::set(*c->node(0), "lookahead", lookahead);
+            c->prepare(test::kSr, test::kBlock);
+            INFO("lookahead " << lookahead << ", " << moves << " moves");
+            CHECK(test::worstStep(*c, [&](double t) { test::set(*c->node(0), "ceiling", -24.0 * t); }, moves) <= 1.3f);
+        }
+}
+TEST_CASE("limiter: the ceiling applies from the first sample after prepare and reset")
+{
+    Rig r;
+    for (bool prepare : { true, false })
+    {
+        r.set("ceiling", 0.f);
+        r.run(sine(1000.f, 2.f, 200.0));
+        r.set("ceiling", -12.f);
+        if (prepare) r.n.prepareToPlay(kSr, kBlock); else r.n.reset();
+        CHECK(maxAbs(r.run(sine(1000.f, 2.f, 200.0))) <= lin(-12.f));
+    }
 }
 TEST_CASE("limiter: silence gives no NaN/denormals, GR returns to 0")
 {
