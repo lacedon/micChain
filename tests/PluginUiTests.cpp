@@ -1,6 +1,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <map>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include "ChainHarness.h"
 #include "engine/PlaceholderNode.h"
 #include "nodes/BuiltInNodes.h"
@@ -512,9 +516,8 @@ struct StepFake : Fake
     {
         if (views > 0) return nullptr;
         CHECK_FALSE(creating); // real plugins crash when createEditor() is entered again
-        creating = true;
+        const juce::ScopedValueSetter<bool> now(creating, true);
         run("create");
-        creating = false;
         name << "!";
         return new Editor(*this);
     }
@@ -639,15 +642,191 @@ TEST_CASE("Plugin editor: a window closed inside a loop is hidden at once", "[pl
     CHECK(ran);
 }
 
-TEST_CASE("Plugin editor: a createEditor() that throws leaves no window and opening again retries", "[plugin][ui][reentrant]")
+namespace
 {
-    StepRig f;
-    f.on("create", [] { throw std::runtime_error("plugin"); });
-    CHECK_THROWS(f.ed.open(f.a));
+// What a plugin may throw: a C++ exception or, from its own view, an NSException.
+void pluginThrows(bool objc)
+{
+    if (!objc) throw std::runtime_error("plugin");
+    using Raise = void (*)(Class, SEL, CFStringRef, CFStringRef);
+    reinterpret_cast<Raise>(objc_msgSend)(objc_lookUpClass("NSException"), sel_registerName("raise:format:"), CFSTR("plugin"), CFSTR("plugin"));
+}
+}
+
+TEST_CASE("Plugin editor: an editor that throws while it is opened leaves no window and opening again retries", "[plugin][ui][reentrant]")
+{
+    const juce::String step = GENERATE("create", "visible", "attach");
+    const int width = GENERATE(200, 20000); // the larger one goes into a viewport
+    const bool objc = GENERATE(false, true);
+    CAPTURE(step, width, objc);
+    StepRig f(width);
+    REQUIRE(f.ed.open(f.b));
+    f.on(step, [objc] { pluginThrows(objc); });
+    bool opened = true;
+    REQUIRE_NOTHROW(opened = f.ed.open(f.a));
+    CHECK(f.steps.empty()); // it was thrown
+    CHECK_FALSE(opened);
     CHECK_FALSE(f.ed.isOpen(f.a));
-    static_cast<StepFake*>(static_cast<PluginNode*>(f.c.liveNode(f.a))->plugin())->creating = false; // the fake's own flag
-    CHECK(f.ed.open(f.a));
+    CHECK(f.check(f.a, false) == 0); // the plugin does not keep the deleted editor as its active one
+    CHECK(f.check(f.b, false) == 1);
+    CHECK(f.alive == 1);
+    CHECK(f.ed.open(f.a)); // the same plugin instance
     CHECK(f.check(f.a, false) == 1);
+}
+
+TEST_CASE("Plugin editor: an editor that throws during a chain change does not stop the change", "[plugin][ui][reentrant]")
+{
+    struct Told : juce::ChangeListener
+    {
+        void changeListenerCallback(juce::ChangeBroadcaster*) override { ++n; }
+        int n = 0;
+    } told;
+    const juce::String step = GENERATE("create", "visible", "attach", "detach");
+    const int width = GENERATE(200, 20000);
+    const bool objc = GENERATE(false, true);
+    CAPTURE(step, width, objc);
+    StepRig f(width);
+    f.c.addChangeListener(&told);
+    REQUIRE(f.ed.open(f.a));
+    REQUIRE(f.ed.open(f.b));
+    f.on(step, [objc] { pluginThrows(objc); });
+    REQUIRE_NOTHROW(f.move());
+    CHECK(f.steps.empty()); // it was thrown
+    CHECK(told.n == 1);
+    CHECK_FALSE(f.c.isChanging());
+    CHECK(f.c.indexOf(f.gain) == 2);
+    f.rig.e.collectGarbage();
+    const bool open = step == "detach"; // only the old editor failed: the new one is fine
+    CHECK(f.ed.isOpen(f.a) == open);
+    CHECK(f.check(f.a, false) == (open ? 1 : 0));
+    CHECK(f.check(f.b, false) == 1);
+    CHECK(f.alive == (open ? 2 : 1));
+    f.rig.blocks(100);
+    CHECK_THAT(f.rig.out1.back(), Catch::Matchers::WithinAbs(1.0, 1e-3));
+    CHECK(f.ed.open(f.a)); // the same plugin instance
+    CHECK(f.check(f.a, false) == 1);
+    REQUIRE_NOTHROW(f.move());
+    CHECK(f.check(f.a, false) + f.check(f.b, false) == 2);
+    f.c.removeChangeListener(&told);
+}
+
+TEST_CASE("Plugin editor: an editor that throws every time is tried once per attempt", "[plugin][ui][reentrant]")
+{
+    const juce::String step = GENERATE("create", "visible", "attach", "detach");
+    CAPTURE(step);
+    StepRig f;
+    REQUIRE(f.ed.open(f.a));
+    REQUIRE(f.ed.open(f.b));
+    int thrown = 0;
+    std::function<void()> always = [&] { ++thrown; f.steps[step] = always; throw std::runtime_error("plugin"); };
+    f.steps[step] = always;
+    REQUIRE_NOTHROW(f.move());
+    CHECK(thrown == 1);
+    REQUIRE_NOTHROW(f.move());
+    const bool old = step == "detach"; // the window stays open and its next editor throws too
+    CHECK(thrown == (old ? 2 : 1));
+    REQUIRE_NOTHROW(f.ed.close(f.a));
+    CHECK(thrown == (old ? 3 : 1));
+    for (int i = 1; i < 3; ++i)
+    {
+        CHECK(f.ed.open(f.a) == old);
+        if (!old) CHECK(thrown == 1 + i);
+        f.ed.close(f.a);
+    }
+    f.rig.e.collectGarbage();
+    CHECK_FALSE(f.ed.isOpen(f.a));
+    CHECK(f.check(f.b, false) == 1);
+    CHECK(f.alive == 1);
+    if (old) f.ed.open(f.a); // closed by the manager's destructor
+}
+
+// The exception is that of the outer editor: a window that shows another one by then must stay.
+TEST_CASE("Plugin editor: an editor that throws after its loop closed or edited something", "[plugin][ui][reentrant]")
+{
+    const juce::String outer = GENERATE("open", "move", "close"), step = GENERATE("create", "visible", "attach", "detach"),
+                       action = GENERATE("move", "remove", "close", "reopen", "move and reopen", "reopen other");
+    const int width = GENERATE(200, 20000);
+    CAPTURE(outer, step, action, width);
+    StepRig f(width);
+    REQUIRE(f.ed.open(f.b));
+    if (outer != "open") REQUIRE(f.ed.open(f.a));
+    bool fired = false, inside = false;
+    f.on(step, [&] { fired = true; f.act(action); inside = f.ed.isOpen(f.a); throw std::runtime_error("plugin"); });
+    if (outer == "open") REQUIRE_NOTHROW(f.ed.open(f.a));
+    else if (outer == "move") REQUIRE_NOTHROW(f.move());
+    else REQUIRE_NOTHROW(f.ed.close(f.a));
+    f.steps.clear();
+    f.rig.e.collectGarbage();
+    CHECK_FALSE(f.c.isChanging());
+    if (fired && action != "reopen other") CHECK(f.ed.isOpen(f.a) == inside);
+    CHECK(f.ed.isOpen(f.b));
+    CHECK(f.alive == f.check(f.a, true) + f.check(f.b, false));
+    f.c.insert(0, "gate");
+    f.rig.e.collectGarbage();
+    CHECK(f.alive == f.check(f.a, true) + f.check(f.b, false));
+}
+
+TEST_CASE("Plugin editor: an exception while open() shows the window leaves no window", "[plugin][ui][reentrant]")
+{
+    struct Thrower : juce::ComponentListener // centreWithSize() moves the window before it is visible: nothing gets on the screen
+    {
+        void componentMovedOrResized(juce::Component& w, bool, bool) override { w.removeComponentListener(this); thrown = true; throw std::runtime_error("plugin"); }
+        bool thrown = false;
+    } thrower;
+    StepRig f(200, true);
+    f.on("attach", [&] { f.ed.window(f.a)->setAlpha(0.f); f.ed.window(f.a)->addComponentListener(&thrower); });
+    bool opened = true;
+    REQUIRE_NOTHROW(opened = f.ed.open(f.a));
+    CHECK(thrower.thrown);
+    CHECK_FALSE(opened);
+    CHECK_FALSE(f.ed.isOpen(f.a));
+    CHECK(f.check(f.a, false) == 0);
+    CHECK(f.alive == 0);
+}
+
+TEST_CASE("Content: a plugin editor that throws while a preset loads: chain, tiles and marked preset agree", "[plugin][ui][window]")
+{
+    Steps steps;
+    int alive = 0;
+    const bool objc = GENERATE(false, true);
+    ContentRig f;
+    const auto d = desc("Step", "Acme");
+    f.r.registerNode(typeOf(d), "Step", [&] { return std::make_unique<PluginNode>(std::make_unique<StepFake>(steps, alive, 200), d); });
+    auto& w = f.build();
+    f.c.insert(0, "gate");
+    w.prepareSave()("New");
+    const auto a = f.c.insert(0, typeOf(d));
+    w.prepareSave()("Old");
+    REQUIRE(w.current == "Old");
+    const auto agree = [&]
+    {
+        CHECK_FALSE(f.c.isChanging());
+        f.rig.e.collectGarbage();
+        REQUIRE(w.canvas.numNodeTiles() == f.c.size());
+        for (int i = 0; i < f.c.size(); ++i)
+        {
+            CHECK(w.canvas.tileForEntry(f.c.entryId(i)) == w.canvas.nodeTile(i));
+            w.canvas.nodeTile(i)->updateMeters(); // reads its node
+        }
+    };
+    REQUIRE(w.editors.open(a));
+    steps["detach"] = [objc] { pluginThrows(objc); };
+    juce::String problem;
+    REQUIRE_NOTHROW(problem = w.loadPreset("New"));
+    CHECK(steps.empty()); // it was thrown
+    CHECK(problem.isEmpty());
+    CHECK(w.current == "New");
+    CHECK(f.c.size() == 1);
+    CHECK(w.editors.numOpen() == 0);
+    CHECK(alive == 0);
+    agree();
+
+    steps["create"] = [objc] { pluginThrows(objc); };
+    REQUIRE_NOTHROW(w.appendNode(typeOf(d))); // selects the new node, which opens its window
+    CHECK(steps.empty());
+    CHECK(f.c.size() == 2);
+    CHECK(w.editors.numOpen() == 0);
+    agree();
 }
 
 TEST_CASE("Plugin editor: chain edited and window closed in loops while open() shows the window", "[plugin][ui][reentrant]")
