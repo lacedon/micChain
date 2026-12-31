@@ -364,25 +364,96 @@ TEST_CASE("keyboard focus: the buttons of dialogs have a ring (#124)", "[ui][foc
 
 namespace
 {
+// An off-screen window that follows the focus calls of JUCE's macOS peer, for tests that change windows: one window of the app is
+// the key window, and JUCE's focus moves with it. At most one test uses it at a time.
+struct MacPeer : OffscreenPeer
+{
+    using OffscreenPeer::OffscreenPeer;
+    ~MacPeer() override { for (auto* p : { &key, &active, &front }) if (*p == this) *p = nullptr; }
+    static inline MacPeer *key = nullptr, *active = nullptr, *front = nullptr; // active: JUCE's currentlyFocusedPeer
+    static inline bool appActive = true;
+    // How the window comes back from the Dock. In both cases it is the key window before JUCE sees that it is not minimised.
+    static inline bool animates = false;
+    bool minimised = false;
+
+    bool isFocused() const override { return appActive && key == this; }
+    bool isMinimised() const override { return minimised; }
+    void grabFocus() override
+    {
+        if (!getComponent().isVisible()) return;
+        key = this;
+        if (active == this) return;
+        if (active != nullptr) active->handleFocusLoss();
+        active = this;
+        handleFocusGain();
+    }
+    void resign() { if (active == this) { active = nullptr; handleFocusLoss(); } }
+    void toFront(bool makeActive) override
+    {
+        if (!getComponent().isVisible()) return;
+        front = this;
+        if (makeActive) grabFocus();
+        handleBroughtToFront();
+    }
+    void setVisible(bool v) override { if (!v) { resign(); if (key == this) key = nullptr; } }
+    void setMinimised(bool m) override
+    {
+        if (m) { minimised = true; resign(); key = nullptr; handleMovedOrResized(); return; }
+        grabFocus();
+        if (!animates) minimised = false;
+    }
+    void didDeminiaturize() { minimised = false; handleMovedOrResized(); }
+    static void leaveApp() { appActive = false; if (active != nullptr) active->resign(); }
+    // The key window first, then JUCE's appFocusChanged(), which sets the focus once more.
+    static void activateApp()
+    {
+        appActive = true;
+        if (key != nullptr) key->grabFocus();
+        if (active == nullptr) return;
+        active->handleFocusGain();
+        juce::ModalComponentManager::getInstance()->bringModalComponentsToFront();
+    }
+};
+// Another window of MicChain with one text field: a plugin's window, or a dialog if it is modal.
+struct MacWindow : juce::Component
+{
+    explicit MacWindow(bool modal)
+    {
+        setAccessible(false);
+        setSize(200, 40);
+        field.setSize(100, 20);
+        addAndMakeVisible(field);
+        setVisible(true);
+        addToDesktop(0);
+        if (modal) enterModalState(false);
+        field.grabKeyboardFocus();
+        REQUIRE(field.hasKeyboardFocus(false));
+    }
+    ~MacWindow() override { exitModalState(0); removeFromDesktop(); }
+    juce::ComponentPeer* createNewPeer(int flags, void*) override { return new MacPeer(*this, flags); }
+    juce::TextEditor field;
+};
 // The real main window as it is right after opening, off-screen: the window itself has the focus. Add chain entries and plugins first.
 struct OffscreenWindow
 {
     struct Window : MainWindow
     {
         using MainWindow::MainWindow;
-        juce::ComponentPeer* createNewPeer(int flags, void*) override { return new OffscreenPeer(*this, flags); }
+        bool likeMac = false;
+        juce::ComponentPeer* createNewPeer(int flags, void*) override { return likeMac ? new MacPeer(*this, flags) : new OffscreenPeer(*this, flags); }
     };
     MicChainLookAndFeel look;
     ContentRig& f;
     std::unique_ptr<Window> window;
 
-    explicit OffscreenWindow(ContentRig& rig, int height = 720) : f(rig)
+    explicit OffscreenWindow(ContentRig& rig, int height = 720, bool likeMac = false) : f(rig)
     {
         juce::LookAndFeel::setDefaultLookAndFeel(&look);
         window = std::make_unique<Window>(f.c, f.r, f.store, f.known, f.scanner, f.dir.getChildFile("plugins.xml"), false);
         sealOff(window->body());
         window->removeFromDesktop(); // the base class constructor made a hidden native window
         window->setAccessible(false);
+        window->likeMac = likeMac;
         window->addToDesktop();
         window->setSize(826, height);
         window->setVisible(true);
@@ -1287,4 +1358,168 @@ TEST_CASE("main window: a focused plugin row that is in view stays in view when 
     f.known.clear();
     scan();
     CHECK(w.addPanel.itemButton("+ Plug 5") == nullptr);
+}
+
+TEST_CASE("main window: Open gives the focus and its ring back to the last control (#147)", "[ui][focus]")
+{
+    ContentRig f;
+    f.c.insert(0, "gain");
+    MacPeer::appActive = true;
+    OffscreenWindow x(f, 720, true);
+    auto& peer = static_cast<MacPeer&>(x.peer());
+    auto& tile = *x.body().canvas.nodeTile(0);
+    const auto tabToRemove = [&]
+    {
+        for (int i = 0; i < 40 && focused() != &tile.removeButton(); ++i) x.tab();
+        REQUIRE(focused() == &tile.removeButton());
+        REQUIRE(tile.hasKeyboardRing());
+    };
+    const auto keptIt = [&]
+    {
+        CHECK(focused() == &tile.removeButton());
+        CHECK(tile.hasKeyboardRing());
+        CHECK(MacPeer::front == &peer);
+        x.tab();
+        CHECK(focused() != &tile.removeButton());
+        CHECK_FALSE(focused() == &x.body().canvas.sourceTile()->editButton()); // goes on from there
+    };
+    SECTION("in front")
+    {
+        tabToRemove();
+        x.window->bringToFront();
+        keptIt();
+    }
+    SECTION("behind another app")
+    {
+        tabToRemove();
+        MacPeer::leaveApp();
+        REQUIRE(focused() == nullptr);
+        SECTION("macOS activates MicChain before") { MacPeer::appActive = true; x.window->bringToFront(); }
+        SECTION("macOS activates MicChain a little later") { x.window->bringToFront(); }
+        MacPeer::activateApp();
+        keptIt();
+    }
+    SECTION("behind a plugin's window")
+    {
+        tabToRemove();
+        MacWindow plugin(false);
+        plugin.toFront(true);
+        REQUIRE(MacPeer::front != &peer);
+        x.window->bringToFront();
+        keptIt();
+    }
+    SECTION("minimised")
+    {
+        tabToRemove();
+        MacPeer::animates = GENERATE(false, true);
+        x.window->setMinimised(true);
+        REQUIRE(focused() == nullptr);
+        SECTION("Open") { x.window->bringToFront(); }
+        SECTION("the Dock icon") { x.window->setMinimised(false); }
+        peer.didDeminiaturize();
+        peer.toFront(false);
+        keptIt();
+    }
+    SECTION("no control had the focus")
+    {
+        const bool minimised = GENERATE(false, true);
+        MacPeer::animates = GENERATE(false, true);
+        if (minimised) x.window->setMinimised(true);
+        x.window->bringToFront();
+        if (minimised) peer.didDeminiaturize();
+        CHECK(focused() == x.window.get());
+        x.tab();
+        CHECK(focused() == &x.body().canvas.sourceTile()->editButton());
+    }
+    SECTION("closed: starts at the top")
+    {
+        tabToRemove();
+        MacPeer::leaveApp(); // JUCE remembers the control
+        MacPeer::activateApp();
+        x.window->hideWindow();
+        CHECK_FALSE(x.window->isVisible());
+        x.body().focusLater = &tile; // its plugin was loaded while the window was closed
+        x.window->bringToFront();
+        CHECK(focused() == x.window.get());
+        MacPeer::activateApp(); // JUCE sets the focus once more
+        CHECK(focused() == x.window.get());
+        CHECK_FALSE(tile.hasKeyboardRing());
+        CHECK(MacPeer::front == &peer);
+        x.tab();
+        CHECK(focused() == &x.body().canvas.sourceTile()->editButton());
+    }
+}
+
+TEST_CASE("main window: Open leaves the focus in an open dialog (#147)", "[ui][focus]")
+{
+    ContentRig f;
+    f.c.insert(0, "gain");
+    MacPeer::appActive = true;
+    OffscreenWindow x(f, 720, true);
+    x.tab();
+    auto* const before = focused();
+    enum class Main { open, minimised, closed };
+    const auto state = GENERATE(Main::open, Main::minimised, Main::closed);
+    const bool otherApp = GENERATE(false, true);
+    MacPeer::animates = GENERATE(false, true);
+    CAPTURE(int(state), otherApp, MacPeer::animates);
+    if (state == Main::minimised) x.window->setMinimised(true);
+    if (state == Main::closed) x.window->hideWindow();
+    auto dialog = std::make_unique<MacWindow>(true);
+    if (otherApp) MacPeer::leaveApp();
+    x.window->bringToFront();
+    if (state == Main::minimised) static_cast<MacPeer&>(x.peer()).didDeminiaturize();
+    if (otherApp) MacPeer::activateApp();
+    CHECK(focused() == &dialog->field);
+    CHECK(MacPeer::front == dialog->getPeer());
+    CHECK(x.window->isShowing());
+    dialog.reset();
+    x.window->bringToFront(); // or a click on it
+    CHECK(focused() == (state == Main::closed ? x.window.get() : before));
+}
+
+TEST_CASE("main window: Open leaves the focus in an open file chooser (#147)", "[ui][focus]")
+{
+    ContentRig f;
+    MacPeer::appActive = true;
+    OffscreenWindow x(f, 720, true);
+    struct StandIn : juce::Component // JUCE's modal component for the macOS panel
+    {
+        juce::ComponentPeer* createNewPeer(int flags, void*) override { return new MacPeer(*this, flags); }
+    } chooser;
+    chooser.setAccessible(false);
+    chooser.setVisible(true);
+    chooser.addToDesktop(0);
+    chooser.enterModalState(false);
+    static_cast<MacPeer&>(x.peer()).resign();
+    MacPeer::key = nullptr; // the panel has the focus
+    x.window->bringToFront();
+    CHECK(MacPeer::key == nullptr);
+    CHECK(focused() == nullptr);
+    chooser.exitModalState(0);
+}
+
+TEST_CASE("main window: Open gives the focus to a node that was added while another app was in front, once (#147)", "[ui][focus]")
+{
+    ContentRig f;
+    MacPeer::appActive = true;
+    f.r.registerNode("slow", "Slow", [] { MacPeer::leaveApp(); return std::make_unique<PlaceholderNode>("slow"); });
+    OffscreenWindow x(f, 720, true);
+    auto& w = x.body();
+    w.select(NodeCanvas::addChainEntryId);
+    auto* button = w.addPanel.itemButton("+ Slow");
+    for (int i = 0; i < 40 && focused() != button; ++i) x.tab();
+    REQUIRE(focused() == button);
+    pressReturn(x.peer());
+    auto* tile = w.canvas.nodeTile(0);
+    REQUIRE(tile != nullptr);
+    REQUIRE(focused() == nullptr);
+    SECTION("macOS activates MicChain before") { MacPeer::appActive = true; x.window->bringToFront(); }
+    SECTION("macOS activates MicChain a little later") { x.window->bringToFront(); }
+    SECTION("the Dock icon, without Open") {}
+    MacPeer::activateApp();
+    CHECK(focused() == &tile->editButton());
+    CHECK(tile->hasKeyboardRing());
+    x.window->grabKeyboardFocus(); // only once
+    CHECK(focused() == x.window.get());
 }

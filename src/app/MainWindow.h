@@ -46,9 +46,14 @@ public:
     {
         DocumentWindow::focusOfChildComponentChanged(cause);
         if (!hasKeyboardFocus(true)) return;
-        if (auto* tile = std::exchange(content.focusLater, {}).getComponent(); tile != nullptr && tile->isSelected()) content.canvas.focusTile(*tile);
+        if (auto* tile = std::exchange(content.focusLater, {}).getComponent(); tile != nullptr && tile->isSelected())
+        {
+            content.canvas.focusTile(*tile);
+            // JUCE may set the focus once more when the app becomes active, to the control it remembers: make that the tile
+            if (auto* peer = getPeer()) { peer->handleFocusLoss(); peer->handleFocusGain(); }
+        }
     }
-    void closeButtonPressed() override { setVisible(false); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
+    void closeButtonPressed() override { hideWindow(); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
     void showWindow()
     {
         juce::Process::setDockIconVisible(true);
@@ -57,10 +62,42 @@ public:
         {
             if (safe == nullptr) return;
             juce::Process::makeForegroundProcess();
-            safe->setVisible(true);
-            safe->toFront(true);
-            safe->grabKeyboardFocus();
+            safe->bringToFront();
         });
+    }
+    // The window calls of showWindow() and closeButtonPressed(), which tests must not call: they change the Dock icon.
+    // A closed window opens with the focus on itself; an open one gives it back to the last control. An open dialog keeps it.
+    void bringToFront()
+    {
+        const bool wasOpen = isVisible();
+        setVisible(true);
+        setMinimised(false);
+        if (isCurrentlyBlockedByAnotherModalComponent())
+        {
+            toFront(false);
+            bringDialogToFront();
+            return;
+        }
+        if (wasOpen) takeFocusBack();
+        toFront(true);
+        if (!wasOpen) grabKeyboardFocus();
+    }
+    void hideWindow()
+    {
+        if (hasKeyboardFocus(true))
+        {
+            grabKeyboardFocus();
+            getPeer()->handleFocusLoss(); // or JUCE focuses the last control when the window is opened again
+        }
+        setVisible(false);
+    }
+    // macOS can make the window active while it is still minimised. JUCE then focuses nothing, and right after this call the window
+    // itself (visibilityChanged()), also when a dialog is open.
+    void minimisationStateChanged(bool minimised) override { if (!minimised) takeFocusBack(); }
+    void visibilityChanged() override
+    {
+        DocumentWindow::visibilityChanged();
+        if (isShowing()) bringDialogToFront();
     }
 
     // Body screens (REDESIGN_PLAN §4). Exactly one is shown; it follows the sidebar selection (NodeCanvas::selectedEntry()).
@@ -573,5 +610,17 @@ public:
     Content& body() { return content; } // for the command line, see Cli.h
 
 private:
+    void takeFocusBack()
+    {
+        if (!isShowing() || hasKeyboardFocus(true) || isCurrentlyBlockedByAnotherModalComponent()) return;
+        getPeer()->grabFocus();
+        if (!hasKeyboardFocus(true)) getPeer()->handleFocusGain(); // JUCE's peer was active already
+    }
+    void bringDialogToFront()
+    {
+        // A file chooser is a macOS panel. JUCE's modal component for it is an empty window, which must not take the focus.
+        if (isCurrentlyBlockedByAnotherModalComponent())
+            juce::ModalComponentManager::getInstance()->bringModalComponentsToFront(!getCurrentlyModalComponent()->getBounds().isEmpty());
+    }
     Content content;
 };
