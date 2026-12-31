@@ -1,4 +1,4 @@
-// The ring of a control that has the keyboard focus (#124) Tab in the main window (#126) and Space (#133), with real focus, Tab and clicks in an off-screen window.
+// The ring of a control that has the keyboard focus (#124), Tab in the main window (#126) and Space (#133), with real focus, Tab and clicks in an off-screen window.
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "ContentFixture.h"
