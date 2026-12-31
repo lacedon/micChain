@@ -591,6 +591,20 @@ struct Holding : Fake
         held = next;
     }
 };
+// Twice the input, `delay` samples late.
+struct Late : Holding
+{
+    explicit Late(int delay) : line((size_t) delay) {}
+    void prepareToPlay(double sr, int n) override { std::fill(line.begin(), line.end(), 0.f); at = 0; Holding::prepareToPlay(sr, n); setLatencySamples((int) line.size()); }
+    void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer& m) override
+    {
+        Fake::processBlock(b, m);
+        if (line.empty()) return;
+        for (int i = 0; i < b.getNumSamples(); ++i) { std::swap(b.getWritePointer(0)[i], line[at]); at = (at + 1) % line.size(); }
+    }
+    std::vector<float> line;
+    size_t at = 0;
+};
 }
 
 TEST_CASE("PluginNode: enabling a bypassed plugin plays nothing it heard before", "[plugin][node]")
@@ -611,20 +625,6 @@ TEST_CASE("PluginNode: enabling a bypassed plugin plays nothing it heard before"
 
 TEST_CASE("PluginNode: enabling after a bypass makes no step", "[plugin][node]")
 {
-    // Twice the input, `delay` samples late.
-    struct Late : Holding
-    {
-        explicit Late(int delay) : line((size_t) delay) {}
-        void prepareToPlay(double sr, int n) override { std::fill(line.begin(), line.end(), 0.f); at = 0; Holding::prepareToPlay(sr, n); setLatencySamples((int) line.size()); }
-        void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer& m) override
-        {
-            Fake::processBlock(b, m);
-            if (line.empty()) return;
-            for (int i = 0; i < b.getNumSamples(); ++i) { std::swap(b.getWritePointer(0)[i], line[at]); at = (at + 1) % line.size(); }
-        }
-        std::vector<float> line;
-        size_t at = 0;
-    };
     for (int latency : { 0, 337 })
         for (bool audioDuringRestart : { false, true })
         {
@@ -649,6 +649,28 @@ TEST_CASE("PluginNode: enabling after a bypass makes no step", "[plugin][node]")
             CHECK(p.prepares == 21);
             CHECK(steepest(t.out, from) <= 1.3f * steady);
         }
+}
+
+TEST_CASE("PluginNode: a plugin that is still heard is not restarted when it is enabled again", "[plugin][node]")
+{
+    auto owned = std::make_unique<Late>(337); auto& p = *owned;
+    auto c = chainOf(std::make_unique<PluginNode>(std::move(owned), fakeDesc()));
+    auto& n = *c->node(0);
+    c->prepare(kSr, kBlock);
+    Tone t { *c };
+    t.run(4800);
+    const float steady = steepest(t.out, 2400);
+    for (int gap : { 0, 1, 64, 200 }) // samples; the crossfade takes 240
+    {
+        n.setBypassed(true); t.run(gap);
+        n.setBypassed(false); t.run(4801);
+        INFO("off for " << gap << " samples");
+        CHECK(p.prepares == 1);
+        CHECK(steepest(t.out, 4800) <= 1.05f * steady);
+    }
+    n.setBypassed(true); t.run(256 + kBlock); // one block without it
+    n.setBypassed(false);
+    CHECK(p.prepares == 2);
 }
 
 TEST_CASE("PluginNode: a plugin restarts when it is enabled after a bypass, and only then", "[plugin][node]")
@@ -726,6 +748,7 @@ TEST_CASE("ChainController: a plugin removed while it restarts stays alive until
     ChainController c(rig.e, r);
     const auto id = c.insert(0, type);
     c.setBypassed(id, true);
+    rig.blocks(10); // the crossfade ends: from now on the plugin misses audio
     p->destroyed = &destroyed;
     p->onPrepare = [&] { c.remove(id); rig.e.collectGarbage(); during = destroyed; };
     CHECK(c.setBypassed(id, false));

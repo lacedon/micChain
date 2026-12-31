@@ -118,8 +118,9 @@ void PluginNode::releaseResources() { instance->releaseResources(); prepared = f
 
 void PluginNode::setBypassed(bool b)
 {
-    // Nothing can restart: leave the lock alone, or the audio thread could skip the plugin for a block.
-    if (b || !isBypassed()) { NodeBase::setBypassed(b); return; }
+    // Nothing can restart: leave the lock alone, or the audio thread could skip the plugin for a block. The same if it is
+    // still heard after a bypass: it holds nothing old, and a restart would cut it off in the middle of the crossfade.
+    if (b || !isBypassed() || !missedAudio()) { NodeBase::setBypassed(b); return; }
     // Not taken: the audio thread is still in the last block before the bypass, or this is a nested call during a restart,
     // so there is nothing old to forget. Waiting here would freeze the app if the plugin hangs.
     const juce::SpinLock::ScopedTryLockType lock(inUse);

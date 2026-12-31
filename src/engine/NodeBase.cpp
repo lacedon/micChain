@@ -33,7 +33,7 @@ void NodeBase::processBlock(juce::AudioBuffer<float>& buf, juce::MidiBuffer&)
     }
     else
     {
-        if (std::exchange(stale, false)) { reset(); warmUp = 0; }
+        if (stale.exchange(false)) { reset(); warmUp = 0; }
         const bool fading = !on || faded < fadeLength;
         if (fading) std::copy(x, x + n, dry.begin());
         passedThrough = false;

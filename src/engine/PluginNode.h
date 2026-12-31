@@ -28,8 +28,8 @@ public:
     // Forwards to the plugin and calls setLatencySamples(plugin->getLatencySamples()) so Chain::totalLatencySamples() sees it.
     void prepareToPlay(double sr, int maxBlock) override;
     void releaseResources() override;
-    // Enabling restarts a plugin that was bypassed: it still holds the sound it heard last. Runs plugin code, so the caller
-    // needs an Engine::GarbageHold.
+    // Enabling restarts a plugin that missed audio while it was bypassed: it still holds the sound it heard last. Runs
+    // plugin code, so the caller needs an Engine::GarbageHold.
     void setBypassed(bool) override;
     // No reset() override on purpose: it runs on the audio thread, and JUCE's VST3 host takes a lock in reset().
     void setLoadGuard(PluginLoadGuard* g) { guard = g; } // told while the plugin's own load code runs

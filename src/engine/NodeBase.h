@@ -55,13 +55,15 @@ public:
 protected:
     virtual void processNode(juce::AudioBuffer<float>&) = 0;
     bool passedThrough = false; // set by processNode() when it cannot work yet and left the input as it is
+    // Message thread. False: a node that was just switched off still runs for the crossfade. Always true without prepare().
+    bool missedAudio() const noexcept { return stale.load() || fadeLength == 0; }
 
 private:
     void crossfade(float* x, int n, bool on) noexcept;
 
     std::atomic<bool> bypassed { false };
+    std::atomic<bool> stale { false }; // the node missed audio while bypassed
     // Audio thread only, or prepare().
-    bool stale = false;               // the node missed audio while bypassed
     std::vector<float> dry;           // the block's input, during the crossfade
     int fadeLength = 0, faded = 0;    // samples; faded: 0 = only the input is heard, fadeLength = only the node
     int warmUp = 0;                   // samples since the node started, up to its latency

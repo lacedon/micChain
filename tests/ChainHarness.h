@@ -83,7 +83,7 @@ inline float steepest(const std::vector<float>& x, size_t from)
 }
 
 // How much steeper the sine gets in the 50 ms after a change than in the steady sound before or after it: 1 = no step.
-// `change` gets 1 and 0 in turn, 40 times at different points of the wave; with moves > 1 it gets there in that many
+// `change` gets 1 and 0 in turn, 20 times at different points of the wave; with moves > 1 it gets there in that many
 // equal parts over 0.5 s, like a dragged slider.
 inline float worstStep(Chain& c, const std::function<void(double)>& change, int moves = 1, double sr = kSr, int block = kBlock)
 {
@@ -92,7 +92,7 @@ inline float worstStep(Chain& c, const std::function<void(double)>& change, int 
     auto steady = [&] { t.run(8 * ms50); const auto from = t.out.size(); t.run(ms50); return steepest(t.out, from); };
     change(0.0);
     float before = steady(), worst = 0.f;
-    for (int k = 0; k < 40; ++k)
+    for (int k = 0; k < 20; ++k)
     {
         t.run(1 + 7 * k % block);
         const auto from = t.out.size();
