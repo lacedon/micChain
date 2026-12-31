@@ -487,6 +487,8 @@ public:
             };
             std::unique_ptr<juce::AlertWindow> w = std::make_unique<TextDialog>(title, message, juce::MessageBoxIconType::NoIcon);
             w->addTextEditor("text", initial);
+            // the undo history stores the colour too
+            w->getTextEditor("text")->onTextChange = [f = w->getTextEditor("text")] { f->applyColourToAllText(f->findColour(juce::TextEditor::textColourId), false); };
             // for VoiceOver: the message's last line is what the field is for
             w->getTextEditor("text")->setTitle(message.fromLastOccurrenceOf("\n", false, false).trimCharactersAtEnd(":"));
             w->addButton(button, 1, juce::KeyPress(juce::KeyPress::returnKey));

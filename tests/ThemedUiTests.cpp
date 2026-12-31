@@ -247,6 +247,7 @@ TEST_CASE("themed UI: a theme change keeps the typed text, selection, cursor and
         dialog->setTopLeftPosition(0, 0);
         dialog->setVisible(true);
         KeyboardFocusHost host(parent);
+        KeyboardFocusHost::settle(); // the field reports its first text asynchronously
         auto& field = *dialog->getTextEditor("text");
         auto type = [&](char c) { return host.peer().press(juce::KeyPress(c, {}, (juce::juce_wchar) c)); };
         field.grabKeyboardFocus();
@@ -262,6 +263,7 @@ TEST_CASE("themed UI: a theme change keeps the typed text, selection, cursor and
         REQUIRE(type('x')); // goes to the cursor
         CHECK(field.getText() == "Voxices");
 
+        field.moveCaretToEndOfLine(false); // starts a new undo step
         field.setHighlightedRegion({ 1, 4 });
         s.use(toDark ? theme::light() : theme::dark());
         host.sendLookAndFeelChange();
@@ -269,6 +271,29 @@ TEST_CASE("themed UI: a theme change keeps the typed text, selection, cursor and
         CHECK(field.getHighlightedRegion() == juce::Range<int>(1, 4));
         REQUIRE(type('y')); // replaces the selection
         CHECK(field.getText() == "Vyces");
+
+        // The undo history stores the old colours. Checked by giving the text the current colour: it has it already.
+        s.use(toDark ? theme::dark() : theme::light());
+        host.sendLookAndFeelChange();
+        auto undoOrRedo = [&](juce::ModifierKeys mods, const juce::String& expected)
+        {
+            CAPTURE(expected);
+            REQUIRE(host.peer().press('z', mods));
+            CHECK(field.getText() == expected);
+            const auto selection = field.getHighlightedRegion();
+            const auto cursor = field.getCaretPosition();
+            KeyboardFocusHost::settle(); // the field reports a change asynchronously
+            CHECK(field.getText() == expected);
+            CHECK(field.getHighlightedRegion() == selection);
+            CHECK(field.getCaretPosition() == cursor);
+            field.setHighlightedRegion({});
+            const auto shown = field.createComponentSnapshot(field.getLocalBounds(), false, 1.f);
+            field.applyColourToAllText(field.findColour(juce::TextEditor::textColourId), false);
+            CHECK(differentPixels(shown, field.createComponentSnapshot(field.getLocalBounds(), false, 1.f)) == 0);
+        };
+        const juce::ModifierKeys command(juce::ModifierKeys::commandModifier);
+        undoOrRedo(command, "Voxices");
+        undoOrRedo(command.withFlags(juce::ModifierKeys::shiftModifier), "Vyces");
         parent.removeChildComponent(dialog.get());
         KeyboardFocusHost::settle();
     }
