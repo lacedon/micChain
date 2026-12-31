@@ -63,7 +63,7 @@ public:
     ~Engine() override; // device must be stopped; frees every chain
 
     long long callbackCount() const { return count.load(); }
-    // Last-block levels, read from any thread (UI). input = mic block before the chain; output = final block sent to the
+    // Last-block levels, read from any thread (UI). input = mic block before the chain, invalid samples as 0; output = final block sent to the
     // sink (after chain + raw-compare mix, before monitor gain). audioDeviceStopped() resets both, and the node meters of
     // the chain in use, to 0.
     const Meter& inputMeter() const { return inMeter; }
@@ -106,7 +106,7 @@ private:
     int waited = 0;             // audio thread: samples `current` has run before its crossfade; negative = there is no old sound, so no wait
     double sr = 48000.0;
     int maxBlock = 512;
-    std::vector<float> work, oldWork; // preallocated in prepare()
+    std::vector<float> mic, work, oldWork; // preallocated in prepare()
 
     bool retire(Chain* c) noexcept;   // audio thread, lock-free; false if graveyard full
     void endFade() noexcept;          // audio thread, or prepare(): the outgoing chain is done
