@@ -71,7 +71,7 @@ Every node is a `juce::AudioProcessor`, so built-in nodes and hosted plugins are
 |------|-----------|-------|
 | Gain | gain dB (−24…+24), phase invert | smoothed |
 | Noise gate | threshold, range (dB of attenuation), attack, hold, release, hysteresis | detector uses a sidechain HPF (~80 Hz) so rumble doesn't open it; GR meter |
-| EQ | 6 bands: type, freq, gain, Q, on/off | TPT SVF or RBJ biquads, coefficients recalculated when a parameter changes; UI computes the curve from the same coefficient code |
+| EQ | 6 bands: type, freq, gain, Q, on/off | TPT SVF or RBJ biquads, coefficients recalculated when a parameter changes, with a 20 ms crossfade to the new filter; UI computes the curve from the same coefficient code |
 | Compressor | threshold, ratio, knee, attack, release, makeup, peak/RMS | feed-forward, log-domain gain computer; GR meter |
 | Limiter | ceiling, release, lookahead 0–3 ms (default 0) | output is guaranteed ≤ ceiling thanks to a final soft clip; a changed ceiling is reached over 20 ms; reports latency when lookahead > 0 |
 | De-esser | frequency 4–10 kHz, threshold, range (most the band is cut) | one band-pass (Q 2) is both detector and cut, 4:1, zero latency; only if "s" sounds are harsh; GR meter |

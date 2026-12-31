@@ -36,11 +36,10 @@ EqNode::EqNode() : NodeBase(layout())
 void EqNode::prepareToPlay(double sr, int)
 {
     sampleRate = sr;
+    fadeLength = juce::roundToInt(0.02 * sr);
     reset();
-    for (auto& a : applied) a.freq = -1.0; // force recompute on next block
-    for (auto& c : coeffs) c = {};
 }
-void EqNode::reset() { state = {}; }
+void EqNode::reset() { bands = {}; }
 std::array<EqNode::BandSpec, EqNode::kNumBands> EqNode::defaultSpecs()
 {
     return { { { BandType::LowCut, 80, 0, 0.707, false }, { BandType::LowShelf, 120, 0, 0.707, true },
@@ -88,6 +87,14 @@ double EqNode::magnitudeDb(const std::array<BandSpec, kNumBands>& specs, double 
     return db;
 }
 
+double EqNode::Filter::process(double in) noexcept
+{
+    const double out = c.b0 * in + s1;
+    s1 = c.b1 * in - c.a1 * out + s2;
+    s2 = c.b2 * in - c.a2 * out;
+    return out;
+}
+
 void EqNode::processNode(juce::AudioBuffer<float>& b)
 {
     juce::ScopedNoDenormals noDenormals;
@@ -102,24 +109,25 @@ void EqNode::processNode(juce::AudioBuffer<float>& b)
         spec.freq = p[1]->load();
         spec.gainDb = p[2] != nullptr ? p[2]->load() : 0.0;
         spec.q = p[3]->load();
-        auto& a = applied[(size_t) i];
-        if (spec.on != a.on || spec.freq != a.freq || spec.gainDb != a.gainDb || spec.q != a.q)
+        auto& band = bands[(size_t) i];
+        const auto& a = band.applied;
+        if (band.fadeLeft == 0 && (spec.on != a.on || spec.freq != a.freq || spec.gainDb != a.gainDb || spec.q != a.q))
         {
-            a = spec;
-            coeffs[(size_t) i] = makeCoeffs(spec, sampleRate);
+            if (a.freq > 0) { band.old = band.now; band.fadeLeft = fadeLength; }
+            band.now = { makeCoeffs(spec, sampleRate) };
+            band.applied = spec;
         }
-        if (!spec.on) { state[(size_t) i] = {}; continue; }
+        if (!a.on && band.fadeLeft == 0) continue;
 
-        const auto c = coeffs[(size_t) i];
-        double s1 = state[(size_t) i][0], s2 = state[(size_t) i][1];
-        for (int k = 0; k < n; ++k) // transposed direct form II
+        auto filter = band.now;
+        int k = 0;
+        for (; k < n && band.fadeLeft > 0; ++k, --band.fadeLeft)
         {
-            const double in = x[k], out = c.b0 * in + s1;
-            s1 = c.b1 * in - c.a1 * out + s2;
-            s2 = c.b2 * in - c.a2 * out;
-            x[k] = (float) out;
+            const double in = x[k], out = filter.process(in);
+            x[k] = (float) (out + (band.old.process(in) - out) * band.fadeLeft / fadeLength);
         }
-        state[(size_t) i] = { s1, s2 };
+        for (; k < n; ++k) x[k] = (float) filter.process(x[k]);
+        band.now = filter;
     }
 }
 }
