@@ -983,6 +983,23 @@ TEST_CASE("main window: the focus reaches the new node when its plugin opens a w
         CHECK(focused() == &tile->editButton());
         CHECK(tile->hasKeyboardRing());
     }
+    SECTION("Return is pressed again")
+    {
+        bool again = true;
+        whileLoading = [&] { if (std::exchange(again, false)) pressReturn(x.peer()); };
+        auto* tile = add();
+        REQUIRE_FALSE(again);
+        CHECK(w.canvas.selectedEntry() == tile->getEntryId());
+        CHECK(focused() == &tile->editButton());
+        CHECK(tile->hasKeyboardRing());
+    }
+    SECTION("the window itself has the focus at the end")
+    {
+        whileLoading = [&] { x.window->grabKeyboardFocus(); REQUIRE(focused() == x.window.get()); };
+        auto* tile = add();
+        CHECK(focused() == &tile->editButton());
+        CHECK(tile->hasKeyboardRing());
+    }
     SECTION("a menu without the focus is open")
     {
         juce::Component menu;
@@ -1238,7 +1255,7 @@ TEST_CASE("main window: a focused plugin row that is in view stays in view when 
     const auto scan = [&]
     {
         w.showScanStatus(true, "Scanning");
-        w.showScanStatus(false, "Found\nand\nmore");
+        w.scanJob.onStatus("Found\nand\nmore"); // not scanning: the end
     };
     if (background) { x.peer().focused = false; x.peer().handleFocusLoss(); }
     view->setViewPosition(0, row->getBottom() + 8 - view->getHeight()); // at the lower edge
@@ -1252,6 +1269,18 @@ TEST_CASE("main window: a focused plugin row that is in view stays in view when 
     REQUIRE_FALSE(inView());
     scan();
     CHECK(view->getViewPositionY() == 0);
+
+    // slow scrolling while the progress is shown is not pulled back
+    w.showScanStatus(true, "Scanning");
+    const int top = row->getBottom() + 8 - view->getHeight();
+    view->setViewPosition(0, top);
+    REQUIRE(view->getViewPositionY() == top);
+    for (int i = 1; i <= 4; ++i)
+    {
+        view->setViewPosition(0, top - i);
+        w.showScanStatus(true, "Scanning " + juce::String(i) + "/40");
+        CHECK(view->getViewPositionY() == top - i);
+    }
 
     // the plugin of the row is gone
     view->setViewPosition(0, row->getY() - 20);
