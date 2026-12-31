@@ -270,6 +270,24 @@ TEST_CASE("eq: a small change or a drag keeps the level of a narrow band")
                 for (float l : levels) { REQUIRE(l <= std::max(before, after) + 1.f); REQUIRE(l >= std::min(before, after) - 1.f); }
             }
 }
+TEST_CASE("eq: a small change is up to 1.25x in frequency, 2x in Q and 12 dB")
+{
+    struct Limit { const char* id; double from, inside, outside; };
+    for (auto [id, from, inside, outside] : { Limit { "b3_freq", 100, 124, 126 }, { "b3_freq", 100, 81, 79 },
+                                              { "b3_q", 4, 7.9, 8.1 }, { "b3_q", 4, 2.05, 1.95 },
+                                              { "b3_gain", 3, 14.9, 15.1 }, { "b3_gain", 3, -8.9, -9.1 } })
+        for (double to : { inside, outside })
+        {
+            Rig r;
+            r.set("b3_freq", 100); r.set("b3_q", 4); r.set("b3_gain", 3);
+            r.feed(100.0, 0.5f, 500.0);
+            r.set(id, (float) to);
+            r.feed(100.0, 0.f, 24.0); // the old filter fades out; in silence only a filter that kept its memory still rings
+            const auto rest = r.feed(100.0, 0.f, 4.0);
+            INFO(id << " " << from << " -> " << to);
+            CHECK(std::any_of(rest.begin(), rest.end(), [](float x) { return std::abs(x) > 1e-6f; }) == (to == inside)); // less: rounding in the flat bands
+        }
+}
 TEST_CASE("eq: a narrow notch that sweeps over a hum takes it away")
 {
     auto c = test::chainOf(std::make_unique<EqNode>());
