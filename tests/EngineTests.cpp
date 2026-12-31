@@ -42,7 +42,7 @@ void fillSignal(std::vector<float>& v) { for (int i = 0; i < N; ++i) v[i] = std:
 TEST_CASE("engine: mic channel appears bit-exact on both BlackHole channels, other outputs zero")
 {
     Bufs b(2, 4); fillSignal(b.in[1]);
-    Engine e; e.setRouting(1, { 2, 3 });
+    Engine e; e.setRouting(1, { 2, 3 }); e.prepare(48000.0, 48); // the callback is split into two chunks
     b.run(e);
     CHECK(std::memcmp(b.out[2].data(), b.in[1].data(), N * sizeof(float)) == 0);
     CHECK(std::memcmp(b.out[3].data(), b.in[1].data(), N * sizeof(float)) == 0);
@@ -424,7 +424,7 @@ TEST_CASE("engine: an invalid microphone sample acts as one silent sample on eve
             {
                 Mic a(maxBlock), b(maxBlock);
                 path.start(a); path.start(b);
-                for (int i = 0; i < N; i += 2) { a.b.in[0][(size_t) i] = bad; b.b.in[0][(size_t) i] = 0.f; } // includes the end of the fade, where little of it is left
+                for (int i = 1; i < N; i += 2) { a.b.in[0][(size_t) i] = bad; b.b.in[0][(size_t) i] = 0.f; } // includes the last sample of each chunk and of the fade, where little of it is left
                 bool outputs = true, outMeter = true, inMeter = true;
                 for (int i = 0; i < 12; ++i)
                 {
