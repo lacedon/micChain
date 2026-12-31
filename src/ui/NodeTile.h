@@ -65,6 +65,7 @@ public:
 
     ChainController::EntryId getEntryId() const { return entryId; }
     const juce::String& getDisplayName() const { return name; }
+    void setDisplayName(const juce::String&); // also the screen reader names and the remove tooltip; call setNode() after it
     Kind kind() const { return tileKind; }
     void setNode(NodeBase* n); // live node changes on every rebuild
     // True for a PlaceholderNode (plugin that could not be loaded): name is "Missing: <plugin name>" in danger, Enabled disabled,

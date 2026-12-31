@@ -57,12 +57,11 @@ void IconButton::paintButton(juce::Graphics& g, bool over, bool down)
     if (d) d->draw(g, isEnabled() ? 1.f : theme::disabledAlpha, juce::AffineTransform::translation(ic.getX(), ic.getY()));
 }
 
-NodeTile::NodeTile(ChainController::EntryId id, const juce::String& n, NodeBase* nd, Kind k) : entryId(id), name(n), node(nd), tileKind(k)
+NodeTile::NodeTile(ChainController::EntryId id, const juce::String& n, NodeBase* nd, Kind k) : entryId(id), node(nd), tileKind(k)
 {
-    setTitle(n);
+    setDisplayName(n);
     setRepaintsOnMouseActivity(true);
     edit.setComponentID("edit");
-    edit.setTitle("Edit " + n);
     edit.onClick = [this] { if (onOpen) onOpen(entryId); };
     edit.onStateChange = [this] { repaint(); }; // tile hover covers the edit column
     addAndMakeVisible(edit);
@@ -71,7 +70,6 @@ NodeTile::NodeTile(ChainController::EntryId id, const juce::String& n, NodeBase*
         bypass.setComponentID("bypass");
         bypass.setClickingTogglesState(true);
         bypass.setToggleState(true, juce::dontSendNotification);
-        bypass.setTitle("Enable " + n);
         bypass.setTooltip("Enable this node (unchecked = bypassed: no processing, no latency)");
         bypass.onClick = [this]
         {
@@ -80,18 +78,26 @@ NodeTile::NodeTile(ChainController::EntryId id, const juce::String& n, NodeBase*
             if (onBypassChanged) onBypassChanged(entryId, bypassed);
         };
         remove.setComponentID("remove");
-        remove.setTitle("Remove " + n);
-        remove.setTooltip("Remove " + n);
         remove.onClick = [this] { if (onRemove) onRemove(entryId); };
-        moveUp.setTitle("Move " + n + " up");
         moveUp.onClick = [this] { if (onMove) onMove(entryId, -1); };
-        moveDown.setTitle("Move " + n + " down");
         moveDown.onClick = [this] { if (onMove) onMove(entryId, 1); };
         for (auto* c : std::initializer_list<juce::Component*> { &moveUp, &moveDown, &bypass, &remove }) addAndMakeVisible(*c);
         for (auto* b : { &bypass, &remove }) b->onStateChange = [this] { repaint(); };
     }
     setNode(nd);
     updateMeters();
+}
+
+void NodeTile::setDisplayName(const juce::String& n)
+{
+    name = n;
+    setTitle(selected ? name + " (selected)" : name); // screen readers
+    edit.setTitle("Edit " + name);
+    bypass.setTitle("Enable " + name);
+    remove.setTitle("Remove " + name);
+    remove.setTooltip("Remove " + name);
+    moveUp.setTitle("Move " + name + " up");
+    moveDown.setTitle("Move " + name + " down");
 }
 
 bool NodeTile::isMissing() const { return dynamic_cast<PlaceholderNode*>(node) != nullptr; }

@@ -91,6 +91,19 @@ struct Host
 
 juce::File marker(const juce::File& dir) { return dir.getChildFile("plugin-loading.txt"); }
 void leaveUnfinishedLoad(const juce::File& dir) { PluginLoadGuard(dir).begin(badId); }
+
+// Every place of the tile that shows or reads out the node's name.
+void checkTileNames(NodeTile& t, const juce::String& name)
+{
+    CHECK(t.getDisplayName() == name);
+    CHECK(t.getTitle() == (t.isSelected() ? name + " (selected)" : name));
+    CHECK(t.editButton().getTitle() == "Edit " + name);
+    CHECK(t.bypassButton().getTitle() == "Enable " + name);
+    CHECK(t.removeButton().getTitle() == "Remove " + name);
+    CHECK(dynamic_cast<IconButton&>(t.removeButton()).getTooltip() == "Remove " + name);
+    CHECK(t.moveUpButton().getTitle() == "Move " + name + " up");
+    CHECK(t.moveDownButton().getTitle() == "Move " + name + " down");
+}
 }
 
 TEST_CASE("PluginLoadGuard: a load that never ended is skipped by every later run until allowed", "[plugin][guard]")
@@ -281,12 +294,104 @@ TEST_CASE("Try again loads a skipped plugin in place with its state", "[plugin][
     REQUIRE(w.inspector.retryButton().getParentComponent() == &w.inspector);
     CHECK(w.inspector.getLocalBounds().contains(w.inspector.retryButton().getBounds()));
     CHECK_FALSE(w.inspector.retryButton().getBounds().isEmpty());
+    auto* tile = w.canvas.nodeTile(1);
+    checkTileNames(*tile, "Missing: Bad");
     w.inspector.retryButton().onClick();
     CHECK(h.calls == "create,state,prepare");
     CHECK(f.c.entryId(1) == id);
     REQUIRE(dynamic_cast<PluginNode*>(h.bad()) != nullptr);
     CHECK(h.bad()->isBypassed());
     CHECK(w.inspector.retryButton().getParentComponent() == nullptr);
+    CHECK(w.canvas.nodeTile(1) == tile);
+    CHECK(tile->isSelected());
+    CHECK_FALSE(tile->isMissing());
+    checkTileNames(*tile, "Bad");
+    CHECK(tile->getTooltip().isEmpty());
+    CHECK(w.inspector.titleText() == "MicChain: Bad");
+    REQUIRE(w.editors.window(id) != nullptr);
+    CHECK(w.editors.window(id)->getName() == "Bad");
+}
+
+TEST_CASE("A tile's name follows a plugin that stops or starts loading (#137)", "[plugin][guard][ui]")
+{
+    ContentRig f;
+    Host h(f);
+    h.load();
+    auto& w = f.build();
+    const auto id = f.c.entryId(1);
+    w.select(id);
+    auto* tile = w.canvas.tileForEntry(id);
+    checkTileNames(*tile, "Bad");
+    REQUIRE(w.editors.isOpen(id));
+
+    h.format->fails = true;
+    f.c.insert(0, "gain"); // creates every plugin again
+    CHECK(w.canvas.tileForEntry(id) == tile);
+    CHECK(tile->isSelected());
+    CHECK(tile->isMissing());
+    checkTileNames(*tile, "Missing: Bad");
+    CHECK(tile->getTooltip() == "nope");
+    CHECK_FALSE(w.editors.isOpen(id));
+
+    w.select(id);
+    w.inspector.retryButton().onClick(); // fails again
+    CHECK(w.canvas.tileForEntry(id) == tile);
+    CHECK(tile->isMissing());
+    checkTileNames(*tile, "Missing: Bad");
+    CHECK(w.inspector.titleText() == "MicChain: Missing: Bad");
+
+    w.select(ChainController::invalidId);
+    h.format->fails = false;
+    f.c.insert(0, "gain");
+    CHECK(w.canvas.tileForEntry(id) == tile);
+    CHECK_FALSE(tile->isSelected());
+    CHECK_FALSE(tile->isMissing());
+    checkTileNames(*tile, "Bad");
+    CHECK(tile->getTooltip().isEmpty());
+}
+
+TEST_CASE("A move that makes a plugin fail or load announces its new name (#137)", "[plugin][guard][ui]")
+{
+    ContentRig f;
+    Host h(f);
+    h.load();
+    auto& w = f.build();
+    juce::StringArray said;
+    w.canvas.announce = [&](const juce::String& s) { said.add(s); };
+    const auto id = f.c.entryId(1);
+    h.format->fails = true;
+    CHECK(w.canvas.moveBy(id, -1));
+    CHECK_FALSE(w.canvas.moveBy(id, -1));
+    h.format->fails = false;
+    CHECK(w.canvas.moveBy(id, 1));
+    CHECK(said == juce::StringArray { "Missing: Bad moved to position 1 of 2", "Missing: Bad is already first", "Bad moved to position 2 of 2" });
+}
+
+TEST_CASE("NodeTile: the buttons of a node with an empty name keep their screen reader names (#137)", "[plugin][ui]")
+{
+    NodeTile t(5, "", nullptr);
+    checkTileNames(t, "");
+}
+
+TEST_CASE("The tooltip of a tile with a long name follows the name (#137)", "[plugin][ui]")
+{
+    ContentRig f;
+    const juce::String name = "A plugin with a name that is much too long for its tile";
+    bool fails = true;
+    f.r.registerNode("plugin:long", name, [&]() -> std::unique_ptr<NodeBase>
+    {
+        if (fails) return std::make_unique<PlaceholderNode>("plugin:long", "Not found", name);
+        return std::make_unique<PluginNode>(std::make_unique<Fake>(name), desc(name, "Acme"));
+    });
+    const auto id = f.c.insert(0, "plugin:long");
+    auto& w = f.build();
+    auto* tile = w.canvas.tileForEntry(id);
+    CHECK(tile->getTooltip() == "Not found");
+    fails = false;
+    f.c.insert(0, "gain");
+    REQUIRE(w.canvas.tileForEntry(id) == tile);
+    CHECK(tile->getDisplayName() == name);
+    CHECK(tile->getTooltip() == name);
 }
 
 TEST_CASE("A skipped plugin added again shows its name and how to load it", "[plugin][guard][ui]")

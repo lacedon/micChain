@@ -247,10 +247,9 @@ bool NodeCanvas::moveBy(ChainController::EntryId id, int delta)
     // moving: controller.move() runs plugin code, which may run a message loop that delivers a key repeat
     const int from = controller.indexOf(id), to = from + delta; // -1: removed, the tile not rebuilt yet
     if (tile == nullptr || moving || from < 0) return false;
-    const auto name = tile->getDisplayName();
     if (!juce::isPositiveAndBelow(to, controller.size()))
     {
-        announce(name + (delta < 0 ? " is already first" : " is already last"));
+        announce(tile->getDisplayName() + (delta < 0 ? " is already first" : " is already last"));
         return false;
     }
     const juce::ScopedValueSetter<bool> guard(moving, true);
@@ -258,7 +257,7 @@ bool NodeCanvas::moveBy(ChainController::EntryId id, int delta)
     auto* moved = tileForEntry(id);
     if (moved == nullptr) return false; // removed while the plugins were re-created
     scrollTileIntoView(*moved);
-    announce(name + " moved to position " + juce::String(controller.indexOf(id) + 1) + " of " + juce::String(controller.size()));
+    announce(moved->getDisplayName() + " moved to position " + juce::String(controller.indexOf(id) + 1) + " of " + juce::String(controller.size()));
     return true;
 }
 
@@ -379,7 +378,8 @@ void NodeCanvas::rebuild()
             added = id;
         }
         else anyKept = true;
-        t->setNode(controller.liveNode(id));
+        t->setDisplayName(tileName(registry, controller.typeId(i), controller.liveNode(id))); // the plugin may load or fail now
+        t->setNode(controller.liveNode(id)); // after the name: the tooltip may show it
         t->updateMeters();
         next.push_back(std::move(t));
     }
