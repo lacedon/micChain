@@ -8,7 +8,7 @@
 namespace micchain
 {
 // Runs PluginScanner::scan on a background thread; completion is handled on the message thread.
-// Header button: disabled while isScanning(); label shows status().
+// Scan button: busy while isScanning(); label shows status().
 class PluginScanJob
 {
 public:

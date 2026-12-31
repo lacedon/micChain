@@ -338,6 +338,10 @@ void NodeCanvas::removeNode(ChainController::EntryId id)
     const int index = controller.indexOf(id);
     // plugin code run by the removal may edit the chain too, so look at the tiles only afterwards
     if (!controller.remove(id) || !fromKeyboard) return;
+    if (auto* peer = getPeer(); peer != nullptr && !peer->isFocused()) return; // a dialog or another app has the focus
+    // JUCE hands the focus on within the list, without a ring. Anywhere else the user moved it while the plugins were re-created.
+    if (auto* now = theme::windowFocus(*this); now != nullptr && now != &list && !list.isParentOf(now)) return;
+    for (auto& t : tiles) if (t->hasKeyboardRing()) return;
     if (tiles.empty()) addButton.grabKeyboardFocus();
     else focusTile(*tiles[(size_t) juce::jlimit(0, (int) tiles.size() - 1, index)]);
 }

@@ -130,12 +130,9 @@ void AddChainPanel::refresh()
     {
         std::unique_ptr<OutlinedButton> kept;
         for (auto& o : oldItems) if (o != nullptr && o->getComponentID() == typeId) { kept = std::move(o); break; }
-        const bool isNew = kept == nullptr;
-        if (isNew) kept = std::make_unique<OutlinedButton>();
-        auto& b = *items.emplace_back(std::move(kept));
-        b.setButtonText("+ " + label);
+        if (kept != nullptr) return items.emplace_back(std::move(kept)).get(); // the ID of a plugin contains its name
+        auto& b = *items.emplace_back(std::make_unique<OutlinedButton>("+ " + label));
         b.setTitle("Add " + label);
-        if (!isNew) return &b;
         b.setComponentID(typeId);
         b.onClick = [this, typeId] { if (onAdd) onAdd(typeId); };
         theme::showKeyboardFocus(b);

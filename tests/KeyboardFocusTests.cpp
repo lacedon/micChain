@@ -1,6 +1,7 @@
 // The ring of a control that has the keyboard focus (#124), Tab in the main window (#126) and Space (#133) and the focus after an action (#135), with real focus, Tab and clicks in an off-screen window.
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "ContentFixture.h"
 #include "KeyboardFocusHost.h"
 #include "PumpUntil.h"
@@ -842,7 +843,11 @@ TEST_CASE("keyboard focus: a node added with the keyboard gets the focus (#135)"
         if (!w.addPanel.isExpanded("Apple")) w.addPanel.groupButton("Apple")->onClick();
         REQUIRE(x.host->tabTo(*w.addPanel.itemButton(name)));
         const int before = x.f.c.size();
+        const auto focusTile = w.canvas.focusTile;
+        w.canvas.focusTile = [&](NodeTile& t) { CHECK_FALSE(w.editors.isOpen(t.getEntryId())); focusTile(t); }; // or the tile would cover the plugin's window
         pressReturn(x.host->peer());
+        w.canvas.focusTile = focusTile;
+        CHECK(w.editors.numOpen() == (juce::String(name) == "+ AUFilter" ? 1 : 0));
         REQUIRE(x.f.c.size() == before + 1);
         auto* tile = w.canvas.nodeTile(before);
         CHECK(w.canvas.selectedEntry() == tile->getEntryId());
@@ -956,6 +961,59 @@ TEST_CASE("main window: the focus reaches the new node when its plugin opens a w
         CHECK(focused() == &tile->editButton());
         CHECK(tile->hasKeyboardRing());
     }
+    SECTION("the user moves on to another control in the meantime")
+    {
+        const bool andLeaves = GENERATE(false, true);
+        whileLoading = [&]
+        {
+            for (int i = 0; i < 40 && focused() != &w.muteToggle; ++i) x.tab();
+            REQUIRE(focused() == &w.muteToggle);
+            if (andLeaves) leaveWindow();
+        };
+        auto* tile = add();
+        CHECK(w.canvas.selectedEntry() == tile->getEntryId());
+        if (andLeaves) returnToWindow();
+        CHECK(focused() == &w.muteToggle);
+        CHECK_FALSE(tile->hasKeyboardRing());
+    }
+    SECTION("the user moves on in the list, which goes away")
+    {
+        whileLoading = [&] { x.tab(); CHECK(w.addPanel.isParentOf(focused())); };
+        auto* tile = add();
+        CHECK(focused() == &tile->editButton());
+        CHECK(tile->hasKeyboardRing());
+    }
+    SECTION("a menu without the focus is open")
+    {
+        juce::Component menu;
+        whileLoading = [&] { w.addAndMakeVisible(menu); menu.enterModalState(false); };
+        auto* tile = add();
+        CHECK(menu.isCurrentlyModal());
+        CHECK(focused() == &tile->editButton());
+        CHECK(tile->hasKeyboardRing());
+        menu.exitModalState(0);
+        KeyboardFocusHost::settle();
+    }
+    SECTION("Try again fails while another app is in front")
+    {
+        whileLoading = [] {};
+        w.select(f.c.insert(0, "slow"));
+        for (int i = 0; i < 40 && focused() != &w.inspector.retryButton(); ++i) x.tab();
+        REQUIRE(focused() == &w.inspector.retryButton());
+        whileLoading = leaveWindow;
+        pressReturn(x.peer());
+        returnToWindow();
+        auto* tile = w.canvas.nodeTile(0);
+        CHECK(focused() == &tile->editButton());
+        CHECK(tile->hasKeyboardRing());
+        x.tab(); // only once
+        auto* next = focused();
+        leaveWindow();
+        returnToWindow();
+        CHECK(focused() == next);
+        x.window->grabKeyboardFocus();
+        CHECK(focused() == x.window.get());
+    }
     SECTION("the new node is removed in the meantime")
     {
         whileLoading = [&] { juce::MessageManager::callAsync([&] { if (f.c.size() > 0) f.c.remove(f.c.entryId(0)); }); };
@@ -979,6 +1037,49 @@ TEST_CASE("keyboard focus: after the only node is removed, + Add Chain has the f
     CHECK(focused() == &w.canvas.addButton);
 }
 
+TEST_CASE("main window: removing a node takes no focus from a dialog or a control the user moved to (#135)", "[ui][focus]")
+{
+    const int nodes = GENERATE(1, 3);
+    const int where = GENERATE(0, 1, 2); // a dialog, Mute, another tile
+    if (nodes == 1 && where == 2) return;
+    INFO(nodes << " nodes, " << where);
+    ContentRig f;
+    for (int i = 0; i < nodes; ++i) f.c.insert(i, "gain");
+    juce::TextEditor editor;
+    editor.setSize(100, 20);
+    std::unique_ptr<KeyboardFocusHost> dialog;
+    OffscreenWindow x(f);
+    auto& w = x.body();
+    juce::Component* target = where == 0 ? &editor : where == 1 ? (juce::Component*) &w.muteToggle : &w.canvas.nodeTile(2)->editButton();
+    auto& remove = w.canvas.nodeTile(0)->removeButton();
+    for (int i = 0; i < 40 && focused() != &remove; ++i) x.tab();
+    REQUIRE(focused() == &remove);
+    struct WhileRemoving : juce::ChangeListener
+    {
+        std::function<void()> run;
+        void changeListenerCallback(juce::ChangeBroadcaster*) override { run(); }
+    } listener;
+    listener.run = [&]
+    {
+        if (where == 0)
+        {
+            x.peer().focused = false;
+            x.peer().handleFocusLoss();
+            dialog = std::make_unique<KeyboardFocusHost>(editor);
+            editor.grabKeyboardFocus();
+        }
+        else for (int i = 0; i < 60 && focused() != target; ++i) x.tab();
+        REQUIRE(focused() == target);
+    };
+    f.c.addChangeListener(&listener);
+    pressReturn(x.peer());
+    f.c.removeChangeListener(&listener);
+    REQUIRE(f.c.size() == nodes - 1);
+    CHECK(focused() == target);
+    CHECK(x.peer().focused == (where != 0));
+    CHECK_FALSE(w.canvas.addButton.hasKeyboardFocus(false));
+}
+
 TEST_CASE("main window: adding, retrying and removing with the mouse moves no focus and shows no ring (#135)", "[ui][focus]")
 {
     ContentRig f;
@@ -994,6 +1095,17 @@ TEST_CASE("main window: adding, retrying and removing with the mouse moves no fo
     click(x.peer(), w.canvas.nodeTile(0)->removeButton());
     REQUIRE(f.c.size() == 0);
     checkNoRing(w);
+
+    // the keyboard is in use, but elsewhere
+    auto& addChain = w.canvas.addButton;
+    for (int i = 0; i < 40 && focused() != &addChain; ++i) x.tab();
+    REQUIRE(focused() == &addChain);
+    w.select(NodeCanvas::addChainEntryId);
+    click(x.peer(), *w.addPanel.itemButton("+ Gain"));
+    REQUIRE(f.c.size() == 1);
+    CHECK(focused() == &addChain);
+    CHECK_FALSE(w.canvas.nodeTile(0)->hasKeyboardRing());
+    f.c.remove(f.c.entryId(0));
 
     x.window->grabKeyboardFocus();
     w.select(f.c.insert(0, "gone"));
@@ -1107,4 +1219,43 @@ TEST_CASE("keyboard focus: the end of a scan leaves the focus where it is (#135)
     x.host->settle();
     CHECK(w.addPanel.itemButton("+ AUFilter") == nullptr);
     CHECK((focused() == nullptr || focused()->isShowing()));
+}
+
+TEST_CASE("main window: a focused plugin row that is in view stays in view when a scan starts and ends (#135)", "[ui][focus]")
+{
+    ContentRig f;
+    for (int i = 0; i < 12; ++i) f.addPlugin("Plug " + juce::String(i), "Maker");
+    OffscreenWindow x(f, 560);
+    auto& w = x.body();
+    w.select(NodeCanvas::addChainEntryId);
+    w.addPanel.groupButton("Maker")->onClick();
+    auto* view = w.addPanel.scanButton().findParentComponentOfClass<juce::Viewport>();
+    const bool background = GENERATE(false, true);
+    auto* row = w.addPanel.itemButton("+ Plug 5");
+    for (int i = 0; i < 60 && focused() != row; ++i) x.tab();
+    REQUIRE(focused() == row);
+    const auto inView = [&] { return view->getViewArea().contains(row->getBounds().expanded(theme::focusRingOutset)); };
+    const auto scan = [&]
+    {
+        w.showScanStatus(true, "Scanning");
+        w.showScanStatus(false, "Found\nand\nmore");
+    };
+    if (background) { x.peer().focused = false; x.peer().handleFocusLoss(); }
+    view->setViewPosition(0, row->getBottom() + 8 - view->getHeight()); // at the lower edge
+    REQUIRE(inView());
+    for (int i = 0; i < 8; ++i) f.addPlugin("New " + juce::String(i), "AAA " + juce::String(i));
+    scan();
+    CHECK(inView());
+
+    // scrolled away on purpose: no jump back
+    view->setViewPosition(0, 0);
+    REQUIRE_FALSE(inView());
+    scan();
+    CHECK(view->getViewPositionY() == 0);
+
+    // the plugin of the row is gone
+    view->setViewPosition(0, row->getY() - 20);
+    f.known.clear();
+    scan();
+    CHECK(w.addPanel.itemButton("+ Plug 5") == nullptr);
 }

@@ -93,6 +93,14 @@ void drawFocusRing(juce::Graphics& g, juce::Rectangle<float> r)
     g.drawRoundedRectangle(r.reduced(2.5f), radius - 2.f, 1.f);
 }
 
+juce::Component* windowFocus(const juce::Component& c)
+{
+    auto* peer = c.getPeer();
+    if (peer == nullptr) return nullptr;
+    auto* focused = peer->isFocused() ? juce::Component::getCurrentlyFocusedComponent() : peer->getLastFocusedSubcomponent();
+    return focused == &peer->getComponent() ? nullptr : focused;
+}
+
 std::function<bool()> isKeyRepeat = platform::isKeyRepeat;
 
 bool pressWithSpace(juce::Component& c, const juce::KeyPress& k)
