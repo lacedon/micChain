@@ -119,6 +119,7 @@ public:
             canvas.presetsBox.onShowMenu = [this] { showMenu(); };
             canvas.onProcessingChanged = [this](bool on) { if (header.onRawCompareChanged) header.onRawCompareChanged(!on); };
             canvas.onOpen = [this](micchain::ChainController::EntryId id) { showBody(id); };
+            canvas.onRebuilt = [this] { updateMissing(); };
             addAndMakeVisible(canvas);
             addChildComponent(inspector);
             inspector.setController(&c);
@@ -130,7 +131,10 @@ public:
                 if (index < 0) return;
                 const bool fromKeyboard = usesKeyboard();
                 if (onRetryPlugin) onRetryPlugin(controller.typeId(index));
-                controller.reload();
+                {
+                    const juce::ScopedValueSetter<bool> now(retrying, true); // showResult() shows the screen; the button must stay until then
+                    controller.reload();
+                }
                 showResult(id, fromKeyboard);
             };
             addChildComponent(addPanel);
@@ -287,6 +291,17 @@ public:
             }
             repaint();
         }
+        // The selected plugin may load or fail now. Not showBody(): that opens the plugin's window, which takes the focus.
+        void updateMissing()
+        {
+            const auto id = canvas.selectedEntry();
+            const auto* tile = canvas.tileForEntry(id);
+            const bool shown = inspector.retryButton().getParentComponent() == &inspector;
+            if (retrying || tile == nullptr || tile->isMissing() == shown) return;
+            if (auto* ph = dynamic_cast<micchain::PlaceholderNode*>(controller.liveNode(id))) inspector.showMissing(tile->getDisplayName(), ph->reason());
+            else inspector.showPluginMessage(tile->getDisplayName());
+        }
+        bool retrying = false;
         Screen screen = Screen::home;
 
         void paint(juce::Graphics& g) override

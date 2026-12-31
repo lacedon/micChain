@@ -392,6 +392,7 @@ void NodeCanvas::rebuild()
     if (!anyKept) list.setViewPosition(0, 0); // whole-chain load (preset, restore, default): fresh ids, start at the top
     else if (auto* t = tileForEntry(added)) scrollTileIntoView(*t);
     if (before != selected && onOpen) onOpen(selected); // the selected node is gone: back to Home
+    if (onRebuilt) onRebuilt();
     repaint();
 }
 

@@ -350,6 +350,79 @@ TEST_CASE("A tile's name follows a plugin that stops or starts loading (#137)", 
     CHECK(tile->getTooltip().isEmpty());
 }
 
+TEST_CASE("The settings screen follows a selected plugin that stops or starts loading (#152)", "[plugin][guard][ui]")
+{
+    ContentRig f;
+    Host h(f);
+    h.load();
+    auto& w = f.build();
+    const auto id = f.c.entryId(1);
+    w.select(id);
+    auto& retry = w.inspector.retryButton();
+    REQUIRE(w.inspector.titleText() == "MicChain: Bad");
+
+    h.format->fails = true;
+    f.c.insert(0, "gain"); // creates every plugin again
+    CHECK(w.inspector.titleText() == "MicChain: Missing: Bad");
+    CHECK(w.inspector.messageText().contains("nope"));
+    REQUIRE(retry.getParentComponent() == &w.inspector);
+    CHECK_FALSE(retry.getBounds().isEmpty());
+
+    h.format->fails = false;
+    f.c.insert(0, "gain");
+    CHECK(w.inspector.titleText() == "MicChain: Bad");
+    CHECK(w.inspector.messageText().startsWith("External plugin."));
+    CHECK(retry.getParentComponent() == nullptr);
+    CHECK_FALSE(w.editors.isOpen(id));
+}
+
+TEST_CASE("The settings screen is right when the chain is edited while the selected plugin loads (#152)", "[plugin][guard][ui]")
+{
+    ContentRig f;
+    Host h(f);
+    h.format->fails = true;
+    h.load();
+    auto& w = f.build();
+    const auto id = f.c.entryId(1);
+    w.select(id);
+    std::function<void()> edit;
+    h.extra = [&](const juce::String& stage) { if (stage == "prepare") if (auto once = std::exchange(edit, nullptr)) once(); };
+    h.format->fails = false;
+    bool shownInside = false;
+    SECTION("a chain change, and the edit makes the plugin fail")
+    {
+        edit = [&] { h.format->fails = true; f.c.insert(0, "gain"); shownInside = w.inspector.titleText() == "MicChain: Missing: Bad"; };
+        f.c.insert(0, "gain");
+        CHECK(shownInside);
+        CHECK_FALSE(w.editors.isOpen(id));
+    }
+    SECTION("a chain change, and the edit removes the plugin")
+    {
+        edit = [&] { f.c.remove(id); };
+        f.c.insert(0, "gain");
+    }
+    SECTION("Try again, and the edit adds a node")
+    {
+        edit = [&] { f.c.insert(0, "gain"); shownInside = w.inspector.retryButton().getParentComponent() == &w.inspector; };
+        w.inspector.retryButton().onClick();
+        CHECK(shownInside); // the screen waits for the end of the retry
+        CHECK(w.editors.isOpen(id));
+    }
+    SECTION("Try again, and the edit removes the plugin")
+    {
+        edit = [&] { f.c.remove(id); };
+        w.inspector.retryButton().onClick();
+    }
+    CHECK(edit == nullptr);
+    const auto selected = w.canvas.selectedEntry();
+    if (auto* tile = w.canvas.tileForEntry(selected))
+    {
+        CHECK(w.inspector.titleText() == "MicChain: " + tile->getDisplayName());
+        CHECK((w.inspector.retryButton().getParentComponent() == &w.inspector) == tile->isMissing());
+    }
+    else CHECK_FALSE(w.inspector.isVisible());
+}
+
 TEST_CASE("A move that makes a plugin fail or load announces its new name (#137)", "[plugin][guard][ui]")
 {
     ContentRig f;
