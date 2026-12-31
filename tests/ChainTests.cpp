@@ -3,6 +3,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <random>
 #include "AllocHook.h"
 #include "ChainHarness.h"
@@ -312,7 +313,7 @@ TEST_CASE("crossfade: the old chain plays until the new one has sound")
         {
             EngineTone t { kSr, block, chainOf(late(500)) };
             const auto from = t.out.size();
-            t.e.publishChain(chainOf(late(latency)));
+            t.e.publishChain(twoOf(late(latency), late(500, true))); // a node that is off is not waited for
             t.run(6000);
             INFO("blocks of " << block << ", latency " << latency);
             for (size_t i = 0; i < 6000; ++i)
@@ -329,6 +330,11 @@ TEST_CASE("crossfade: the first chain is not delayed")
 {
     EngineTone t { kSr, kBlock, chainOf(late(337)) };
     for (size_t i = 0; i < 337; ++i) REQUIRE_THAT(t.out[i], WithinAbs(t.in[i] * std::max(0.f, 1.f - (float) (i + 1) / 240.f), 1e-6));
+    Rig r; // the same when audio already ran without a chain
+    r.blocks(6);
+    r.e.publishChain(chainOf(late(337)));
+    r.blocks(2);
+    CHECK_THAT(r.out1.back(), WithinAbs(1.f - 128.f / 240.f, 1e-6));
 }
 TEST_CASE("crossfade: chains published while the new one is still silent")
 {
@@ -430,23 +436,58 @@ TEST_CASE("crossfade: any chains, latencies, switches, mutes and block sizes in 
     CHECK(Tracking::live == 0);
     CHECK(Tracking::destroyedElsewhere == 0);
 }
-TEST_CASE("crossfade: a device restart starts a waiting crossfade again")
+TEST_CASE("crossfade: after an audio start the replaced chain is not heard for the latency of the new one")
 {
+    // Every chain starts empty, so there is no sound to bridge the latency with. Only the usual 5 ms are left.
     Tracking::reset();
-    for (int wait : { 320, 448 }) // before the crossfade, and in it
+    enum When { whileStopped, inTheWait, inTheFade, inTheWaitAndAgain };
+    for (int latency : { 0, 337, 4096, 48000 })
+        for (auto when : { whileStopped, inTheWait, inTheFade, inTheWaitAndAgain })
+            for (bool muted : { false, true })
+            {
+                EngineTone t { kSr, kBlock, gains({ 2.f }) };
+                if (when == inTheWaitAndAgain) { t.e.publishChain(twoOf(late(337), std::make_unique<GainNode>(3.f))); t.run(128); }
+                t.e.publishChain(chainOf(late(latency)));
+                if (when == inTheWait) t.run(std::min(latency, 128));
+                if (when == inTheFade) t.run(latency + 128);
+                t.e.setMuted(muted);
+                t.e.prepare(44100.0, 128);
+                t.block = 128;
+                const auto from = t.out.size();
+                if (muted) { t.run(128); t.e.setMuted(false); t.run(441); } // 10 ms until it is unmuted
+                t.run(latency + 1024);
+                INFO("latency " << latency << ", when " << when << ", muted " << muted);
+                for (size_t i = muted ? 569 : 221; i < t.out.size() - from; ++i)
+                    REQUIRE(t.out[from + i] == (i < (size_t) latency ? 0.f : t.in[from + i - (size_t) latency]));
+                t.e.collectGarbage();
+                CHECK(Tracking::live == 1);
+            }
+}
+TEST_CASE("crossfade: the wait uses the latency from prepare, at most 1 s per node")
+{
+    struct Reports : GainNode
     {
-        EngineTone t { kSr, kBlock, gains({ 1.f }) };
-        t.e.publishChain(chainOf(late(337)));
-        t.run(wait);
-        t.e.prepare(44100.0, 128); // both chains are empty again
-        t.block = 128;
+        explicit Reports(int l) : GainNode(1.f), latency(l) {}
+        void prepareToPlay(double, int) override { setLatencySamples(latency); }
+        int latency;
+    };
+    constexpr int most = std::numeric_limits<int>::max(), least = std::numeric_limits<int>::min();
+    struct { int a, b; size_t wait; } cases[] = { { most, most, 96000 }, { most, 100, 48100 }, { 48000, 0, 48000 }, { -5000, 337, 337 }, { least, least, 0 } };
+    for (auto& c : cases)
+    {
+        INFO(c.a << " and " << c.b);
+        EngineTone t { kSr, 512, gains({ 2.f }) };
         const auto from = t.out.size();
-        t.run(1024);
-        INFO(wait);
-        for (size_t i = from; i < from + 337; ++i) REQUIRE(t.out[i] == t.in[i]);
-        for (size_t i = from + 337 + 221; i < t.out.size(); ++i) REQUIRE(t.out[i] == t.in[i - 337]);
-        t.e.collectGarbage();
-        CHECK(Tracking::live == 1);
+        auto chain = twoOf(std::make_unique<Reports>(c.a), std::make_unique<Reports>(c.b));
+        auto* node = chain->node(1);
+        t.e.publishChain(std::move(chain));
+        node->setLatencySamples(20000); // as a plugin's restart does on another thread: the audio thread must not read it
+        t.run((int) c.wait + 240);
+        for (size_t i = 0; i < c.wait; ++i) REQUIRE(t.out[from + i] == 2.f * t.in[from + i]);
+        CHECK(t.out.back() == t.in.back());
+        t.e.publishChain(gains({ 3.f })); // a later edit is taken over
+        t.run(512 + 240);
+        CHECK(t.out.back() == 3.f * t.in.back());
     }
 }
 TEST_CASE("engine: prepare again (device restart) re-prepares live and pending chains")

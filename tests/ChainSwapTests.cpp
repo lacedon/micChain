@@ -4,6 +4,7 @@
 #include <cmath>
 #include <random>
 #include <thread>
+#include <utility>
 #include "AllocHook.h"
 #include "ChainHarness.h"
 #include "FakePlugin.h"
@@ -83,12 +84,19 @@ TEST_CASE("chain swap: audio thread runs while main thread publishes and collect
 
 namespace
 {
-// The input, 200 samples late.
+// The input, 200 samples late, and one sample less after each restart: JUCE only writes a latency that changes, and the
+// thread sanitizer needs that write to see a read of it on the audio thread.
 struct LatePlugin : Fake
 {
-    void prepareToPlay(double sr, int n) override { node.prepareToPlay(sr, n); setLatencySamples(200); }
+    void prepareToPlay(double sr, int n) override
+    {
+        if (std::exchange(started, true) && node.line.size() > 1) node.line.pop_back();
+        node.prepareToPlay(sr, n);
+        setLatencySamples((int) node.line.size());
+    }
     void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) override { node.processNode(b); }
     LateNode node { 200 };
+    bool started = false;
 };
 }
 TEST_CASE("chain swap: chains with latency are replaced and plugins restarted while audio runs; no gap, no allocation")

@@ -24,7 +24,8 @@ public:
     int totalLatencySamples() const noexcept; // sum of non-bypassed nodes' getLatencySamples()
 
     // Audio thread. How many samples from its first one the chain can be silent for: the latency of every node that has
-    // been on since prepare(). A node switched on meanwhile counts too, because it hears the silence of those before it.
+    // been on since prepare(), at most 1 s each. A node switched on meanwhile counts too, because it hears the silence of
+    // those before it.
     int silentStart() noexcept;
 private:
     std::vector<std::unique_ptr<NodeBase>> nodes;

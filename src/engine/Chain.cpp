@@ -11,7 +11,8 @@ void Chain::prepare(double sampleRate, int maxBlock)
 {
     for (auto& n : nodes) n->prepare(sampleRate, maxBlock);
     latencies.clear();
-    for (auto& n : nodes) latencies.push_back(n->getLatencySamples());
+    // At most 1 s: a plugin that reports nonsense must not hold up every later edit, nor overflow the sum.
+    for (auto& n : nodes) latencies.push_back(juce::jlimit(0, (int) sampleRate, n->getLatencySamples()));
     silence = 0;
     silentStart();
     prepared = true;
@@ -29,7 +30,7 @@ void Chain::process(float* mono, int n) noexcept
 int Chain::silentStart() noexcept
 {
     for (size_t i = 0; i < latencies.size(); ++i)
-        if (latencies[i] > 0 && !nodes[i]->isBypassed()) silence += std::exchange(latencies[i], 0);
+        if (!nodes[i]->isBypassed()) silence += std::exchange(latencies[i], 0);
     return silence;
 }
 

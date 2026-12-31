@@ -41,10 +41,10 @@ void Engine::prepare(double sampleRate, int block)
     rawStep = 1.f / (float) std::max(1, (int) std::lround(0.01 * sr));
     monSmooth.reset(sr, 0.02);
     monSmooth.setCurrentAndTargetValue(monGain.load());
-    if (fading != nullptr) fadePos = waited = 0; // both chains start empty again
     muteGain = -1.f; // read `muted` at the first block: it may still change until then
     const GarbageHold hold(*this); // a node's prepareToPlay() may run a message loop that replaces and collects its chain
-    for (Chain* c : { current, fading, pending.load() })
+    if (fading != nullptr) endFade(); // every chain starts empty again: the replaced one has no sound to fade from
+    for (Chain* c : { current, pending.load() })
         if (c != nullptr) prepareChain(*c);
 }
 void Engine::prepareChain(Chain& c)
@@ -63,6 +63,13 @@ bool Engine::retire(Chain* c) noexcept
         if (g.compare_exchange_strong(expected, c)) return true;
     }
     return false;
+}
+
+void Engine::endFade() noexcept
+{
+    fadeActive = false;
+    if (fading != nullptr && !retire(fading)) stuck = fading;
+    fading = nullptr;
 }
 
 void Engine::collectGarbage()
@@ -102,7 +109,7 @@ void Engine::audioDeviceStopped()
 // Lifetime proof: the audio thread dereferences only current/fading/stuck, which it took from `pending` via exchange
 // (so nobody else holds them) and which are cleared *before/atomically with* being pushed to the graveyard (retire()).
 // The message thread frees only pointers it exchanged out of a graveyard slot, i.e. chains the audio thread has
-// already dropped. A chain is only retired after its crossfade, so it is no longer read by then either.
+// already dropped. A chain is only retired after its crossfade or in prepare(), so it is no longer read by then either.
 void Engine::processChunk(const float* in, float* dst, int n) noexcept
 {
     std::memcpy(dst, in, sizeof(float) * (size_t) n);
@@ -114,8 +121,8 @@ void Engine::processChunk(const float* in, float* dst, int n) noexcept
     std::memcpy(oldWork.data(), in, sizeof(float) * (size_t) n);
     if (fading != nullptr) fading->process(oldWork.data(), n);
     if (current != nullptr) current->process(dst, n);
-    // The new chain only gives silence for its latency: the old one plays until then. Before the first chain there is none.
-    const int wait = fadePos == 0 && fading != nullptr ? juce::jlimit(0, n, current->silentStart() - waited) : 0;
+    // The new chain only gives silence for its latency: the old one plays until then.
+    const int wait = fadePos == 0 && waited >= 0 ? juce::jlimit(0, n, current->silentStart() - waited) : 0;
     waited += wait;
     std::copy_n(oldWork.begin(), wait, dst);
     for (int i = wait; i < n; ++i)
@@ -123,12 +130,7 @@ void Engine::processChunk(const float* in, float* dst, int n) noexcept
         const float t = std::min(1.f, (float) (++fadePos) / (float) xfade);
         dst[i] = oldWork[(size_t) i] * (1.f - t) + dst[i] * t;
     }
-    if (fadePos >= xfade)
-    {
-        fadeActive = false;
-        if (fading != nullptr && !retire(fading)) stuck = fading;
-        fading = nullptr;
-    }
+    if (fadePos >= xfade) endFade();
 }
 
 void Engine::audioDeviceIOCallbackWithContext(const float* const* in, int numIn, float* const* out, int numOut_,
@@ -145,7 +147,8 @@ void Engine::audioDeviceIOCallbackWithContext(const float* const* in, int numIn,
     if (!fadeActive && stuck == nullptr)
         if (Chain* p = pending.exchange(nullptr))
         {
-            fading = current; current = p; fadeActive = true; fadePos = waited = 0;
+            fading = current; current = p; fadeActive = true; fadePos = 0;
+            waited = fading != nullptr && muteGain >= 0.f ? 0 : -1; // muteGain < 0: nothing played since prepare()
         }
 
     const int ic = inCh.load();
