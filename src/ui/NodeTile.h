@@ -27,6 +27,8 @@ public:
         ring = hasKeyboardFocus(false); // it may have had the focus already (handed on by JUCE): no focusGained() then
         repaint();
     }
+    // Space only with the ring: JUCE can hand the focus on to another tile's Remove unseen
+    bool keyPressed(const juce::KeyPress& k) override { return (ring && theme::pressWithSpace(*this, k)) || juce::Button::keyPressed(k); }
     void mouseDown(const juce::MouseEvent& e) override { forgetKeyboardFocus(); juce::Button::mouseDown(e); }
     void forgetKeyboardFocus() { byKeyboard = ring = false; repaint(); } // the mouse took over
     void paintButton(juce::Graphics&, bool over, bool down) override;

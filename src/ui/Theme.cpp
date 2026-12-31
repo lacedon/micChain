@@ -1,5 +1,6 @@
 #include "ui/Theme.h"
 #include "MicChainAssets.h"
+#include "platform/Keyboard.h"
 
 namespace micchain::theme
 {
@@ -92,10 +93,23 @@ void drawFocusRing(juce::Graphics& g, juce::Rectangle<float> r)
     g.drawRoundedRectangle(r.reduced(2.5f), radius - 2.f, 1.f);
 }
 
+std::function<bool()> isKeyRepeat = platform::isKeyRepeat;
+
+bool pressWithSpace(juce::Component& c, const juce::KeyPress& k)
+{
+    if (k != juce::KeyPress::spaceKey) return false;
+    return isKeyRepeat() || c.keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
+}
+
 void showKeyboardFocus(juce::Component& c)
 {
     c.setHasFocusOutline(true);
     c.setMouseClickGrabsKeyboardFocus(false);
+    static struct : juce::KeyListener
+    {
+        bool keyPressed(const juce::KeyPress& k, juce::Component* control) override { return pressWithSpace(*control, k); }
+    } spaceListener;
+    c.addKeyListener(&spaceListener);
 }
 
 namespace

@@ -1,10 +1,11 @@
-// The ring of a control that has the keyboard focus (#124) and Tab in the main window (#126), with real focus, Tab and clicks in an off-screen window.
+// The ring of a control that has the keyboard focus (#124) Tab in the main window (#126) and Space (#133), with real focus, Tab and clicks in an off-screen window.
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "ContentFixture.h"
 #include "KeyboardFocusHost.h"
 #include "PumpUntil.h"
 #include "nodes/GainNode.h"
+#include "platform/Keyboard.h"
 #include "ui/MicChainLookAndFeel.h"
 using namespace micchain;
 using namespace micchain::test;
@@ -34,6 +35,7 @@ struct FocusFix
             return MicChainLookAndFeel::getOptionsForComboBoxPopupMenu(b, l).withParentComponent(menuParent);
         }
     } look;
+    juce::AudioPluginFormatManager formats;
     ContentRig f;
     std::unique_ptr<KeyboardFocusHost> host;
 
@@ -125,7 +127,6 @@ TEST_CASE("keyboard focus: a checkbox reached with Tab has a ring until the focu
     }
 }
 
-// Return only: juce::Button does not react to Space (#133).
 TEST_CASE("keyboard focus: Return switches the focused checkbox", "[ui][focus]")
 {
     FocusFix x;
@@ -272,12 +273,13 @@ TEST_CASE("keyboard focus: a resting ring is not redrawn (#124)", "[ui][focus]")
     CHECK_FALSE(repainted.intersectsRectangle(area));
 }
 
-TEST_CASE("keyboard focus: every button and dropdown of every screen has a ring that is not cut off (#124)", "[ui][focus]")
+namespace
 {
-    FocusFix x;
+// Shows every screen with every control and calls visit() on each. Returns the button of the plugin group it opened at the end.
+juce::Button* visitScreens(FocusFix& x, const std::function<void()>& visit)
+{
     x.f.addPlugin("AUFilter", "Apple");
-    juce::AudioPluginFormatManager formats;
-    x.f.r.setFallback(makePluginFallback(x.f.known, formats));
+    x.f.r.setFallback(makePluginFallback(x.f.known, x.formats));
     juce::ValueTree missing("Plugin");
     missing.setProperty("description", "<PLUGIN name=\"Gone\"/>", nullptr);
     std::vector<ChainController::EntrySpec> chain;
@@ -289,14 +291,34 @@ TEST_CASE("keyboard focus: every button and dropdown of every screen has a ring 
     m.micAccess = mac::MicAccess::denied;
     m.status = micGate(m.micAccess).status;
     m.blackHoleInstalled = false;
-    w.header.pollModel = [&] { w.setModel(m); return m; };
+    w.header.pollModel = [&w, m] { w.setModel(m); return m; };
     w.header.refresh();
 
+    const auto count = [&w] { std::vector<juce::Component*> controls; collect(w, controls); return controls.size(); };
+    visit();
+    std::vector<ChainController::EntryId> screens { NodeCanvas::sourceEntryId, NodeCanvas::sinkEntryId };
+    for (int i = 0; i < x.f.c.size(); ++i) screens.push_back(x.f.c.entryId(i));
+    for (auto id : screens) { w.select(id); visit(); }
+    w.select(NodeCanvas::addChainEntryId);
+    visit();
+    const auto collapsed = count();
+    auto* group = w.addPanel.groupButton("Apple");
+    REQUIRE(group != nullptr);
+    group->onClick();
+    CHECK(count() == collapsed + 1);
+    visit();
+    return group;
+}
+}
+
+TEST_CASE("keyboard focus: every button and dropdown of every screen has a ring that is not cut off (#124)", "[ui][focus]")
+{
+    FocusFix x;
     std::set<juce::Component*> seen;
-    const auto check = [&]
+    auto* group = visitScreens(x, [&]
     {
         std::vector<juce::Component*> controls;
-        collect(w, controls);
+        collect(*x.f.content, controls);
         for (auto* c : controls)
         {
             INFO(nameOf(*c));
@@ -305,18 +327,8 @@ TEST_CASE("keyboard focus: every button and dropdown of every screen has a ring 
             CHECK(c->getParentComponent()->getLocalBounds().contains(c->getBounds().expanded(theme::focusRingOutset)));
             seen.insert(c);
         }
-        return controls.size();
-    };
-    check();
-    std::vector<ChainController::EntryId> screens { NodeCanvas::sourceEntryId, NodeCanvas::sinkEntryId };
-    for (int i = 0; i < x.f.c.size(); ++i) screens.push_back(x.f.c.entryId(i));
-    for (auto id : screens) { w.select(id); check(); }
-    w.select(NodeCanvas::addChainEntryId);
-    const auto collapsed = check();
-    auto* group = w.addPanel.groupButton("Apple");
-    REQUIRE(group != nullptr);
-    group->onClick();
-    CHECK(check() == collapsed + 1);
+    });
+    auto& w = *x.f.content;
     for (auto* c : std::initializer_list<juce::Component*> { &w.muteToggle, &w.canvas.processingToggle, &w.canvas.presetsBox, &w.canvas.addButton,
              &w.inspector.micBox(), &w.inspector.listenBox(), &w.inspector.micSettingsButton(), &w.inspector.outputBox(), &w.inspector.channelBox(),
              &w.inspector.bufferBox(), &w.inspector.monitorBox(), &w.inspector.blackHoleButton(), &w.inspector.retryButton(), group })
@@ -565,4 +577,229 @@ TEST_CASE("main window: after a click on the settings' scroll bar the arrow keys
     x.peer().press(juce::KeyPress::downKey);
     CHECK(pumpUntil([&] { return view->getViewPositionY() > 0; }));
     for (auto& [s, value] : values) CHECK(s->getValue() == value);
+}
+
+namespace
+{
+const juce::KeyPress space(juce::KeyPress::spaceKey, {}, ' ');
+// The key presses that arrive while a key is held down.
+struct Held
+{
+    Held() { theme::isKeyRepeat = [] { return true; }; }
+    ~Held() { theme::isKeyRepeat = platform::isKeyRepeat; }
+};
+// Counts what a control does when it is pressed, instead of doing it.
+struct PressCounter
+{
+    explicit PressCounter(juce::Component& c) : button(dynamic_cast<juce::Button*>(&c)), menu(dynamic_cast<MenuBox*>(&c)), box(dynamic_cast<juce::ComboBox*>(&c))
+    {
+        if (button != nullptr) { action = std::exchange(button->onClick, [this] { ++clicks; }); on = button->getToggleState(); }
+        if (menu != nullptr) action = std::exchange(menu->onShowMenu, [this] { ++clicks; });
+    }
+    ~PressCounter()
+    {
+        if (button != nullptr) { button->onClick = action; button->setToggleState(on, juce::dontSendNotification); }
+        if (menu != nullptr) { menu->onShowMenu = action; menu->hidePopup(); }
+        else if (box != nullptr) { KeyboardFocusHost::settle(); juce::PopupMenu::dismissAllActiveMenus(); CHECK(pumpUntil([this] { return !box->isPopupActive(); })); }
+    }
+    int count()
+    {
+        if (box != nullptr && menu == nullptr) return box->isPopupActive(); // before settle(): JUCE closes menus while another app is in front
+        KeyboardFocusHost::settle();
+        return clicks;
+    }
+    juce::Button* button;
+    MenuBox* menu;
+    juce::ComboBox* box;
+    std::function<void()> action;
+    int clicks = 0;
+    bool on = false;
+};
+// Space on the focused control: nothing with a modifier or while held, else one press.
+void checkSpace(OffscreenPeer& peer, juce::Component& c)
+{
+    PressCounter presses(c);
+    using M = juce::ModifierKeys;
+    for (int mod : std::initializer_list<int> { M::shiftModifier, M::ctrlModifier, M::altModifier, M::commandModifier, M::ctrlModifier | M::altModifier })
+        CHECK_FALSE(peer.press(juce::KeyPress::spaceKey, mod));
+    {
+        const Held held;
+        CHECK(peer.press(space));
+    }
+    CHECK(presses.count() == 0);
+    CHECK(peer.press(space));
+    CHECK(presses.count() == 1);
+}
+}
+
+TEST_CASE("keyboard focus: Space presses every button, checkbox and dropdown of every screen once (#133)", "[ui][focus]")
+{
+    FocusFix x;
+    std::set<std::pair<juce::Component*, juce::String>> pressed; // with the name: a new screen may reuse the address of an old control
+    visitScreens(x, [&]
+    {
+        std::vector<juce::Component*> controls;
+        collect(*x.f.content, controls);
+        for (auto* c : controls)
+        {
+            if (!c->isEnabled() || !pressed.insert({ c, nameOf(*c) }).second) continue;
+            INFO(nameOf(*c));
+            REQUIRE(x.host->tabTo(*c));
+            checkSpace(x.host->peer(), *c);
+        }
+    });
+    CHECK(pressed.size() > 20);
+}
+
+TEST_CASE("keyboard focus: a held Space switches a checkbox once and leaves an opened menu open (#133)", "[ui][focus]")
+{
+    FocusFix x;
+    auto& w = x.build();
+    w.select(NodeCanvas::sinkEntryId);
+    w.setModel(modelWithDevices());
+    auto& peer = x.host->peer();
+    REQUIRE(x.host->tabTo(w.muteToggle));
+    peer.press(space);
+    CHECK(pumpUntil([&] { return w.muteToggle.getToggleState(); }));
+    {
+        const Held held;
+        for (int i = 0; i < 5; ++i) { peer.press(space); x.host->settle(); }
+    }
+    CHECK(w.muteToggle.getToggleState());
+
+    auto& box = w.inspector.bufferBox();
+    REQUIRE(x.host->tabTo(box));
+    REQUIRE(box.getSelectedId() == 1);
+    const auto openMenu = [] { return juce::Component::getCurrentlyModalComponent(); };
+    peer.press(space);
+    bool done = false;
+    // JUCE opens the menu with a message, so this runs right after it. A moment later JUCE closes it if another app is in front.
+    juce::MessageManager::callAsync([&]
+    {
+        auto* menu = openMenu();
+        CHECK(menu != nullptr);
+        {
+            const Held held;
+            for (int i = 0; i < 5; ++i) CHECK(peer.press(space));
+        }
+        CHECK(openMenu() == menu);
+        // a new key press chooses in the menu, as before
+        peer.press(juce::KeyPress::downKey);
+        CHECK(peer.press(space));
+        CHECK(openMenu() == nullptr);
+        done = true;
+    });
+    REQUIRE(pumpUntil([&] { return done; }));
+    CHECK(pumpUntil([&] { return !box.isPopupActive(); }));
+    CHECK(pumpUntil([&] { return box.getSelectedId() == 2; }));
+}
+
+TEST_CASE("keyboard focus: Space presses the focused button of a dialog and types in its text field (#133)", "[ui][focus]")
+{
+    MicChainLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    const struct Restore { ~Restore() { KeyboardFocusHost::settle(); juce::LookAndFeel::setDefaultLookAndFeel(nullptr); } } restore;
+    const auto text = MainWindow::Content::makeTextDialog("Save preset", "Preset name:", "Voice", "Save");
+    const std::unique_ptr<juce::AlertWindow> question(look.createAlertWindow("MicChain", "Delete?", "Yes", "Cancel", {},
+                                                                             juce::MessageBoxIconType::QuestionIcon, 2, nullptr));
+    for (auto* dialog : { text.get(), question.get() })
+    {
+        juce::Component parent; // first a child, then visible: never a window on the screen
+        parent.setSize(dialog->getWidth(), dialog->getHeight());
+        parent.addChildComponent(dialog);
+        dialog->setTopLeftPosition(0, 0);
+        dialog->setVisible(true);
+        KeyboardFocusHost host(parent);
+        for (int i = 0; i < 2; ++i)
+        {
+            INFO(dialog->getButton(i)->getButtonText());
+            PressCounter other(*dialog->getButton(1 - i));
+            REQUIRE(host.tabTo(*dialog->getButton(i)));
+            checkSpace(host.peer(), *dialog->getButton(i));
+            CHECK(other.count() == 0);
+        }
+        if (auto* editor = dialog->getTextEditor("text"))
+        {
+            PressCounter save(*dialog->getButton(0)), cancel(*dialog->getButton(1));
+            editor->grabKeyboardFocus();
+            editor->moveCaretToEnd();
+            CHECK(host.peer().press(space));
+            CHECK(editor->getText() == "Voice ");
+            CHECK(save.count() + cancel.count() == 0);
+        }
+        parent.removeChildComponent(dialog);
+    }
+}
+
+TEST_CASE("keyboard focus: Space in a value field presses nothing, also after Return (#133)", "[ui][focus]")
+{
+    FocusFix x;
+    auto& w = x.build();
+    w.select(NodeCanvas::sinkEntryId);
+    w.setModel(modelWithDevices());
+    auto& level = w.inspector.monitorLevel();
+    juce::Label* field = nullptr;
+    for (auto* c : level.getChildren()) if (auto* l = dynamic_cast<juce::Label*>(c)) field = l;
+    REQUIRE(field != nullptr);
+    std::vector<juce::Component*> controls;
+    collect(w, controls);
+    std::vector<std::unique_ptr<PressCounter>> counters;
+    for (auto* c : controls) counters.push_back(std::make_unique<PressCounter>(*c));
+
+    x.host->peer().click(*field);
+    auto* editor = field->getCurrentTextEditor();
+    REQUIRE(editor != nullptr);
+    editor->setText("-12");
+    editor->moveCaretToEnd();
+    CHECK(x.host->peer().press(space));
+    CHECK(editor->getText() == "-12 ");
+    x.host->peer().press(juce::KeyPress::returnKey);
+    CHECK(pumpUntil([&] { return !field->isBeingEdited(); }));
+    CHECK(level.getValue() == Catch::Approx(-12.0));
+    x.host->peer().press(space);
+    CHECK(level.getValue() == Catch::Approx(-12.0));
+    for (auto& c : counters) CHECK(c->count() == 0);
+}
+
+TEST_CASE("keyboard focus: Space presses a tile button that shows its ring, once (#133)", "[ui][focus]")
+{
+    FocusFix x;
+    std::vector<ChainController::EntryId> ids;
+    for (int i = 0; i < 3; ++i) ids.push_back(x.f.c.insert(i, "gain"));
+    auto& w = x.build();
+    auto& peer = x.host->peer();
+    const auto hold = [&]
+    {
+        const Held held;
+        for (int i = 0; i < 5; ++i) { peer.press(space); x.host->settle(); }
+    };
+    auto* tile = w.canvas.tileForEntry(ids[0]);
+    REQUIRE(x.host->tabTo(tile->bypassButton()));
+    peer.press(juce::KeyPress::spaceKey, juce::ModifierKeys::shiftModifier);
+    x.host->settle();
+    CHECK_FALSE(tile->isBypassed());
+    peer.press(space);
+    CHECK(pumpUntil([&] { return tile->isBypassed(); }));
+    hold();
+    CHECK(tile->isBypassed());
+
+    // the focus without a ring, as after a node was removed with the mouse
+    REQUIRE(x.host->tabTo(tile->removeButton()));
+    dynamic_cast<IconButton&>(tile->removeButton()).forgetKeyboardFocus();
+    REQUIRE(tile->removeButton().hasKeyboardFocus(false));
+    CHECK_FALSE(peer.press(space));
+    x.host->settle();
+    CHECK(x.f.c.size() == 3);
+
+    REQUIRE(x.host->tabTo(tile->removeButton()));
+    peer.press(space);
+    CHECK(pumpUntil([&] { return x.f.c.size() == 2; }));
+    hold();
+    CHECK(x.f.c.size() == 2);
+    CHECK(x.f.c.indexOf(ids[0]) < 0);
+    CHECK(w.canvas.tileForEntry(ids[1])->hasKeyboardRing()); // as with Return
+
+    REQUIRE(x.host->tabTo(w.canvas.tileForEntry(ids[1])->editButton()));
+    peer.press(space);
+    CHECK(pumpUntil([&] { return w.canvas.selectedEntry() == ids[1]; }));
 }

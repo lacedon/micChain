@@ -112,6 +112,15 @@ void MicChainLookAndFeel::positionComboBoxText(juce::ComboBox& box, juce::Label&
 
 juce::Font MicChainLookAndFeel::getPopupMenuFont() { return theme::font(theme::fontBody); }
 
+void MicChainLookAndFeel::preparePopupMenuWindow(juce::Component& menu)
+{
+    static struct : juce::KeyListener
+    {
+        bool keyPressed(const juce::KeyPress& k, juce::Component*) override { return k.isKeyCode(juce::KeyPress::spaceKey) && theme::isKeyRepeat(); }
+    } heldSpace;
+    menu.addKeyListener(&heldSpace);
+}
+
 void MicChainLookAndFeel::drawPopupMenuBackground(juce::Graphics& g, int width, int height)
 {
     const auto r = juce::Rectangle<float>((float) width, (float) height);
