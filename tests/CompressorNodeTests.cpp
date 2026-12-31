@@ -274,6 +274,24 @@ TEST_CASE("compressor: changing makeup makes no step")
             CHECK(test::worstStep(*c, [&](double t) { test::set(*c->node(0), "makeup", gain * t); }, moves) <= 1.3f);
         }
 }
+TEST_CASE("compressor: makeup takes 20 ms at every sample rate")
+{
+    for (double sr : { 44100.0, 192000.0 })
+    {
+        CompressorNode n;
+        test::set(n, "threshold", 0);
+        n.prepare(sr, 1);
+        test::set(n, "makeup", 24);
+        juce::AudioBuffer<float> b(1, 1); juce::MidiBuffer m;
+        auto next = [&] { b.setSample(0, 0, 0.01f); n.processBlock(b, m); return b.getSample(0, 0); };
+        const int length = (int) (0.02 * sr);
+        float last = 0.f;
+        for (int i = 1; i < length; ++i) last = next();
+        INFO(sr << " Hz");
+        CHECK(last < 0.01f * lin(24.f) * 0.9999f);
+        CHECK_THAT(next(), WithinAbs(0.01f * lin(24.f), 1e-6));
+    }
+}
 TEST_CASE("compressor: makeup applies from the first sample after prepare and after a bypass")
 {
     auto fresh = test::chainOf(std::make_unique<CompressorNode>()), used = test::chainOf(std::make_unique<CompressorNode>());

@@ -16,6 +16,7 @@ namespace micchain
 // Shelves use RBJ alpha = sin(w0)/(2Q) (Q 0.707 = maximally flat shelf slope).
 // Coefficients are recomputed only when a parameter changed since the last block (audio thread, no allocation).
 // A changed band crossfades from its old filter to a new one over 20 ms; a change during that waits for its end.
+// The new filter goes on with the old one's memory if the change is small (up to a quarter in frequency, 2x in Q, 12 dB).
 // Latency 0.
 class EqNode : public NodeBase
 {

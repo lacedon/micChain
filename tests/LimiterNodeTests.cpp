@@ -262,6 +262,27 @@ TEST_CASE("limiter: changing the ceiling makes no step")
             CHECK(test::worstStep(*c, [&](double t) { test::set(*c->node(0), "ceiling", -24.0 * t); }, moves) <= 1.3f);
         }
 }
+TEST_CASE("limiter: the ceiling takes 20 ms at every sample rate")
+{
+    for (double sr : { 44100.0, 192000.0 })
+    {
+        LimiterNode n;
+        test::set(n, "ceiling", 0);
+        n.prepare(sr, 1);
+        juce::AudioBuffer<float> b(1, 1); juce::MidiBuffer m;
+        auto next = [&] { b.setSample(0, 0, 4.f); n.processBlock(b, m); return b.getSample(0, 0); };
+        for (int i = 0; i < 100; ++i) next();
+        test::set(n, "ceiling", -24);
+        const int length = (int) (0.02 * sr);
+        float last = 0.f;
+        for (int i = 1; i < length; ++i) last = next();
+        INFO(sr << " Hz");
+        const float end = next();
+        CHECK(end <= lin(-24.f));
+        CHECK(last > end * 1.001f);
+        CHECK(next() == end);
+    }
+}
 TEST_CASE("limiter: the ceiling applies from the first sample after prepare and reset")
 {
     Rig r;

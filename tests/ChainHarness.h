@@ -54,12 +54,13 @@ inline std::unique_ptr<Chain> chainOf(std::unique_ptr<NodeBase> n)
     return std::make_unique<Chain>(std::move(v));
 }
 
-// A 200 Hz sine through a prepared chain, and everything that went in and came out.
+// A sine (200 Hz) through a prepared chain, and everything that went in and came out.
 struct Tone
 {
     Chain& chain;
     double sr = kSr;
     int block = kBlock;
+    double hz = 200.0;
     std::vector<float> in {}, out {};
     void run(int n)
     {
@@ -67,7 +68,7 @@ struct Tone
         {
             len = std::min(n, block);
             const auto at = in.size();
-            for (int i = 0; i < len; ++i) in.push_back(0.1f * (float) std::sin(juce::MathConstants<double>::twoPi * 200.0 * (double) in.size() / sr));
+            for (int i = 0; i < len; ++i) in.push_back(0.1f * (float) std::sin(juce::MathConstants<double>::twoPi * hz * (double) in.size() / sr));
             out.insert(out.end(), in.begin() + (std::ptrdiff_t) at, in.end());
             chain.process(out.data() + at, len);
         }
@@ -80,6 +81,14 @@ inline float steepest(const std::vector<float>& x, size_t from)
     float d = 0.f;
     for (size_t i = std::max<size_t>(from, 1); i < x.size(); ++i) d = std::max(d, std::abs(x[i] - x[i - 1]));
     return d;
+}
+
+// Largest sample from x[from] on, in dB.
+inline float peakDb(const std::vector<float>& x, size_t from)
+{
+    float p = 0.f;
+    for (size_t i = from; i < x.size(); ++i) p = std::max(p, std::abs(x[i]));
+    return juce::Decibels::gainToDecibels(p, -200.f);
 }
 
 // How much steeper the sine gets in the 50 ms after a change than in the steady sound before or after it: 1 = no step.

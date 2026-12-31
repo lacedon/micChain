@@ -95,6 +95,14 @@ double EqNode::Filter::process(double in) noexcept
     return out;
 }
 
+// Small changes, and with them a drag, go on with the old filter's memory: a narrow, low filter needs longer than a crossfade
+// to build up, so an empty one would lose its effect each time. After a bigger change that memory would ring: start empty.
+static bool isSmallChange(const EqNode::BandSpec& a, const EqNode::BandSpec& b)
+{
+    auto within = [](double x, double y, double factor) { return x <= y * factor && y <= x * factor; };
+    return a.on && b.on && within(a.freq, b.freq, 1.25) && within(a.q, b.q, 2.0) && std::abs(a.gainDb - b.gainDb) <= 12.0;
+}
+
 void EqNode::processNode(juce::AudioBuffer<float>& b)
 {
     juce::ScopedNoDenormals noDenormals;
@@ -114,7 +122,8 @@ void EqNode::processNode(juce::AudioBuffer<float>& b)
         if (band.fadeLeft == 0 && (spec.on != a.on || spec.freq != a.freq || spec.gainDb != a.gainDb || spec.q != a.q))
         {
             if (a.freq > 0) { band.old = band.now; band.fadeLeft = fadeLength; }
-            band.now = { makeCoeffs(spec, sampleRate) };
+            if (!isSmallChange(a, spec)) band.now = {};
+            band.now.c = makeCoeffs(spec, sampleRate);
             band.applied = spec;
         }
         if (!a.on && band.fadeLeft == 0) continue;
