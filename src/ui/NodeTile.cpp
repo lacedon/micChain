@@ -113,6 +113,7 @@ void NodeTile::setSelected(bool s)
 void NodeTile::setNode(NodeBase* n)
 {
     node = n;
+    if (isMissing() && bypass.hasRing()) edit.focusFromKeyboard(); // a disabled control loses the focus
     bypass.setEnabled(!isMissing());
     updateTooltip();
 }

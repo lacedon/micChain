@@ -1566,3 +1566,74 @@ TEST_CASE("main window: moving a node with Cmd+Down takes no focus from a dialog
     x.peer().handleFocusGain();
     CHECK(focused() == &tile->editButton());
 }
+
+TEST_CASE("main window: Cmd+Down on a tile's Enable leads to its edit button if the plugin fails to load (#148)", "[ui][focus]")
+{
+    ContentRig f;
+    bool loads = true;
+    f.r.registerNode("flaky", "Flaky", [&]() -> std::unique_ptr<NodeBase>
+    {
+        if (loads) return std::make_unique<micchain::GainNode>();
+        return std::make_unique<PlaceholderNode>("flaky");
+    });
+    f.c.insert(0, "flaky");
+    f.c.insert(1, "gain");
+    f.c.insert(2, "gain");
+    OffscreenWindow x(f);
+    auto& w = x.body();
+    auto* tile = w.canvas.nodeTile(0);
+    w.select(tile->getEntryId());
+    const auto tabTo = [&](juce::Component& c)
+    {
+        for (int i = 0; i < 40 && focused() != &c; ++i) x.tab();
+        REQUIRE(focused() == &c);
+    };
+    const auto moveDown = [&]
+    {
+        loads = false;
+        x.peer().press(juce::KeyPress::downKey, juce::ModifierKeys::commandModifier);
+        REQUIRE(f.c.indexOf(tile->getEntryId()) == 1);
+        REQUIRE(tile->isMissing());
+    };
+    SECTION("with a ring")
+    {
+        tabTo(tile->bypassButton());
+        moveDown();
+        CHECK(focused() == &tile->editButton());
+        CHECK(tile->hasKeyboardRing());
+    }
+    SECTION("without a ring: none appears")
+    {
+        tile->bypassButton().grabKeyboardFocus();
+        REQUIRE(focused() == &tile->bypassButton());
+        REQUIRE_FALSE(tile->hasKeyboardRing());
+        moveDown();
+        CHECK(focused() != &tile->editButton());
+        CHECK_FALSE(tile->hasKeyboardRing());
+    }
+    SECTION("already missing: the focus stays on Remove")
+    {
+        loads = false;
+        f.c.move(f.c.entryId(2), 1); // re-creates the plugins
+        REQUIRE(tile->isMissing());
+        tabTo(tile->removeButton());
+        moveDown();
+        CHECK(focused() == &tile->removeButton());
+        CHECK(tile->hasKeyboardRing());
+    }
+}
+
+TEST_CASE("main window: Cmd+Down on a tile's Remove keeps the focus there (#148)", "[ui][focus]")
+{
+    ContentRig f;
+    f.c.insert(0, "gain");
+    f.c.insert(1, "gain");
+    OffscreenWindow x(f);
+    auto* tile = x.body().canvas.nodeTile(0);
+    for (int i = 0; i < 40 && focused() != &tile->removeButton(); ++i) x.tab();
+    REQUIRE(focused() == &tile->removeButton());
+    x.peer().press(juce::KeyPress::downKey, juce::ModifierKeys::commandModifier);
+    CHECK(f.c.indexOf(tile->getEntryId()) == 1);
+    CHECK(focused() == &tile->removeButton());
+    CHECK(tile->hasKeyboardRing());
+}
