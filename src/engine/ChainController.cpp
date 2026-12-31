@@ -7,6 +7,7 @@ ChainController::ChainController(Engine& e, const NodeRegistry& r) : engine(e), 
 
 void ChainController::rebuild(const Engine::GarbageHold&, std::vector<Entry> wanted)
 {
+    const juce::ScopedValueSetter<bool> now(changing, true);
     std::vector<std::unique_ptr<NodeBase>> nodes;
     std::vector<Entry> kept;
     for (auto& e : wanted)
@@ -92,6 +93,7 @@ void ChainController::reload()
 
 int ChainController::loadEntries(const std::vector<EntrySpec>& specs)
 {
+    const juce::ScopedValueSetter<bool> now(changing, true); // before the hold: its garbage collection closes old plugins
     const Engine::GarbageHold hold(engine); // listeners may run a message loop (plugin editors do), and with it collectGarbage()
     std::vector<Entry> wanted;
     std::vector<std::unique_ptr<NodeBase>> nodes;

@@ -166,6 +166,9 @@ public:
         // Returns what to tell the user; empty if the whole preset was loaded.
         juce::String loadPreset(const juce::String& name)
         {
+            // From a plugin's message loop inside the change: the chain and `current` would end up as different presets.
+            if (controller.isChanging())
+                return "MicChain is still changing the chain, so the preset \"" + name + "\" was not loaded. Try again when the change is done.";
             const auto tree = store.loadPreset(name);
             juce::StringArray corrected; // not shown: a replaced value was unusable, so nothing is lost
             if (!restore(controller, tree, corrected))
@@ -449,7 +452,9 @@ public:
         }
         void saveAs()
         {
-            const auto name = current; // before prepareSave(), which may run a message loop that loads another preset
+            const auto hold = controller.holdGarbage(); // first: closing an old plugin may run a message loop that loads another preset
+            // Before prepareSave(), which may do so too. While a preset loads, `current` is still the one before it.
+            const auto name = controller.isChanging() ? juce::String() : current;
             askPresetName("Preset name:", name, prepareSave());
         }
         void askPresetName(const juce::String& message, const juce::String& initial, std::function<void(const juce::String&)> save)

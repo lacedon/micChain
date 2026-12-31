@@ -433,6 +433,22 @@ TEST_CASE("cli: a command during a chain change is refused and does not disturb 
     CHECK(f.w.current == "A");
 }
 
+TEST_CASE("cli: a preset that the window refuses is an error without an alert", "[cli]")
+{
+    CliRig f;
+    f.r.registerNode("test.slow", "Slow", [&]
+    {
+        f.check({ "preset", "select", "A" }, 1, "MicChain is still changing the chain, so the preset \"A\" was not loaded. Try again when the change is done.");
+        return std::make_unique<PluginNode>(std::make_unique<Fake>("Slow"), desc("Slow", "Maker"));
+    });
+    f.save("A", { "gate" });
+    f.w.current = "A";
+    f.w.appendNode("test.slow");
+    CHECK(f.alerts == 0);
+    CHECK(f.c.size() == 2);
+    CHECK(f.w.current == "A");
+}
+
 TEST_CASE("cli: mute works while the chain is busy", "[cli]") // as the shortcut does: a plugin can keep a dialog open in there
 {
     struct Slow : Fake

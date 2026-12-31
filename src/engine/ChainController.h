@@ -31,6 +31,9 @@ public:
     void loadDefault();                   // gain, gate, eq, compressor, limiter; fresh ids
     void reload();                        // re-creates every node, keeping ids, state and bypass
 
+    // True while the chain is replaced, until all listeners were notified. Plugin code that runs in there may run a message loop.
+    bool isChanging() const { return changing; }
+
     int size() const;
     EntryId entryId(int index) const;     // invalidId if out of range
     juce::String typeId(int index) const;
@@ -51,5 +54,6 @@ private:
     // entries: its garbage collection runs node destructors, which may run a message loop that edits the chain.
     void rebuild(const Engine::GarbageHold&, std::vector<Entry> wanted);
     EntryId nextId = 1;
+    bool changing = false;
 };
 }
