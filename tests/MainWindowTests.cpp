@@ -1283,3 +1283,196 @@ TEST_CASE("Content: loading a link returns before the answer arrives", "[ui][win
         CHECK(ui.errors.isEmpty());
     }
 }
+
+// ---- a preset chosen while the chain is changing (#127) --------------------------------------------------------------------------
+
+namespace
+{
+// A chain with a plugin that runs code (a message loop, in a real one) at one moment of a chain change.
+struct ChangingRig : ContentRig, juce::ChangeListener
+{
+    std::function<void()> onCreate, onPrepare, onNotify, onDestroy;
+    static void once(std::function<void()>& f) { if (auto g = std::exchange(f, nullptr)) g(); }
+    struct Slow : Fake
+    {
+        ChangingRig& rig;
+        explicit Slow(ChangingRig& x) : Fake("Slow"), rig(x) {}
+        ~Slow() override { once(rig.onDestroy); }
+        void prepareToPlay(double, int) override { once(rig.onPrepare); }
+    };
+    MainWindow::Content& w;
+    Dialogs ui { w };
+    const juce::StringArray names { "A", "B", "Start" };
+
+    ChangingRig() : w(build())
+    {
+        r.registerNode("slow", "Slow", [this]
+        {
+            once(onCreate);
+            return std::make_unique<PluginNode>(std::make_unique<Slow>(*this), desc("Slow", "Test"));
+        });
+        save("A", { "gate" });
+        save("B", { "slow", "eq", "gain" });
+        save("Start", { "slow", "limiter" });
+        choose("Start");
+        c.addChangeListener(this);
+    }
+    ~ChangingRig() override { c.removeChangeListener(this); }
+    void changeListenerCallback(juce::ChangeBroadcaster*) override { once(onNotify); }
+    void save(const juce::String& name, const std::vector<juce::String>& types)
+    {
+        std::vector<ChainController::EntrySpec> specs;
+        for (auto& t : types) specs.push_back({ t, false, {} });
+        c.loadEntries(specs);
+        REQUIRE(store.savePreset(name, toValueTree(c)));
+    }
+    void choose(const juce::String& name) { w.menuChosen(names.indexOf(name) + 1, names); }
+    juce::StringArray chain() const { return typesIn(toValueTree(c)); }
+};
+}
+
+TEST_CASE("Content: a preset chosen while the chain is changing is refused with a message", "[ui][window][preset]")
+{
+    ChangingRig f;
+    auto& w = f.w;
+    const auto moment = GENERATE(&ChangingRig::onCreate, &ChangingRig::onPrepare, &ChangingRig::onNotify);
+    const juce::String action = GENERATE("load", "add", "remove", "move", "reload");
+    CAPTURE(action, moment == &ChangingRig::onCreate, moment == &ChangingRig::onPrepare);
+    REQUIRE(f.chain() == juce::StringArray { "slow", "limiter" });
+
+    const int loads = w.loads;
+    int chosen = 0;
+    f.*moment = [&]
+    {
+        const auto before = f.chain();
+        for (int i = 0; i < 2; ++i) // the second while the first message is still open
+        {
+            f.choose("A");
+            ++chosen;
+            CHECK(f.chain() == before);
+            CHECK(w.current == "Start");
+            CHECK(w.loads == loads);
+        }
+    };
+    juce::StringArray expected { "slow", "limiter" };
+    if (action == "load") { f.choose("B"); expected = { "slow", "eq", "gain" }; }
+    if (action == "add") { w.appendNode("slow"); expected.add("slow"); }
+    if (action == "remove") { CHECK(f.c.remove(f.c.entryId(1))); expected.remove(1); }
+    if (action == "move") { CHECK(f.c.move(f.c.entryId(0), 1)); expected.move(0, 1); }
+    if (action == "reload") f.c.reload();
+
+    CHECK(chosen == 2);
+    const juce::String message = "MicChain is still changing the chain, so the preset \"A\" was not loaded. Try again when the change is done.";
+    CHECK(f.ui.errors == juce::StringArray { message, message });
+    CHECK(f.chain() == expected);
+    CHECK(w.current == (action == "load" ? "B" : "Start"));
+
+    // "Save as..." with the suggested name must not put this chain into the refused preset
+    w.saveAs();
+    CHECK(f.ui.initial == w.current);
+    f.ui.answer(f.ui.initial);
+    REQUIRE(f.ui.yes);
+    f.ui.yes();
+    CHECK(typesIn(f.store.loadPreset(w.current)) == expected);
+    CHECK(typesIn(f.store.loadPreset("A")) == juce::StringArray { "gate" });
+
+    f.choose("A"); // the change is done
+    CHECK(f.ui.errors.size() == 2);
+    CHECK(f.chain() == juce::StringArray { "gate" });
+    CHECK(w.current == "A");
+}
+
+TEST_CASE("Content: presets load again after a plugin threw during a chain change", "[ui][window][preset]")
+{
+    ChangingRig f;
+    const auto moment = GENERATE(&ChangingRig::onCreate, &ChangingRig::onPrepare, &ChangingRig::onNotify);
+    const bool load = GENERATE(true, false);
+    f.*moment = [] { throw std::runtime_error("plugin"); };
+    if (load) CHECK_THROWS(f.choose("B"));
+    else CHECK_THROWS(f.w.appendNode("slow"));
+    f.choose("A");
+    CHECK(f.ui.errors.isEmpty());
+    CHECK(f.chain() == juce::StringArray { "gate" });
+    CHECK(f.w.current == "A");
+}
+
+TEST_CASE("Content: a preset chosen after an edit inside a chain change is refused too", "[ui][window][preset]")
+{
+    ChangingRig f;
+    f.onNotify = [&] { f.c.insert(0, "gain"); f.choose("A"); };
+    f.choose("B");
+    CHECK(f.ui.errors.size() == 1);
+    CHECK(f.chain() == juce::StringArray { "gain", "slow", "eq", "gain" });
+    CHECK(f.w.current == "B");
+}
+
+TEST_CASE("Content: a preset chosen while a removed plugin closes", "[ui][window][preset]")
+{
+    ChangingRig f;
+    f.c.remove(f.c.entryId(0)); // the old plugin is kept until the next collection
+    f.onDestroy = [&] { f.choose("A"); };
+
+    SECTION("is refused if another preset is being loaded")
+    {
+        f.choose("B");
+        CHECK(f.ui.errors.size() == 1);
+        CHECK(f.chain() == juce::StringArray { "slow", "eq", "gain" });
+        CHECK(f.w.current == "B");
+    }
+    SECTION("is the one that Save as suggests and saves")
+    {
+        f.w.saveAs();
+        CHECK(f.ui.errors.isEmpty());
+        CHECK(f.w.current == "A");
+        CHECK(f.ui.initial == "A");
+        f.ui.answer("Copy");
+        CHECK(typesIn(f.store.loadPreset("Copy")) == juce::StringArray { "gate" });
+    }
+    CHECK(f.onDestroy == nullptr);
+}
+
+TEST_CASE("Content: Save as while a preset is being loaded suggests no name", "[ui][window][preset]") // the old one is still marked
+{
+    ChangingRig f;
+    f.onNotify = [&] { f.w.saveAs(); };
+    f.choose("B");
+    CHECK(f.ui.title == "Save preset");
+    CHECK(f.ui.initial.isEmpty());
+    f.ui.answer("Copy");
+    CHECK(typesIn(f.store.loadPreset("Copy")) == juce::StringArray { "slow", "eq", "gain" });
+    CHECK(f.w.current == "B");
+}
+
+TEST_CASE("Content: Export suggests and writes the name of the preset in the chain", "[ui][window][preset]")
+{
+    ChangingRig f;
+    const auto exported = [&]
+    {
+        REQUIRE(f.ui.choose);
+        const auto file = f.dir.getChildFile("out.json");
+        f.ui.choose(file);
+        juce::FileInputStream in(file);
+        return readPreset(in);
+    };
+    SECTION("no name while a preset is being loaded") // the old one is still marked
+    {
+        f.onNotify = [&] { f.w.exportPreset(); };
+        f.choose("B");
+        CHECK(f.ui.suggested == "Preset.json");
+        const auto preset = exported();
+        CHECK(preset.name == "Preset");
+        CHECK(typesIn(preset.tree).size() == 3); // B; an import makes its own type id for the plugin
+    }
+    SECTION("the one loaded while a removed plugin closes")
+    {
+        f.c.remove(f.c.entryId(0));
+        f.onDestroy = [&] { f.choose("A"); };
+        f.w.exportPreset();
+        CHECK(f.w.current == "A");
+        CHECK(f.ui.suggested == "A.json");
+        const auto preset = exported();
+        CHECK(preset.name == "A");
+        CHECK(typesIn(preset.tree) == juce::StringArray { "gate" });
+    }
+    CHECK(f.ui.errors.isEmpty());
+}
