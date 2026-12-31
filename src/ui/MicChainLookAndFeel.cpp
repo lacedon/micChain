@@ -77,7 +77,7 @@ juce::MouseCursor MicChainLookAndFeel::getMouseCursorFor(juce::Component& c)
 {
     const bool clickable = dynamic_cast<juce::Button*>(&c) || dynamic_cast<juce::ComboBox*>(&c) || dynamic_cast<juce::Slider*>(&c);
     if (!clickable) return LookAndFeel_V4::getMouseCursorFor(c);
-    if (!c.isEnabled()) return juce::MouseCursor::NormalCursor; // also overrides an explicit hand (Scan while scanning)
+    if (!c.isEnabled()) return juce::MouseCursor::NormalCursor; // also overrides an explicit hand
     const auto own = c.getMouseCursor();
     return own == juce::MouseCursor::NormalCursor ? juce::MouseCursor::PointingHandCursor : own;
 }

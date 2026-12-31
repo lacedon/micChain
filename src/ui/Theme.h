@@ -78,6 +78,8 @@ constexpr int focusRingOutset = 3; // from the edge of a control to the outer ed
 // (MicChainLookAndFeel::createFocusOutlineForComponent). A click does not focus it, so mouse users see no ring.
 // Space then does what Return does.
 void showKeyboardFocus(juce::Component&);
+// The control in c's window that has the keyboard focus, or gets it back with the window. nullptr: none, or the window itself.
+juce::Component* windowFocus(const juce::Component& c);
 // Presses a focused control if the key is Space without a modifier; false for every other key. A held Space presses once.
 bool pressWithSpace(juce::Component&, const juce::KeyPress&);
 extern std::function<bool()> isKeyRepeat; // platform::isKeyRepeat; tests replace it

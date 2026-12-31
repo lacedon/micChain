@@ -54,8 +54,8 @@ void AddChainPanel::LinesLabel::mouseMove(const juce::MouseEvent& e)
 void AccentButton::paintButton(juce::Graphics& g, bool over, bool down)
 {
     const auto accent = juce::Colour(theme::accent);
-    const float alpha = isEnabled() ? 1.f : theme::disabledAlpha;
-    g.setColour((down ? accent.darker(0.1f) : over ? accent.brighter(0.1f) : accent).withMultipliedAlpha(alpha));
+    const float alpha = busy ? theme::disabledAlpha : 1.f;
+    g.setColour((busy ? accent : down ? accent.darker(0.1f) : over ? accent.brighter(0.1f) : accent).withMultipliedAlpha(alpha));
     g.fillRoundedRectangle(getLocalBounds().toFloat(), theme::radius);
     g.setColour(juce::Colour(theme::onAccent).withMultipliedAlpha(alpha)); // the label stays dark in every theme
     g.setFont(theme::font(theme::fontLabel, true));
@@ -111,7 +111,7 @@ AddChainPanel::AddChainPanel(const NodeRegistry& r, const juce::KnownPluginList&
     content.addAndMakeVisible(help);
     noPlugins.setFont(theme::font(theme::fontBody));
     noPlugins.setText("No plugins found.", juce::dontSendNotification);
-    scan.onClick = [this] { if (onScan) onScan(); };
+    scan.onClick = [this] { if (!scanning && onScan) onScan(); };
     theme::showKeyboardFocus(scan);
     content.addAndMakeVisible(scan);
     vp.setViewedComponent(&content, false);
@@ -123,14 +123,17 @@ AddChainPanel::AddChainPanel(const NodeRegistry& r, const juce::KnownPluginList&
 
 void AddChainPanel::refresh()
 {
-    for (auto& [b, _] : groups) content.removeChildComponent(b.get());
-    for (auto& i : items) content.removeChildComponent(i.get());
-    groups.clear();
-    items.clear();
-    auto add = [this](const juce::String& label, const juce::String& typeId)
+    // A button whose type or manufacturer is still there is used again: a new one would lose the keyboard focus.
+    auto oldGroups = std::exchange(groups, {}); // what is left in them goes at the end
+    auto oldItems = std::exchange(items, {});
+    auto add = [&](const juce::String& label, const juce::String& typeId)
     {
+        std::unique_ptr<OutlinedButton> kept;
+        for (auto& o : oldItems) if (o != nullptr && o->getComponentID() == typeId) { kept = std::move(o); break; }
+        if (kept != nullptr) return items.emplace_back(std::move(kept)).get(); // the ID of a plugin contains its name
         auto& b = *items.emplace_back(std::make_unique<OutlinedButton>("+ " + label));
         b.setTitle("Add " + label);
+        b.setComponentID(typeId);
         b.onClick = [this, typeId] { if (onAdd) onAdd(typeId); };
         theme::showKeyboardFocus(b);
         content.addAndMakeVisible(b);
@@ -141,15 +144,20 @@ void AddChainPanel::refresh()
     numBuiltIns = items.size();
     for (auto& grp : buildPluginMenuModel(plugins))
     {
-        auto& [btn, entries] = groups.emplace_back(std::make_unique<GroupButton>(grp.manufacturer), std::vector<OutlinedButton*> {});
-        btn->setTitle(grp.manufacturer + " plugins");
-        btn->onClick = [this, m = grp.manufacturer]
+        auto& [btn, entries] = groups.emplace_back();
+        for (auto& [o, _] : oldGroups) if (o != nullptr && o->getButtonText() == grp.manufacturer) { btn = std::move(o); break; }
+        if (btn == nullptr)
         {
-            if (!expanded.erase(m)) expanded.insert(m);
-            resized(); // only visibility and positions change: the clicked button stays alive
-        };
-        theme::showKeyboardFocus(*btn);
-        content.addAndMakeVisible(*btn);
+            btn = std::make_unique<GroupButton>(grp.manufacturer);
+            btn->setTitle(grp.manufacturer + " plugins");
+            btn->onClick = [this, m = grp.manufacturer]
+            {
+                if (!expanded.erase(m)) expanded.insert(m);
+                resized(); // only visibility and positions change: the clicked button stays alive
+            };
+            theme::showKeyboardFocus(*btn);
+            content.addAndMakeVisible(*btn);
+        }
         for (auto& e : grp.entries) entries.push_back(add(e.label, e.typeId));
     }
     noPlugins.setVisible(groups.empty());
@@ -171,7 +179,7 @@ void AddChainPanel::refresh()
 void AddChainPanel::setScanStatus(bool isScanning, const juce::String& text)
 {
     scanning = isScanning;
-    scan.setEnabled(!scanning);
+    scan.setBusy(scanning);
     if (scanning) scan.setButtonText(text);
     else { status = text; scan.setTooltip(text); refresh(); }
     resized();

@@ -42,6 +42,12 @@ public:
     }
     void lookAndFeelChanged() override { setBackgroundColour(juce::Colour(micchain::theme::current().surface)); }
     bool keyPressed(const juce::KeyPress& k) override { return content.handleTab(k) || content.canvas.handleShortcut(k) || DocumentWindow::keyPressed(k); }
+    void focusOfChildComponentChanged(FocusChangeType cause) override
+    {
+        DocumentWindow::focusOfChildComponentChanged(cause);
+        if (!hasKeyboardFocus(true)) return;
+        if (auto* tile = std::exchange(content.focusLater, {}).getComponent(); tile != nullptr && tile->isSelected()) content.canvas.focusTile(*tile);
+    }
     void closeButtonPressed() override { setVisible(false); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
     void showWindow()
     {
@@ -78,7 +84,7 @@ public:
         {
             addPanel.onScan = [this] { scanJob.start(); };
             addPanel.onAdd = [this](const juce::String& typeId) { appendNode(typeId); };
-            scanJob.onStatus = [this](const juce::String& t) { addPanel.setScanStatus(scanJob.isScanning(), t); };
+            scanJob.onStatus = [this](const juce::String& t) { showScanStatus(scanJob.isScanning(), t); };
             scanJob.onError = [this](const juce::String& e) { showError(e); };
             // body controls end up in the model hub's callbacks (wired by Main.cpp)
             inspector.onMicChanged = [this](juce::String u) { if (header.onMicChanged) header.onMicChanged(u); };
@@ -100,9 +106,10 @@ public:
                 const auto id = canvas.selectedEntry();
                 const auto index = controller.indexOf(id);
                 if (index < 0) return;
+                const bool fromKeyboard = usesKeyboard();
                 if (onRetryPlugin) onRetryPlugin(controller.typeId(index));
                 controller.reload();
-                select(id);
+                showResult(id, fromKeyboard);
             };
             addChildComponent(addPanel);
             saveWarning.setFont(micchain::theme::font(micchain::theme::fontBody));
@@ -202,9 +209,36 @@ public:
         // Add Chain item click: append before Output, then select the new node and show its screen.
         void appendNode(const juce::String& typeId)
         {
+            const bool fromKeyboard = usesKeyboard();
             const auto id = controller.insert(controller.size(), typeId);
-            if (id != micchain::ChainController::invalidId) select(id);
+            if (id != micchain::ChainController::invalidId) showResult(id, fromKeyboard);
         }
+        // A click does not focus a body button, so the keyboard is in use. Ask before the chain changes: plugins may move the focus.
+        static bool usesKeyboard() { return dynamic_cast<juce::Button*>(getCurrentlyFocusedComponent()) != nullptr; }
+        // The list moves when a scan starts and ends. A focused row that is in view stays in view.
+        void showScanStatus(bool scanning, const juce::String& text)
+        {
+            juce::Component::SafePointer<juce::Component> row = micchain::theme::windowFocus(*this);
+            auto* view = addPanel.isParentOf(row) ? row->findParentComponentOfClass<juce::Viewport>() : nullptr;
+            const bool inView = view != nullptr && view->getLocalBounds().contains(view->getLocalArea(row, row->getLocalBounds()));
+            const int y = row != nullptr ? row->getY() : 0;
+            addPanel.setScanStatus(scanning, text);
+            if (inView && row != nullptr && row->getY() != y) scrollTo(*row); // not on every progress text: the user may be scrolling
+        }
+        // Selects the node a body button added or reloaded. The button goes away, so from the keyboard its focus moves on to the tile,
+        // unless the user moved it out of the body, which select() replaces, while the plugin was loading.
+        void showResult(micchain::ChainController::EntryId id, bool fromKeyboard)
+        {
+            auto* now = micchain::theme::windowFocus(*this);
+            if (auto* tile = canvas.tileForEntry(id); tile != nullptr && fromKeyboard && (now == nullptr || addPanel.isParentOf(now) || inspector.isParentOf(now) || tile->isParentOf(now)))
+            {
+                if (auto* peer = getPeer(); peer != nullptr && peer->isFocused()) canvas.focusTile(*tile); // before select(), in which a plugin's editor window takes the focus
+                else focusLater = tile;
+            }
+            select(id);
+        }
+        // Set if a dialog or another app has the focus: MainWindow focuses the tile when it gets the focus back.
+        juce::Component::SafePointer<micchain::NodeTile> focusLater;
         // The body switch. Called for every sidebar selection change, including invalidId when the selected node was removed.
         void showBody(micchain::ChainController::EntryId id)
         {

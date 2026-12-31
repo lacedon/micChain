@@ -200,7 +200,7 @@ States not in Figma:
 |---|---|
 | No plugins known (never scanned / none found) | Under "Plugins": `No plugins found.` (12 Regular), then a **Scan Plugins** outlined button (same style as list items) |
 | Plugins known | A small outlined **Rescan** button (w 64) on the same line as the "Plugins" heading, right of it |
-| Scanning | The Scan/Rescan button is disabled (50% opacity) and its text is `PluginScanJob::onStatus` text (e.g. "Scanning 3/40…"). The list refreshes when the scan ends; the final status goes to the button tooltip, as today |
+| Scanning | The Scan/Rescan button is busy (50% opacity, no shadow or hover, a press does nothing; it keeps the keyboard focus) and its text is `PluginScanJob::onStatus` text (e.g. "Scanning 3/40…"). The list refreshes when the scan ends; the final status goes to the button tooltip, as today |
 
 ### 4.7 Missing plugin (not in Figma)
 
