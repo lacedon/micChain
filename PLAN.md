@@ -49,7 +49,7 @@ The app sums this from CoreAudio properties (`kAudioDevicePropertyLatency`, `Saf
 ### Real-time rules (enforced in review and tests)
 The audio callback never allocates, locks, logs, does I/O or touches the UI.
 - **Parameters:** `std::atomic<float>` (via `AudioProcessorValueTreeState`). Each node smooths them with `juce::SmoothedValue`.
-- **Structural changes (add/remove/reorder/load preset):** build a new `Chain` on the message thread and call `prepareToPlay` on it. Then publish it with an atomic pointer swap. The old chain goes onto a lock-free "graveyard" queue and the message thread frees it. Do a short crossfade (~5 ms) on swap to avoid clicks.
+- **Structural changes (add/remove/reorder/load preset):** build a new `Chain` on the message thread and call `prepareToPlay` on it. Then publish it with an atomic pointer swap. The old chain goes onto a lock-free "graveyard" queue and the message thread frees it. Do a short crossfade (~5 ms) on swap to avoid clicks. The old chain plays on for the latency of the new one first, because the new one is silent until then.
 - **Meters:** each node writes peak/RMS/gain reduction into `std::atomic<float>`; the UI polls them.
 
 ### Node interface

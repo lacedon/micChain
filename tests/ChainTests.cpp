@@ -3,6 +3,8 @@
 #include <cfloat>
 #include <cmath>
 #include <cstring>
+#include <random>
+#include "AllocHook.h"
 #include "ChainHarness.h"
 #include "nodes/BuiltInNodes.h"
 using namespace micchain;
@@ -211,6 +213,241 @@ TEST_CASE("crossfade: publish landing mid-crossfade waits; output stays continuo
     }
     CHECK(Tracking::live == 0);
     CHECK(Tracking::destroyedElsewhere == 0);
+}
+namespace
+{
+using Nodes = std::vector<std::unique_ptr<NodeBase>>;
+std::unique_ptr<NodeBase> late(int samples, bool bypassed = false)
+{
+    auto n = std::make_unique<LateNode>(samples);
+    n->setBypassed(bypassed);
+    return n;
+}
+std::unique_ptr<Chain> twoOf(std::unique_ptr<NodeBase> a, std::unique_ptr<NodeBase> b)
+{
+    Nodes v;
+    v.push_back(std::move(a)); v.push_back(std::move(b));
+    return std::make_unique<Chain>(std::move(v));
+}
+std::unique_ptr<Chain> builtIn(const juce::String& id, double lookahead = 0.0)
+{
+    auto n = NodeRegistry::builtIn().create(id);
+    if (lookahead > 0.0) set(*n, "lookahead", lookahead);
+    return chainOf(std::move(n));
+}
+
+// A sine (200 Hz) through the engine.
+struct EngineTone
+{
+    double sr = kSr;
+    int block = kBlock;
+    Engine e {};
+    std::vector<float> in {}, out {};
+    EngineTone(double rate, int size, std::unique_ptr<Chain> first) : sr(rate), block(size)
+    {
+        e.setRouting(0, { 0 });
+        e.prepare(sr, block);
+        e.publishChain(std::move(first));
+        run((int) (0.3 * sr));
+    }
+    void run(int n)
+    {
+        for (int len; n > 0; n -= len)
+        {
+            len = std::min(n, block);
+            const auto at = in.size();
+            for (int i = 0; i < len; ++i) in.push_back(0.1f * (float) std::sin(juce::MathConstants<double>::twoPi * 200.0 * (double) in.size() / sr));
+            out.resize(in.size());
+            const float* i[1] = { in.data() + at };
+            float* o[1] = { out.data() + at };
+            e.audioDeviceIOCallbackWithContext(i, 1, o, 1, len, {});
+        }
+    }
+};
+
+// `change` at 20 points of the wave. CHECKs that the sine gets no steeper (step), quieter (gap) or louder than before and after.
+void checkSmooth(const std::function<std::unique_ptr<Chain>()>& first, const std::function<void(EngineTone&)>& change, double sr = kSr, int block = kBlock, float limit = 1.3f)
+{
+    float step = 0.f, louder = 0.f; int gap = 0;
+    for (int k = 0; k < 20; ++k)
+    {
+        EngineTone t { sr, block, first() };
+        t.run(1 + (int) (0.0006 * sr) * k);
+        const int from = (int) t.out.size(), ms50 = (int) (0.05 * sr);
+        change(t);
+        t.run((int) (0.4 * sr));
+        const std::vector<float> before(t.out.begin() + from - ms50, t.out.begin() + from), after(t.out.end() - ms50, t.out.end()),
+                                 during(t.out.begin() + from - 1, t.out.end());
+        step = std::max(step, steepest(during, 1) / std::max(steepest(before, 1), steepest(after, 1)));
+        louder = std::max(louder, peakDb(during, 0) - std::max(peakDb(before, 0), peakDb(after, 0)));
+        int quiet = 0;
+        for (float x : during) { quiet = std::abs(x) < 1e-4f ? quiet + 1 : 0; gap = std::max(gap, quiet); }
+    }
+    INFO(sr << " Hz, blocks of " << block);
+    CHECK(step <= limit);
+    CHECK(louder <= 0.5f);
+    CHECK(gap <= (int) (0.0002 * sr)); // the sine crosses zero
+}
+}
+TEST_CASE("crossfade: a new chain with latency makes no step and no gap")
+{
+    using Make = std::function<std::unique_ptr<Chain>()>;
+    const Make none = [] { return gains({ 1.f }); }, pitch = [] { return builtIn("pitch"); }, limiter = [] { return builtIn("limiter", 3.0); },
+               ms7 = [] { return chainOf(late(337)); }, ms85 = [] { return chainOf(late(4096)); };
+    struct { const char* name; Make from, to; } cases[] = { { "pitch stays", pitch, pitch }, { "pitch added", none, pitch }, { "lookahead stays", limiter, limiter },
+        { "lookahead added", none, limiter }, { "337 stays", ms7, ms7 }, { "337 added", none, ms7 }, { "4096 stays", ms85, ms85 }, { "4096 added", none, ms85 },
+        { "337 to 4096", ms7, ms85 }, { "4096 to 337", ms85, ms7 }, { "4096 removed", ms85, none } };
+    for (auto& c : cases)
+    {
+        INFO(c.name);
+        checkSmooth(c.from, [&](EngineTone& t) { t.e.publishChain(c.to()); });
+    }
+    for (auto [sr, block] : { std::pair { 48000.0, 1 }, { 48000.0, 4096 }, { 44100.0, 512 }, { 192000.0, 32 } })
+        checkSmooth(ms7, [&](EngineTone& t) { t.e.publishChain(ms7()); }, sr, block);
+}
+TEST_CASE("crossfade: the old chain plays until the new one has sound")
+{
+    for (int block : { 1, 64, 337, 4096 })
+        for (int latency : { 0, 337, 4096 }) // 0: the crossfade starts at once
+        {
+            EngineTone t { kSr, block, chainOf(late(500)) };
+            const auto from = t.out.size();
+            t.e.publishChain(chainOf(late(latency)));
+            t.run(6000);
+            INFO("blocks of " << block << ", latency " << latency);
+            for (size_t i = 0; i < 6000; ++i)
+            {
+                const float mix = juce::jlimit(0.f, 1.f, (float) ((int) i + 1 - latency) / 240.f);
+                const float before = t.in[from + i - 500], after = t.in[from + i - (size_t) latency];
+                if (mix <= 0.f) REQUIRE(t.out[from + i] == before);
+                else if (mix >= 1.f) REQUIRE(t.out[from + i] == after);
+                else REQUIRE_THAT(t.out[from + i], WithinAbs(before * (1.f - mix) + after * mix, 1e-6));
+            }
+        }
+}
+TEST_CASE("crossfade: the first chain is not delayed")
+{
+    EngineTone t { kSr, kBlock, chainOf(late(337)) };
+    for (size_t i = 0; i < 337; ++i) REQUIRE_THAT(t.out[i], WithinAbs(t.in[i] * std::max(0.f, 1.f - (float) (i + 1) / 240.f), 1e-6));
+}
+TEST_CASE("crossfade: chains published while the new one is still silent")
+{
+    Tracking::reset();
+    const auto none = [] { return gains({ 1.f }); };
+    const auto ms7 = [] { return chainOf(late(337)); };
+    for (int wait : { 64, 400 }) // before the crossfade, and in it
+        checkSmooth(none, [&](EngineTone& t)
+        {
+            t.e.publishChain(ms7()); t.run(wait);
+            t.e.publishChain(chainOf(late(500)));
+            t.e.publishChain(chainOf(late(100))); // the last one wins
+            t.run(337 + 240 + 100 + 240 + 3 * kBlock);
+            CHECK(t.out.back() == t.in[t.in.size() - 1 - 100]);
+            t.e.collectGarbage();
+            CHECK(Tracking::live == 1);
+        });
+    checkSmooth(ms7, [&](EngineTone& t)
+    {
+        for (int k = 0; k < 10; ++k) { t.e.publishChain(k % 2 == 0 ? none() : ms7()); t.run(96); CHECK(Tracking::live <= 5); }
+        t.run(2000);
+        t.e.collectGarbage();
+        CHECK(Tracking::live == 1);
+    });
+    CHECK(Tracking::live == 0);
+}
+TEST_CASE("crossfade: a node is switched on or off while its chain is still silent")
+{
+    // The second node hears the first one's silence, so its own latency comes on top.
+    for (int wait : { 0, 128, 448 }) // before the first block, before the crossfade, and in it
+        for (bool on : { true, false })
+            for (size_t node : { 0u, 1u })
+            {
+                INFO("node " << node << (on ? " on after " : " off after ") << wait);
+                checkSmooth([] { return gains({ 1.f }); }, [&](EngineTone& t)
+                {
+                    auto c = twoOf(late(337, on && node == 0), late(337, on && node == 1));
+                    auto* n = c->node(node);
+                    t.e.publishChain(std::move(c)); t.run(wait);
+                    n->setBypassed(!on);
+                });
+            }
+}
+TEST_CASE("crossfade: a chain is replaced while one of its nodes crossfades")
+{
+    for (int wait : { 0, 128, 448 })
+        for (bool on : { true, false })
+        {
+            INFO((on ? "on, " : "off, ") << wait);
+            checkSmooth([&] { return chainOf(late(337, on)); }, [&](EngineTone& t)
+            {
+                auto c = chainOf(late(337, on));
+                auto* n = c->node(0);
+                t.e.publishChain(std::move(c)); t.run(1000);
+                n->setBypassed(!on); t.run(wait);
+                t.e.publishChain(chainOf(late(337, !on)));
+            }, kSr, kBlock, 1.5f); // off, 0: the node and the engine crossfade to the same input at once, so it gets there faster
+        }
+}
+TEST_CASE("crossfade: any chains, latencies, switches, mutes and block sizes in any order")
+{
+    // Every node only delays, so a constant input must come out as from an engine without a chain all the time: no gap, no peak.
+    Tracking::reset();
+    {
+        Rig r, noChain;
+        r.e.publishChain(nullptr);
+        r.blocks(6);
+        std::mt19937 rng(130);
+        const auto upTo = [&](int n) { return (int) (rng() % (unsigned) (n + 1)); };
+        NodeBase* nodes[2] = {};
+        float off = 0.f;
+        long allocs = 0;
+        for (int k = 0; k < 4000; ++k)
+        {
+            if (upTo(3) == 0)
+            {
+                auto c = twoOf(late(upTo(1) * upTo(900), upTo(1) == 0), late(upTo(1) * upTo(900), upTo(1) == 0));
+                for (size_t i : { 0u, 1u }) nodes[i] = c->node(i);
+                r.e.publishChain(std::move(c));
+            }
+            else if (auto* n = nodes[upTo(1)]) n->setBypassed(!n->isBypassed());
+            const bool raw = upTo(3) == 0, mute = upTo(7) == 0;
+            for (auto* e : { &r.e, &noChain.e }) { e->setRawCompare(raw); e->setMuted(mute); }
+            for (int left = upTo(700); left > 0;)
+            {
+                const int len = std::min(left, 1 + upTo(kBlock - 1));
+                allochook::NoAlloc g;
+                r.e.audioDeviceIOCallbackWithContext(r.inP, 1, r.outP, 2, len, {});
+                allocs += g.count();
+                noChain.e.audioDeviceIOCallbackWithContext(noChain.inP, 1, noChain.outP, 2, len, {});
+                for (size_t i = 0; i < (size_t) len; ++i) off = std::max(off, std::abs(r.out1[i] - noChain.out1[i]));
+                left -= len;
+            }
+            REQUIRE(Tracking::live <= 10); // current, fading, pending, and what the last publish left
+        }
+        CHECK(off <= 1e-5f);
+        CHECK(allocs == 0);
+    }
+    CHECK(Tracking::live == 0);
+    CHECK(Tracking::destroyedElsewhere == 0);
+}
+TEST_CASE("crossfade: a device restart starts a waiting crossfade again")
+{
+    Tracking::reset();
+    for (int wait : { 320, 448 }) // before the crossfade, and in it
+    {
+        EngineTone t { kSr, kBlock, gains({ 1.f }) };
+        t.e.publishChain(chainOf(late(337)));
+        t.run(wait);
+        t.e.prepare(44100.0, 128); // both chains are empty again
+        t.block = 128;
+        const auto from = t.out.size();
+        t.run(1024);
+        INFO(wait);
+        for (size_t i = from; i < from + 337; ++i) REQUIRE(t.out[i] == t.in[i]);
+        for (size_t i = from + 337 + 221; i < t.out.size(); ++i) REQUIRE(t.out[i] == t.in[i - 337]);
+        t.e.collectGarbage();
+        CHECK(Tracking::live == 1);
+    }
 }
 TEST_CASE("engine: prepare again (device restart) re-prepares live and pending chains")
 {

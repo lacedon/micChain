@@ -41,6 +41,7 @@ void Engine::prepare(double sampleRate, int block)
     rawStep = 1.f / (float) std::max(1, (int) std::lround(0.01 * sr));
     monSmooth.reset(sr, 0.02);
     monSmooth.setCurrentAndTargetValue(monGain.load());
+    if (fading != nullptr) fadePos = waited = 0; // both chains start empty again
     muteGain = -1.f; // read `muted` at the first block: it may still change until then
     const GarbageHold hold(*this); // a node's prepareToPlay() may run a message loop that replaces and collects its chain
     for (Chain* c : { current, fading, pending.load() })
@@ -113,12 +114,15 @@ void Engine::processChunk(const float* in, float* dst, int n) noexcept
     std::memcpy(oldWork.data(), in, sizeof(float) * (size_t) n);
     if (fading != nullptr) fading->process(oldWork.data(), n);
     if (current != nullptr) current->process(dst, n);
-    for (int i = 0; i < n; ++i)
+    // The new chain only gives silence for its latency: the old one plays until then. Before the first chain there is none.
+    const int wait = fadePos == 0 && fading != nullptr ? juce::jlimit(0, n, current->silentStart() - waited) : 0;
+    waited += wait;
+    std::copy_n(oldWork.begin(), wait, dst);
+    for (int i = wait; i < n; ++i)
     {
-        const float t = std::min(1.f, (float) (fadePos + i + 1) / (float) xfade);
+        const float t = std::min(1.f, (float) (++fadePos) / (float) xfade);
         dst[i] = oldWork[(size_t) i] * (1.f - t) + dst[i] * t;
     }
-    fadePos += n;
     if (fadePos >= xfade)
     {
         fadeActive = false;
@@ -141,7 +145,7 @@ void Engine::audioDeviceIOCallbackWithContext(const float* const* in, int numIn,
     if (!fadeActive && stuck == nullptr)
         if (Chain* p = pending.exchange(nullptr))
         {
-            fading = current; current = p; fadeActive = true; fadePos = 0;
+            fading = current; current = p; fadeActive = true; fadePos = waited = 0;
         }
 
     const int ic = inCh.load();

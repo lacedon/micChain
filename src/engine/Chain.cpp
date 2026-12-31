@@ -1,5 +1,6 @@
 #include "engine/Chain.h"
 #include "engine/Sanitise.h"
+#include <utility>
 namespace micchain
 {
 Chain::Chain(std::vector<std::unique_ptr<NodeBase>> n) : nodes(std::move(n)) {}
@@ -9,6 +10,10 @@ NodeBase* Chain::node(size_t i) const noexcept { return i < nodes.size() ? nodes
 void Chain::prepare(double sampleRate, int maxBlock)
 {
     for (auto& n : nodes) n->prepare(sampleRate, maxBlock);
+    latencies.clear();
+    for (auto& n : nodes) latencies.push_back(n->getLatencySamples());
+    silence = 0;
+    silentStart();
     prepared = true;
 }
 bool Chain::isPrepared() const noexcept { return prepared; }
@@ -19,6 +24,13 @@ void Chain::process(float* mono, int n) noexcept
     float* ch[1] = { mono };
     juce::AudioBuffer<float> buf(ch, 1, n); // non-owning view: no allocation
     for (auto& node : nodes) node->processBlock(buf, midi);
+}
+
+int Chain::silentStart() noexcept
+{
+    for (size_t i = 0; i < latencies.size(); ++i)
+        if (latencies[i] > 0 && !nodes[i]->isBypassed()) silence += std::exchange(latencies[i], 0);
+    return silence;
 }
 
 int Chain::totalLatencySamples() const noexcept

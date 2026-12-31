@@ -39,7 +39,8 @@ public:
 
     // Message thread. Engine prepares the chain itself (with the last prepare() values) before making it visible,
     // so any freshly built Chain may be passed. nullptr = pass-through. The audio thread crossfades (~5 ms, linear)
-    // from the previous chain (or dry input) to this one; the old chain goes to a fixed-capacity lock-free graveyard
+    // from the previous chain (or dry input) to this one. A chain with latency is silent at first: the previous chain
+    // plays on alone until that has passed. The old chain goes to a fixed-capacity lock-free graveyard
     // only after the crossfade completes, and is freed solely by collectGarbage() on the message thread.
     // Never fails: the graveyard is fixed-size, so publishChain first collects garbage; if the audio thread still
     // can't retire a chain (graveyard full, possible during a long GarbageHold) it keeps it and defers adopting new
@@ -102,6 +103,7 @@ private:
     Chain* stuck = nullptr;     // audio thread: retired chain waiting for a free graveyard slot
     bool fadeActive = false;
     int fadePos = 0, xfade = 240;
+    int waited = 0;             // audio thread: samples `current` has run before its crossfade
     double sr = 48000.0;
     int maxBlock = 512;
     std::vector<float> work, oldWork; // preallocated in prepare()
