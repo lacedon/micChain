@@ -15,7 +15,8 @@ namespace micchain
 //   "bN_q"        0.1..10   default 0.707 for bands 1,2,6; 1.0 for bells
 // Shelves use RBJ alpha = sin(w0)/(2Q) (Q 0.707 = maximally flat shelf slope).
 // Coefficients are recomputed only when a parameter changed since the last block (audio thread, no allocation).
-// v1 does not smooth coefficient changes (no zipper suppression).
+// A changed band crossfades from its old filter to a new one over 20 ms; a change during that waits for its end.
+// The new filter goes on with the old one's memory if the change is small (up to 1.25x in frequency, 2x in Q, 12 dB).
 // Latency 0.
 class EqNode : public NodeBase
 {
@@ -49,9 +50,21 @@ protected:
 
 private:
     double sampleRate = 48000.0;
-    std::array<Coeffs, kNumBands> coeffs {};
-    std::array<BandSpec, kNumBands> applied {}; // specs coeffs were computed from (change detection)
+    int fadeLength = 0; // samples
+    // Transposed direct form II. By default it changes nothing, like a band that is off.
+    struct Filter
+    {
+        Coeffs c;
+        double s1 = 0, s2 = 0;
+        double process(double in) noexcept;
+    };
+    struct Band
+    {
+        BandSpec applied { .freq = -1.0 }; // what `now` was made from (change detection); -1: nothing yet, so no crossfade
+        Filter now, old;                   // old: heard for another fadeLeft samples
+        int fadeLeft = 0;
+    };
+    std::array<Band, kNumBands> bands {};
     std::array<std::array<std::atomic<float>*, 4>, kNumBands> params {}; // on, freq, gain (null for band1), q
-    std::array<std::array<double, 2>, kNumBands> state {};
 };
 }

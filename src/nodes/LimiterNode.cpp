@@ -12,6 +12,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout layout()
     l.add(std::make_unique<P>(juce::ParameterID { "lookahead", 1 }, "Lookahead", R(0.f, 3.f), 0.f, units("ms")));
     return l;
 }
+static float ceilingGain(juce::AudioProcessorValueTreeState& a) { return juce::Decibels::decibelsToGain(a.getRawParameterValue("ceiling")->load()); }
 LimiterNode::LimiterNode() : NodeBase(layout()) {}
 void LimiterNode::prepareToPlay(double sr, int)
 {
@@ -19,6 +20,7 @@ void LimiterNode::prepareToPlay(double sr, int)
     delay.resize((size_t) std::ceil(0.003 * sr) + 1); // allocated here, never in processNode
     const int latency = juce::roundToInt(apvts.getRawParameterValue("lookahead")->load() * sr / 1000.0);
     window = std::min(latency, (int) delay.size() - 1) + 1;
+    ceiling.reset(sr, 0.02);
     reset();
     setLatencySamples(window - 1);
 }
@@ -28,18 +30,20 @@ void LimiterNode::reset()
     std::fill(delay.begin(), delay.end(), 0.f);
     pos = 0;
     gain = 1.f;
+    ceiling.setCurrentAndTargetValue(ceilingGain(apvts));
 }
 
 void LimiterNode::processNode(juce::AudioBuffer<float>& b)
 {
     juce::ScopedNoDenormals noDenormals;
-    const float ceiling = juce::Decibels::decibelsToGain(apvts.getRawParameterValue("ceiling")->load());
+    ceiling.setTargetValue(ceilingGain(apvts));
     const float rel = std::exp(-1.f / (0.001f * apvts.getRawParameterValue("release")->load() * (float) sampleRate));
-    const float knee = ceiling * 0.99f, room = ceiling - knee; // ~-0.09 dB; gain stage targets the knee, so the clip is only a safety net
 
     auto* x = b.getWritePointer(0);
     for (int i = 0; i < b.getNumSamples(); ++i)
     {
+        const float top = ceiling.getNextValue();
+        const float knee = top * 0.99f, room = top - knee; // ~-0.09 dB; gain stage targets the knee, so the clip is only a safety net
         delay[(size_t) pos] = x[i];
         pos = (pos + 1) % window;
         const float out = delay[(size_t) pos]; // oldest sample = input delayed by window-1 = latency
@@ -53,7 +57,7 @@ void LimiterNode::processNode(juce::AudioBuffer<float>& b)
 
         // safety net: gain already holds peaks at the knee, so this never engages in normal operation
         const float y = out * gain, a = std::abs(y);
-        const float clipped = a <= knee ? a : std::min(ceiling, knee + room * std::tanh((a - knee) / room));
+        const float clipped = a <= knee ? a : std::min(top, knee + room * std::tanh((a - knee) / room));
         x[i] = std::copysign(clipped, y);
     }
     gainReductionMeter.gainReduction.store(-juce::Decibels::gainToDecibels(gain, -120.f));

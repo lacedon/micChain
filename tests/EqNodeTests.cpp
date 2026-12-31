@@ -4,6 +4,7 @@
 #include <cmath>
 #include <vector>
 #include "AllocHook.h"
+#include "ChainHarness.h"
 #include "engine/NodeRegistry.h"
 #include "nodes/EqNode.h"
 using namespace micchain;
@@ -202,6 +203,222 @@ TEST_CASE("eq: parameter changes are picked up between blocks")
     r.set("b4_freq", 4000.f);
     CHECK_THAT(r.gainDb(4000.0), WithinAbs(-10.0, 0.2));
     CHECK_THAT(r.gainDb(1000.0), WithinAbs(0.0, 1.5));
+}
+TEST_CASE("eq: changing a band makes no step")
+{
+    struct Change { const char* id; double from, to; std::vector<std::pair<const char*, double>> others; };
+    const Change changes[] = {
+        { "b3_gain", 0, 18, {} }, { "b3_freq", 200, 2000, { { "b3_gain", 12 } } }, { "b3_q", 0.3, 10, { { "b3_gain", 12 } } },
+        { "b3_freq", 20, 20000, { { "b3_gain", 18 }, { "b3_q", 10 } } }, { "b3_on", 0, 1, { { "b3_gain", 12 } } },
+        { "b1_on", 0, 1, { { "b1_freq", 200 } } }, { "b1_freq", 20, 500, { { "b1_on", 1 } } }, { "b1_q", 0.3, 5, { { "b1_on", 1 }, { "b1_freq", 200 } } },
+        { "b2_gain", -18, 18, { { "b2_freq", 200 } } }, { "b2_freq", 50, 2000, { { "b2_gain", 12 } } }, { "b2_on", 0, 1, { { "b2_gain", 12 } } },
+        { "b6_gain", -18, 18, { { "b6_freq", 200 } } }, { "b6_freq", 50, 2000, { { "b6_gain", 12 } } }, { "b6_on", 0, 1, { { "b6_gain", 12 }, { "b6_freq", 200 } } },
+    };
+    for (auto& ch : changes)
+        for (int moves : { 1, 30 })
+        {
+            const bool isSwitch = juce::String(ch.id).endsWith("_on"), passesTone = ch.others.size() == 2 && ch.to == 20000;
+            if (moves > 1 && (isSwitch || passesTone)) continue; // the last one is really louder on the way, at the tone
+            auto c = test::chainOf(std::make_unique<EqNode>());
+            auto& n = *c->node(0);
+            for (auto [id, v] : ch.others) test::set(n, id, v);
+            c->prepare(test::kSr, test::kBlock);
+            INFO(ch.id << " " << ch.from << " - " << ch.to << " in " << moves << " moves");
+            CHECK(test::worstStep(*c, [&](double t) { test::set(n, ch.id, ch.from + (ch.to - ch.from) * t); }, moves) <= 1.3f);
+        }
+}
+// A narrow, low filter needs longer than a crossfade to build up: it must not start again at every small change.
+TEST_CASE("eq: a small change or a drag keeps the level of a narrow band")
+{
+    struct Band { const char* prefix; double hz, gain, q; };
+    const Band bands[] = { { "b3_", 50, -18, 10 }, { "b3_", 100, 18, 10 }, { "b3_", 50, -18, 1 }, { "b1_", 100, 0, 10 } };
+    struct Nudge { const char* id; double by; };
+    for (auto& band : bands)
+        for (auto [sr, block] : { std::pair { 48000.0, 64 }, { 44100.0, 512 }, { 192000.0, 32 } })
+            for (auto [id, by] : { Nudge { "gain", 0.1 }, { "gain", 2.5 }, { "gain", 11.5 }, { "freq", 0.004 * band.hz }, { "q", -0.05 * band.q }, { "q", -0.4 * band.q } })
+            {
+                if (juce::String(id) == "gain" && band.gain == 0) continue;
+                auto c = test::chainOf(std::make_unique<EqNode>());
+                auto& n = *c->node(0);
+                auto param = [&](const char* name) { return juce::String(band.prefix) + name; };
+                if (band.gain == 0) test::set(n, "b1_on", 1); else test::set(n, param("gain"), band.gain);
+                test::set(n, param("freq"), band.hz);
+                test::set(n, param("q"), band.q);
+                c->prepare(sr, block);
+                test::Tone t { *c, sr, block, band.hz };
+                const int period = (int) std::ceil(sr / band.hz);
+                auto level = [&](int samples) { const auto from = t.out.size(); t.run(samples); return test::peakDb(t.out, from); };
+                t.run((int) sr);
+                const float before = level(period);
+                const double at = juce::String(id) == "gain" ? band.gain : juce::String(id) == "freq" ? band.hz : band.q;
+                const double sign = at > 0 && juce::String(id) == "gain" ? -1 : 1;
+                std::vector<float> levels;
+                auto measure = [&] { for (int i = 0; i < 25; ++i) levels.push_back(level(period)); };
+                INFO(band.prefix << " " << band.hz << " Hz, " << band.gain << " dB, Q " << band.q << ": " << id << " by " << by << " at " << sr);
+                test::set(n, param(id), at + sign * by);
+                measure();
+                t.run((int) sr);
+                const float after = level(period);
+                for (float l : levels) { REQUIRE(l <= std::max(before, after) + 1.f); REQUIRE(l >= std::min(before, after) - 1.f); }
+                // The same way back in a drag of 2 s
+                levels.clear();
+                for (int k = 1; k <= 100; ++k)
+                {
+                    test::set(n, param(id), at + sign * by * (1.0 - k / 100.0));
+                    levels.push_back(level(std::max(period, (int) (0.02 * sr))));
+                }
+                for (float l : levels) { REQUIRE(l <= std::max(before, after) + 1.f); REQUIRE(l >= std::min(before, after) - 1.f); }
+            }
+}
+TEST_CASE("eq: a small change is up to 1.25x in frequency, 2x in Q and 12 dB")
+{
+    struct Limit { const char* id; double from, inside, outside; };
+    for (auto [id, from, inside, outside] : { Limit { "b3_freq", 100, 124, 126 }, { "b3_freq", 100, 81, 79 },
+                                              { "b3_q", 4, 7.9, 8.1 }, { "b3_q", 4, 2.05, 1.95 },
+                                              { "b3_gain", 3, 14.9, 15.1 }, { "b3_gain", 3, -8.9, -9.1 } })
+        for (double to : { inside, outside })
+        {
+            Rig r;
+            r.set("b3_freq", 100); r.set("b3_q", 4); r.set("b3_gain", 3);
+            r.feed(100.0, 0.5f, 500.0);
+            r.set(id, (float) to);
+            r.feed(100.0, 0.f, 24.0); // the old filter fades out; in silence only a filter that kept its memory still rings
+            const auto rest = r.feed(100.0, 0.f, 4.0);
+            INFO(id << " " << from << " -> " << to);
+            CHECK(std::any_of(rest.begin(), rest.end(), [](float x) { return std::abs(x) > 1e-6f; }) == (to == inside)); // less: rounding in the flat bands
+        }
+}
+TEST_CASE("eq: a narrow notch that sweeps over a hum takes it away")
+{
+    auto c = test::chainOf(std::make_unique<EqNode>());
+    auto& n = *c->node(0);
+    test::set(n, "b3_gain", -18); test::set(n, "b3_q", 10); test::set(n, "b3_freq", 40);
+    c->prepare(test::kSr, test::kBlock);
+    test::Tone t { *c, test::kSr, test::kBlock, 50 };
+    t.run(48000);
+    float lowest = 0.f;
+    for (int k = 1; k <= 100; ++k) // 40 to 65 Hz in 2 s
+    {
+        test::set(n, "b3_freq", 40.0 * std::pow(65.0 / 40.0, k / 100.0));
+        const auto from = t.out.size();
+        t.run(960);
+        lowest = std::min(lowest, test::peakDb(t.out, from));
+    }
+    CHECK(lowest <= -20.f - 17.f); // the tone is at -20 dB
+}
+TEST_CASE("eq: a gain change from end to end hardly peaks")
+{
+    for (double hz : { 25.0, 50.0, 100.0, 120.0, 200.0 })
+        for (int up : { 0, 1 })
+            for (int phase = 0; phase < 16; ++phase)
+            {
+                auto c = test::chainOf(std::make_unique<EqNode>());
+                auto& n = *c->node(0);
+                test::set(n, "b3_freq", 50); test::set(n, "b3_q", 10); test::set(n, "b3_gain", up ? -18 : 18);
+                c->prepare(test::kSr, test::kBlock);
+                test::Tone t { *c, test::kSr, test::kBlock, hz };
+                auto peak = [&](int samples) { const auto from = t.out.size(); t.run(samples); return test::peakDb(t.out, from); };
+                t.run(48000 + phase * (int) (test::kSr / hz / 16));
+                const float before = peak(1920);
+                test::set(n, "b3_gain", up ? 18 : -18);
+                const float at = peak(48000), after = peak(1920);
+                INFO(hz << " Hz, " << (up ? "up" : "down") << ", phase " << phase);
+                REQUIRE(at <= std::max({ before, after, -20.f }) + 2.f);
+            }
+}
+TEST_CASE("eq: a frequency change does not peak")
+{
+    auto c = test::chainOf(std::make_unique<EqNode>());
+    auto& n = *c->node(0);
+    test::set(n, "b3_gain", 18); test::set(n, "b3_q", 10); test::set(n, "b3_freq", 20000);
+    c->prepare(test::kSr, test::kBlock);
+    test::Tone t { *c };
+    auto peak = [&](int samples) { const auto from = t.out.size(); t.run(samples); float p = 0.f; for (size_t i = from; i < t.out.size(); ++i) p = std::max(p, std::abs(t.out[i])); return p; };
+    peak(48000);
+    float before = peak(4800);
+    for (float freq : { 20.f, 20000.f, 20.f, 20000.f })
+    {
+        t.run(37);
+        test::set(n, "b3_freq", freq);
+        const float at = peak(48000), after = peak(4800);
+        INFO("to " << freq << " Hz");
+        CHECK(20.f * std::log10(at / std::max(before, after)) <= 1.f);
+        before = after;
+    }
+}
+TEST_CASE("eq: the last of many changes is reached")
+{
+    auto dragged = test::chainOf(std::make_unique<EqNode>()), fresh = test::chainOf(std::make_unique<EqNode>());
+    for (auto* c : { dragged.get(), fresh.get() }) test::set(*c->node(0), "b3_gain", 12);
+    test::set(*fresh->node(0), "b3_freq", 300);
+    for (auto* c : { dragged.get(), fresh.get() }) c->prepare(test::kSr, test::kBlock);
+    test::Tone a { *dragged }, b { *fresh };
+    for (int k = 1; k <= 100; ++k) { test::set(*dragged->node(0), "b3_freq", 2000 - 17 * k); a.run(64); b.run(64); }
+    a.run(1920 + 64); b.run(1920 + 64); // two crossfades of 20 ms: the one that was running and the last one
+    const auto from = a.out.size();
+    a.run(4800); b.run(4800);
+    float diff = 0.f;
+    for (size_t i = from; i < a.out.size(); ++i) diff = std::max(diff, std::abs(a.out[i] - b.out[i]));
+    CHECK(diff < 1e-3f);
+}
+TEST_CASE("eq: settings apply from the first sample after prepare and reset")
+{
+    auto used = test::chainOf(std::make_unique<EqNode>()), fresh = test::chainOf(std::make_unique<EqNode>());
+    test::set(*fresh->node(0), "b3_gain", -6); test::set(*fresh->node(0), "b1_on", 1);
+    fresh->prepare(test::kSr, test::kBlock);
+    test::Tone want { *fresh };
+    want.run(4800);
+    auto& n = *used->node(0);
+    used->prepare(test::kSr, test::kBlock);
+    for (bool prepare : { true, false })
+    {
+        test::set(n, "b3_gain", 18); test::set(n, "b1_on", 0);
+        test::Tone { *used }.run(4800);
+        test::set(n, "b3_gain", 0); // the crossfade to this one is still running at the end
+        test::Tone { *used }.run(100);
+        test::set(n, "b3_gain", -6); test::set(n, "b1_on", 1);
+        if (prepare) used->prepare(test::kSr, test::kBlock); else n.reset();
+        test::Tone t { *used };
+        t.run(4800);
+        CHECK(t.out == want.out);
+    }
+    // Both could be in a crossfade: the first sample tells, because a filter without a past gives b0 times it.
+    auto spec = EqNode::defaultSpecs()[2];
+    spec.gainDb = 18;
+    test::set(n, "b1_on", 0); test::set(n, "b3_gain", 18);
+    for (bool prepare : { true, false })
+    {
+        test::Tone { *used }.run(4800);
+        if (prepare) used->prepare(test::kSr, test::kBlock); else n.reset();
+        float x = 0.1f;
+        used->process(&x, 1);
+        CHECK_THAT(x, WithinAbs(0.1 * EqNode::makeCoeffs(spec, test::kSr).b0, 1e-7));
+    }
+}
+TEST_CASE("eq: a changed band takes 20 ms at every sample rate")
+{
+    for (double sr : { 44100.0, 192000.0 })
+    {
+        auto c = test::chainOf(std::make_unique<EqNode>());
+        auto& n = *c->node(0);
+        test::set(n, "b3_gain", 18);
+        c->prepare(sr, 1);
+        auto next = [&] { float x = 0.1f; c->process(&x, 1); return x; };
+        for (int i = 0; i < (int) sr; ++i) next(); // a bell passes a constant signal as it is
+        test::set(n, "b3_on", 0);
+        test::set(n, "b3_gain", 0);
+        // The band that is off gives exactly its input, so only the old filter's share of a sudden change is left.
+        const int length = (int) (0.02 * sr);
+        for (int i = 0; i < length - 20; ++i) next();
+        float x = -0.1f;
+        c->process(&x, 1);
+        INFO(sr << " Hz");
+        CHECK(x != -0.1f);
+        for (int i = 0; i < 20; ++i) next();
+        x = -0.1f;
+        c->process(&x, 1);
+        CHECK(x == -0.1f);
+    }
 }
 TEST_CASE("eq: no allocations in processBlock after prepare (incl. param changes)")
 {

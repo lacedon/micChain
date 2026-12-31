@@ -1,9 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <random>
 #include <vector>
 #include "AllocHook.h"
+#include "ChainHarness.h"
 #include "nodes/BuiltInNodes.h"
 using namespace micchain;
 
@@ -83,5 +85,39 @@ TEST_CASE("built-in nodes: enabling a bypassed node plays nothing it heard befor
             CHECK(allocs == 0);
             CHECK(peak == 0.f);
         }
+    }
+}
+
+// Also over the registry: a new node that is not audible at its defaults fails here until it has settings below.
+TEST_CASE("built-in nodes: switching a node on or off makes no step")
+{
+    using Settings = std::map<juce::String, double>;
+    const std::map<juce::String, std::vector<Settings>> audible {
+        { "gain", { { { "gain", 12 } }, { { "gain", 12 }, { "invert", 1 } } } },
+        { "gate", { {}, { { "threshold", 0 } } } },
+        { "eq", { { { "b3_gain", 12 } } } },
+        { "compressor", { { { "makeup", 12 } } } },
+        { "limiter", { { { "ceiling", -24 } }, { { "ceiling", -24 }, { "lookahead", 3 } } } },
+        { "deesser", { { { "threshold", -60 }, { "range", 24 } } } },
+    };
+    const auto r = reg();
+    for (auto& id : r.ids())
+    {
+        const auto known = audible.find(id);
+        for (auto& settings : known != audible.end() ? known->second : std::vector<Settings> { {} })
+            for (auto [sr, block] : { std::pair { 48000.0, 64 }, { 44100.0, 512 }, { 192000.0, 32 } })
+            {
+                auto c = test::chainOf(r.create(id));
+                auto& n = *c->node(0);
+                for (auto& [param, value] : settings) test::set(n, param, value);
+                c->prepare(sr, block);
+                INFO(id << " " << (settings.empty() ? juce::String("defaults") : settings.begin()->first) << " at " << sr << "/" << block);
+                CHECK(test::worstStep(*c, [&](double off) { n.setBypassed(off > 0.5); }, 1, sr, block) <= 1.3f);
+                if (known != audible.end()) continue;
+                test::Tone t { *c, sr, block };
+                n.setBypassed(false);
+                t.run((int) sr / 10);
+                CHECK(t.out != t.in);
+            }
     }
 }

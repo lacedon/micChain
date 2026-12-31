@@ -2,11 +2,13 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <cmath>
 #include <cstring>
+#include <random>
 #include <vector>
 #include "engine/Meter.h"
 #include "engine/NodeBase.h"
 #include "engine/NodeRegistry.h"
-#include "TestNodes.h"
+#include "AllocHook.h"
+#include "ChainHarness.h"
 using namespace micchain;
 using Catch::Matchers::WithinAbs;
 
@@ -24,6 +26,24 @@ juce::AudioBuffer<float> sine(float amp)
     return b;
 }
 void run(NodeBase& n, juce::AudioBuffer<float>& b) { juce::MidiBuffer m; n.processBlock(b, m); }
+
+// Twice the input, `delay` samples late. Silent at first, as every node with latency.
+struct LateDoubleNode : DoubleNode
+{
+    explicit LateDoubleNode(int delay) : line((size_t) delay) {}
+    void prepareToPlay(double, int) override { reset(); resets = 0; setLatencySamples((int) line.size()); }
+    void reset() override { std::fill(line.begin(), line.end(), 0.f); at = 0; ++resets; }
+    void processNode(juce::AudioBuffer<float>& b) override
+    {
+        DoubleNode::processNode(b);
+        if (line.empty()) return;
+        for (int i = 0; i < b.getNumSamples(); ++i) { std::swap(b.getWritePointer(0)[i], line[at]); at = (at + 1) % line.size(); }
+    }
+    std::vector<float> line;
+    size_t at = 0;
+    int resets = 0;
+};
+constexpr int kFade = 240; // 5 ms at 48 kHz
 }
 
 TEST_CASE("meter: DC block gives peak = |v| and rms = |v|")
@@ -124,6 +144,90 @@ TEST_CASE("node: reset runs once, before the first block after a bypass")
     CHECK(n.callsAtReset.empty());
     n.setBypassed(false); run(n, b); run(n, b);
     CHECK(n.callsAtReset == std::vector<int> { 2 });
+}
+TEST_CASE("node: enabling a node with latency keeps the input until its sound arrives")
+{
+    for (auto [block, before] : { std::pair { 1, 4096 }, { 64, 4096 }, { 4096, 4096 }, { 64, 0 } }) // 0: enabled before the first block
+    {
+        auto c = test::chainOf(std::make_unique<LateDoubleNode>(337));
+        auto& n = *c->node(0);
+        n.setBypassed(true);
+        c->prepare(48000.0, block);
+        test::Tone t { *c, 48000.0, block };
+        t.run(before);
+        n.setBypassed(false);
+        const auto from = (std::ptrdiff_t) t.out.size();
+        t.run(4096);
+        INFO("block " << block << ", " << before << " samples before");
+        CHECK(std::equal(t.in.begin() + from, t.in.begin() + from + 337, t.out.begin() + from));
+        CHECK(test::steepest(t.out, (size_t) from) <= 1.05f * 0.2f * 2.f * kPi * 200.f / 48000.f);
+        for (size_t i = (size_t) from + 337 + kFade; i < t.out.size(); ++i) REQUIRE(t.out[i] == 2.f * t.in[i - 337]);
+    }
+}
+TEST_CASE("node: bypass is exact and idle after the crossfade")
+{
+    auto c = test::chainOf(std::make_unique<DoubleNode>());
+    auto& n = dynamic_cast<DoubleNode&>(*c->node(0));
+    c->prepare(48000.0, 64);
+    test::Tone t { *c };
+    t.run(640);
+    for (size_t i = 0; i < t.out.size(); ++i) REQUIRE(t.out[i] == 2.f * t.in[i]); // enabled at prepare: no ramp
+    n.setBypassed(true);
+    t.run(256); // the crossfade ends in here
+    CHECK(n.calls == 14);
+    t.run(640);
+    CHECK(n.calls == 14);
+    CHECK(n.gainReductionMeter.gainReduction.load() == 0.f);
+    CHECK(std::memcmp(t.in.data() + 640 + kFade, t.out.data() + 640 + kFade, (t.in.size() - 640 - kFade) * sizeof(float)) == 0);
+
+    c->prepare(48000.0, 64); // bypassed at prepare: the same from the first sample
+    test::Tone t2 { *c };
+    t2.run(640);
+    CHECK(n.calls == 14);
+    CHECK(t2.out == t2.in);
+
+    n.setBypassed(false);
+    c->prepare(48000.0, 64);
+    test::Tone t3 { *c };
+    t3.run(640);
+    for (size_t i = 0; i < t3.out.size(); ++i) REQUIRE(t3.out[i] == 2.f * t3.in[i]);
+}
+TEST_CASE("node: switched back during the crossfade")
+{
+    for (int latency : { 0, 337 })
+    {
+        auto c = test::chainOf(std::make_unique<LateDoubleNode>(latency));
+        auto& n = dynamic_cast<LateDoubleNode&>(*c->node(0));
+        c->prepare(48000.0, 64);
+        test::Tone t { *c };
+        t.run(4800);
+        const float steady = test::steepest(t.out, 2400);
+        INFO("latency " << latency);
+        const auto from = t.out.size();
+        n.setBypassed(true); t.run(100);
+        n.setBypassed(false); t.run(kFade);
+        for (int i = 0; i < 64; ++i) REQUIRE(t.out[t.out.size() - 64 + (size_t) i] == 2.f * t.in[t.in.size() - 64 + (size_t) i - (size_t) latency]);
+        CHECK(n.resets == 0);
+        // Faster and slower than the crossfade and the latency, at any moment.
+        std::mt19937 rng(1);
+        std::uniform_int_distribution<int> length(1, 600);
+        for (int k = 0; k < 200; ++k) { n.setBypassed(k % 2 == 0); t.run(length(rng)); }
+        CHECK(test::steepest(t.out, from) <= 1.3f * steady);
+    }
+}
+TEST_CASE("node: no allocations while a bypass crossfades")
+{
+    auto c = test::chainOf(std::make_unique<LateDoubleNode>(100));
+    c->prepare(48000.0, 64);
+    std::vector<float> x(64, 0.1f);
+    allochook::NoAlloc g;
+    for (int k = 0; k < 40; ++k)
+    {
+        if (k % 10 == 0) c->node(0)->setBypassed(k % 20 == 0);
+        c->process(x.data(), 64);
+    }
+    const auto allocs = g.count();
+    CHECK(allocs == 0);
 }
 TEST_CASE("node: output drops only invalid samples, before the output meter")
 {
