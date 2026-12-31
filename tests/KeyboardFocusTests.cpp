@@ -939,9 +939,18 @@ TEST_CASE("keyboard focus: Try again leads to the tile of the plugin, loaded or 
         auto* tile = w.canvas.tileForEntry(id);
         REQUIRE(tile != nullptr);
         CHECK(tile->isMissing() == missing);
+        CHECK(tile->getDisplayName() == (missing ? "Missing: Late" : "Late"));
         CHECK(focused() == &tile->editButton());
         CHECK(tile->hasKeyboardRing());
     }
+    auto* tile = w.canvas.tileForEntry(id);
+    loads = 0;
+    x.f.c.insert(0, "gain"); // loads every node again: this one fails now
+    CHECK(tile == w.canvas.tileForEntry(id));
+    CHECK(tile->getDisplayName() == "Missing: Late");
+    CHECK(tile->isSelected());
+    CHECK(focused() == &tile->editButton());
+    CHECK(tile->hasKeyboardRing());
 }
 
 TEST_CASE("main window: the focus reaches the new node when its plugin opens a window while it loads (#135)", "[ui][focus]")

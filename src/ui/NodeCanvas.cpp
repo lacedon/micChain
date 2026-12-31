@@ -380,6 +380,7 @@ void NodeCanvas::rebuild()
         }
         else anyKept = true;
         t->setNode(controller.liveNode(id));
+        t->setDisplayName(tileName(registry, controller.typeId(i), controller.liveNode(id))); // the plugin may load or fail now
         t->updateMeters();
         next.push_back(std::move(t));
     }
