@@ -1,6 +1,7 @@
 // Issue #7: the dark theme as seen in the real components (pixels), not just in the palette tables.
 #include <catch2/catch_test_macros.hpp>
 #include "ContentFixture.h"
+#include "KeyboardFocusHost.h"
 #include "ui/MicChainLookAndFeel.h"
 using namespace micchain;
 using namespace micchain::test;
@@ -200,6 +201,102 @@ TEST_CASE("themed UI: the Output screen opened after a theme change looks like o
                 CHECK(differentPixels(changed, fresh) == 0);
                 CHECK(fired == 0);
             }
+}
+
+TEST_CASE("themed UI: a text dialog open during a theme change looks like one built in the new theme (#139)", "[ui]")
+{
+    // made, never shown; without the edge: the rounded corners are not painted, so their pixels are random
+    auto shot = [](juce::AlertWindow& w) { return w.createComponentSnapshot(w.getLocalBounds().reduced(8), false, 1.f); };
+    for (const bool toDark : { true, false })
+        for (const juce::String text : { "Voice", "" })
+        {
+            CAPTURE(toDark, text);
+            const auto& before = toDark ? theme::light() : theme::dark();
+            const auto& after = toDark ? theme::dark() : theme::light();
+            Scene s;
+            auto make = [&] { return MainWindow::Content::makeTextDialog("Save preset", "Preset name:", text, "Save"); };
+            s.use(before);
+            const auto dialog = make();
+            auto& field = *dialog->getTextEditor("text");
+            const auto old = shot(*dialog);
+            const auto selection = text.isEmpty() ? juce::Range<int>() : juce::Range<int>(1, 3);
+            field.setHighlightedRegion(selection);
+            s.use(after);
+            dialog->sendLookAndFeelChange();
+            CHECK(field.getText() == text);
+            CHECK(field.getHighlightedRegion() == selection);
+            field.setHighlightedRegion({});
+            const auto changed = shot(*dialog);
+            const auto fresh = shot(*make());
+            CHECK(differentPixels(old, fresh) > 0);
+            CHECK(differentPixels(changed, fresh) == 0);
+        }
+}
+
+TEST_CASE("themed UI: a theme change keeps the typed text, selection, cursor and focus of a text dialog (#139)", "[ui][focus]")
+{
+    for (const bool toDark : { true, false })
+    {
+        CAPTURE(toDark);
+        Scene s;
+        s.use(toDark ? theme::light() : theme::dark());
+        const auto dialog = MainWindow::Content::makeTextDialog("Save preset", "Preset name:", "Voice", "Save");
+        juce::Component parent; // first a child, then visible: never a window on the screen
+        parent.setSize(dialog->getWidth(), dialog->getHeight());
+        parent.addChildComponent(*dialog);
+        dialog->setTopLeftPosition(0, 0);
+        dialog->setVisible(true);
+        KeyboardFocusHost host(parent);
+        KeyboardFocusHost::settle(); // the field reports its first text asynchronously
+        auto& field = *dialog->getTextEditor("text");
+        auto type = [&](char c) { return host.peer().press(juce::KeyPress(c, {}, (juce::juce_wchar) c)); };
+        field.grabKeyboardFocus();
+        field.moveCaretToEnd();
+        REQUIRE(type('s'));
+        field.setCaretPosition(2);
+
+        s.use(toDark ? theme::dark() : theme::light());
+        host.sendLookAndFeelChange();
+        CHECK(field.hasKeyboardFocus(false));
+        CHECK(field.getText() == "Voices");
+        CHECK(field.getCaretPosition() == 2);
+        REQUIRE(type('x')); // goes to the cursor
+        CHECK(field.getText() == "Voxices");
+
+        field.moveCaretToEndOfLine(false); // starts a new undo step
+        field.setHighlightedRegion({ 1, 4 });
+        s.use(toDark ? theme::light() : theme::dark());
+        host.sendLookAndFeelChange();
+        CHECK(field.hasKeyboardFocus(false));
+        CHECK(field.getHighlightedRegion() == juce::Range<int>(1, 4));
+        REQUIRE(type('y')); // replaces the selection
+        CHECK(field.getText() == "Vyces");
+
+        // The undo history stores the old colours. Checked by giving the text the current colour: it has it already.
+        s.use(toDark ? theme::dark() : theme::light());
+        host.sendLookAndFeelChange();
+        auto undoOrRedo = [&](juce::ModifierKeys mods, const juce::String& expected)
+        {
+            CAPTURE(expected);
+            REQUIRE(host.peer().press('z', mods));
+            CHECK(field.getText() == expected);
+            const auto selection = field.getHighlightedRegion();
+            const auto cursor = field.getCaretPosition();
+            KeyboardFocusHost::settle(); // the field reports a change asynchronously
+            CHECK(field.getText() == expected);
+            CHECK(field.getHighlightedRegion() == selection);
+            CHECK(field.getCaretPosition() == cursor);
+            field.setHighlightedRegion({});
+            const auto shown = field.createComponentSnapshot(field.getLocalBounds(), false, 1.f);
+            field.applyColourToAllText(field.findColour(juce::TextEditor::textColourId), false);
+            CHECK(differentPixels(shown, field.createComponentSnapshot(field.getLocalBounds(), false, 1.f)) == 0);
+        };
+        const juce::ModifierKeys command(juce::ModifierKeys::commandModifier);
+        undoOrRedo(command, "Voxices");
+        undoOrRedo(command.withFlags(juce::ModifierKeys::shiftModifier), "Vyces");
+        parent.removeChildComponent(dialog.get());
+        KeyboardFocusHost::settle();
+    }
 }
 
 // Hidden: renders the main window in both themes for a visual check against the issue screenshot.
