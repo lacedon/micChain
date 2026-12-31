@@ -285,6 +285,7 @@ public:
                     if (auto* ph = dynamic_cast<micchain::PlaceholderNode*>(controller.liveNode(id))) inspector.showMissing(name, ph->reason());
                     else if (editors.open(id)) inspector.showPluginMessage(name); // opens or raises the editor window
                     else inspector.showEntry(id);                                // built-in, or a plugin without a GUI
+                    updateMissing(); // creating the editor may run a message loop in which the chain changed and the plugin failed
                     break;
                 }
                 case Screen::addChain: addPanel.refresh(); break;
@@ -295,9 +296,10 @@ public:
         void updateMissing()
         {
             const auto id = canvas.selectedEntry();
-            const auto* tile = canvas.tileForEntry(id);
+            auto* tile = canvas.tileForEntry(id);
             const bool shown = inspector.retryButton().getParentComponent() == &inspector;
             if (retrying || tile == nullptr || tile->isMissing() == shown) return;
+            if (inspector.retryButton().hasKeyboardFocus(false)) canvas.focusTile(*tile); // the button goes away
             if (auto* ph = dynamic_cast<micchain::PlaceholderNode*>(controller.liveNode(id))) inspector.showMissing(tile->getDisplayName(), ph->reason());
             else inspector.showPluginMessage(tile->getDisplayName());
         }

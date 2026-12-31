@@ -423,6 +423,33 @@ TEST_CASE("The settings screen is right when the chain is edited while the selec
     else CHECK_FALSE(w.inspector.isVisible());
 }
 
+TEST_CASE("The settings screen is right when the selected plugin fails while its editor is created (#152)", "[plugin][guard][ui]")
+{
+    struct WithEditor : Fake
+    {
+        std::function<void()> creating;
+        explicit WithEditor(std::function<void()> f) : Fake("Ed"), creating(std::move(f)) {}
+        bool hasEditor() const override { return true; }
+        juce::AudioProcessorEditor* createEditor() override { creating(); return new juce::GenericAudioProcessorEditor(*this); }
+    };
+    ContentRig f;
+    bool fails = false;
+    f.r.registerNode("plugin:ed", "Ed", [&]() -> std::unique_ptr<NodeBase>
+    {
+        if (fails) return std::make_unique<PlaceholderNode>("plugin:ed", "nope", "Ed");
+        return std::make_unique<PluginNode>(std::make_unique<WithEditor>([&] { fails = true; f.c.insert(0, "gain"); }), desc("Ed", "Acme"));
+    });
+    const auto id = f.c.insert(0, "plugin:ed");
+    auto& w = f.build();
+    w.select(id);
+    REQUIRE(fails);
+    CHECK(w.canvas.tileForEntry(id)->isMissing());
+    CHECK(w.inspector.titleText() == "MicChain: Missing: Ed");
+    CHECK(w.inspector.messageText().contains("nope"));
+    CHECK(w.inspector.retryButton().getParentComponent() == &w.inspector);
+    CHECK_FALSE(w.editors.isOpen(id));
+}
+
 TEST_CASE("A move that makes a plugin fail or load announces its new name (#137)", "[plugin][guard][ui]")
 {
     ContentRig f;
