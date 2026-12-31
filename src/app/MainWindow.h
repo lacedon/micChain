@@ -41,7 +41,7 @@ public:
         showError(problem);
     }
     void lookAndFeelChanged() override { setBackgroundColour(juce::Colour(micchain::theme::current().surface)); }
-    bool keyPressed(const juce::KeyPress& k) override { return content.canvas.handleShortcut(k) || DocumentWindow::keyPressed(k); }
+    bool keyPressed(const juce::KeyPress& k) override { return content.handleTab(k) || content.canvas.handleShortcut(k) || DocumentWindow::keyPressed(k); }
     void closeButtonPressed() override { setVisible(false); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
     void showWindow()
     {
@@ -478,6 +478,38 @@ public:
                 if (const auto old = safe->store.listedName(name); old.isNotEmpty()) safe->confirm("Overwrite preset \"" + old + "\"?", save);
                 else save();
             };
+        }
+        // Tab enters the content when nothing in it has the focus (JUCE does not move it from the window itself), passes over the
+        // scrolling lists, which show no focus, and scrolls to the control it reaches.
+        bool handleTab(const juce::KeyPress& k)
+        {
+            if (!k.isKeyCode(juce::KeyPress::tabKey)) return false;
+            const auto focused = [this]() -> juce::Component*
+            {
+                auto* c = getCurrentlyFocusedComponent();
+                return isParentOf(c) ? c : nullptr;
+            };
+            const auto move = [&]
+            {
+                auto* from = focused();
+                (from != nullptr ? from : this)->moveKeyboardFocusToSibling(!k.getModifiers().isShiftDown());
+            };
+            move();
+            // Not setWantsKeyboardFocus(false) on the list: after a click on its scroll bar the arrow keys would not scroll it.
+            if (dynamic_cast<juce::Viewport*>(focused()) != nullptr) move();
+            if (auto* c = focused()) scrollTo(*c);
+            return true;
+        }
+        // Shows the whole tile or row of a control in a scrolling list, with room for the focus ring.
+        static void scrollTo(juce::Component& control)
+        {
+            auto* view = control.findParentComponentOfClass<juce::Viewport>();
+            if (view == nullptr) return;
+            auto* row = &control;
+            while (row->getParentComponent() != nullptr && row->getParentComponent() != view->getViewedComponent()) row = row->getParentComponent();
+            const auto wanted = row->getBounds().expanded(8);
+            const auto area = view->getViewArea();
+            view->setViewPosition(area.getX(), juce::jmin(wanted.getY(), juce::jmax(area.getY(), wanted.getBottom() - area.getHeight())));
         }
         micchain::HeaderBar header;
         micchain::ChainController& controller;
