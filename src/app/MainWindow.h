@@ -46,9 +46,14 @@ public:
     {
         DocumentWindow::focusOfChildComponentChanged(cause);
         if (!hasKeyboardFocus(true)) return;
-        if (auto* tile = std::exchange(content.focusLater, {}).getComponent(); tile != nullptr && tile->isSelected()) content.canvas.focusTile(*tile);
+        if (auto* tile = std::exchange(content.focusLater, {}).getComponent(); tile != nullptr && tile->isSelected())
+        {
+            content.canvas.focusTile(*tile);
+            // JUCE may set the focus once more when the app becomes active, to the control it remembers: make that the tile
+            if (auto* peer = getPeer()) { peer->handleFocusLoss(); peer->handleFocusGain(); }
+        }
     }
-    void closeButtonPressed() override { setVisible(false); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
+    void closeButtonPressed() override { hideWindow(); juce::Process::setDockIconVisible(false); } // audio keeps running; quit via menu bar / Cmd-Q
     void showWindow()
     {
         juce::Process::setDockIconVisible(true);
@@ -57,10 +62,27 @@ public:
         {
             if (safe == nullptr) return;
             juce::Process::makeForegroundProcess();
-            safe->setVisible(true);
-            safe->toFront(true);
-            safe->grabKeyboardFocus();
+            safe->bringToFront();
         });
+    }
+    // The window calls of showWindow() and closeButtonPressed(), which tests must not call: they change the Dock icon.
+    // A closed window opens with the focus on itself; an open one gives it back to the last control. An open dialog keeps it.
+    void bringToFront()
+    {
+        const bool wasOpen = isVisible();
+        setVisible(true);
+        const bool dialogOpen = isCurrentlyBlockedByAnotherModalComponent();
+        toFront(!dialogOpen); // JUCE keeps the dialog in front of it
+        if (!wasOpen && !dialogOpen) grabKeyboardFocus();
+    }
+    void hideWindow()
+    {
+        if (hasKeyboardFocus(true))
+        {
+            grabKeyboardFocus();
+            getPeer()->handleFocusLoss(); // or JUCE focuses the last control when the window is opened again
+        }
+        setVisible(false);
     }
 
     // Body screens (REDESIGN_PLAN §4). Exactly one is shown; it follows the sidebar selection (NodeCanvas::selectedEntry()).
