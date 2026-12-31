@@ -380,7 +380,8 @@ public:
         }
         void exportPreset()
         {
-            const auto name = current.isNotEmpty() ? current : juce::String("Preset");
+            const auto hold = controller.holdGarbage(); // before `current`, as in saveAs()
+            const auto name = current.isNotEmpty() && !controller.isChanging() ? current : juce::String("Preset");
             const auto json = micchain::presetToJson(name, toValueTree(controller)); // the chain as it is now
             const juce::MemoryBlock bytes(json.toRawUTF8(), json.getNumBytesAsUTF8());
             if (const auto problem = micchain::presetFromJson(bytes).error; problem.isNotEmpty()) // nothing we could not import

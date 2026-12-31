@@ -1442,3 +1442,37 @@ TEST_CASE("Content: Save as while a preset is being loaded suggests no name", "[
     CHECK(typesIn(f.store.loadPreset("Copy")) == juce::StringArray { "slow", "eq", "gain" });
     CHECK(f.w.current == "B");
 }
+
+TEST_CASE("Content: Export suggests and writes the name of the preset in the chain", "[ui][window][preset]")
+{
+    ChangingRig f;
+    const auto exported = [&]
+    {
+        REQUIRE(f.ui.choose);
+        const auto file = f.dir.getChildFile("out.json");
+        f.ui.choose(file);
+        juce::FileInputStream in(file);
+        return readPreset(in);
+    };
+    SECTION("no name while a preset is being loaded") // the old one is still marked
+    {
+        f.onNotify = [&] { f.w.exportPreset(); };
+        f.choose("B");
+        CHECK(f.ui.suggested == "Preset.json");
+        const auto preset = exported();
+        CHECK(preset.name == "Preset");
+        CHECK(typesIn(preset.tree).size() == 3); // B; an import makes its own type id for the plugin
+    }
+    SECTION("the one loaded while a removed plugin closes")
+    {
+        f.c.remove(f.c.entryId(0));
+        f.onDestroy = [&] { f.choose("A"); };
+        f.w.exportPreset();
+        CHECK(f.w.current == "A");
+        CHECK(f.ui.suggested == "A.json");
+        const auto preset = exported();
+        CHECK(preset.name == "A");
+        CHECK(typesIn(preset.tree) == juce::StringArray { "gate" });
+    }
+    CHECK(f.ui.errors.isEmpty());
+}
