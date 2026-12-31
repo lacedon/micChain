@@ -82,6 +82,25 @@ TEST_CASE("chain swap: audio thread runs while main thread publishes and collect
     CHECK(Tracking::destroyedElsewhere == 0);
 }
 
+TEST_CASE("chain swap: a chain that finds the graveyard full is kept and freed later (#130)")
+{
+    Tracking::reset();
+    {
+        Rig r;
+        {
+            const Engine::GarbageHold hold(r.e);
+            for (int i = 0; i < 70; ++i) { r.e.publishChain(gains({ 1.f })); r.blocks(5); } // more than the graveyard holds
+            CHECK(Tracking::live == 70);
+        }
+        r.e.collectGarbage();
+        r.blocks(10); // retires the chain that had no room, then takes over the last one
+        r.e.collectGarbage();
+        CHECK(Tracking::live == 1);
+    }
+    CHECK(Tracking::live == 0);
+    CHECK(Tracking::destroyedElsewhere == 0);
+}
+
 namespace
 {
 // The input, 200 samples late, and one sample less after each restart: JUCE only writes a latency that changes, and the
