@@ -14,7 +14,7 @@ public:
     size_t size() const noexcept;
     NodeBase* node(size_t i) const noexcept;
 
-    // Message thread. prepareToPlay on every node (mono/mono, sr, maxBlock) and preallocate scratch.
+    // Message thread. NodeBase::prepare() on every node.
     void prepare(double sampleRate, int maxBlock);
     bool isPrepared() const noexcept;
 

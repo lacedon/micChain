@@ -609,6 +609,48 @@ TEST_CASE("PluginNode: enabling a bypassed plugin plays nothing it heard before"
     CHECK(firstParam(*n)->getValue() == Catch::Approx(0.5f)); // settings survive the restart
 }
 
+TEST_CASE("PluginNode: enabling after a bypass makes no step", "[plugin][node]")
+{
+    // Twice the input, `delay` samples late.
+    struct Late : Holding
+    {
+        explicit Late(int delay) : line((size_t) delay) {}
+        void prepareToPlay(double sr, int n) override { std::fill(line.begin(), line.end(), 0.f); at = 0; Holding::prepareToPlay(sr, n); setLatencySamples((int) line.size()); }
+        void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer& m) override
+        {
+            Fake::processBlock(b, m);
+            if (line.empty()) return;
+            for (int i = 0; i < b.getNumSamples(); ++i) { std::swap(b.getWritePointer(0)[i], line[at]); at = (at + 1) % line.size(); }
+        }
+        std::vector<float> line;
+        size_t at = 0;
+    };
+    for (int latency : { 0, 337 })
+        for (bool audioDuringRestart : { false, true })
+        {
+            auto owned = std::make_unique<Late>(latency); auto& p = *owned;
+            auto c = chainOf(std::make_unique<PluginNode>(std::move(owned), fakeDesc()));
+            c->prepare(kSr, kBlock);
+            Tone t { *c };
+            t.run(4800);
+            const float steady = steepest(t.out, 2400);
+            const auto from = t.out.size();
+            INFO("latency " << latency << ", audio during the restart: " << audioDuringRestart);
+            for (int k = 0; k < 20; ++k)
+            {
+                c->node(0)->setBypassed(true); t.run(4801);
+                const auto enabled = t.out.size();
+                if (audioDuringRestart) p.onPrepare = [&] { t.run(10 * kBlock); };
+                c->node(0)->setBypassed(false); t.run(4801);
+                const auto quiet = (std::ptrdiff_t) (enabled + (size_t) latency + (audioDuringRestart ? 10 * kBlock : 0));
+                CHECK(std::equal(t.in.begin() + (std::ptrdiff_t) enabled, t.in.begin() + quiet, t.out.begin() + (std::ptrdiff_t) enabled));
+                CHECK(t.out.back() == 2.f * t.in[t.in.size() - 1 - (size_t) latency]);
+            }
+            CHECK(p.prepares == 21);
+            CHECK(steepest(t.out, from) <= 1.3f * steady);
+        }
+}
+
 TEST_CASE("PluginNode: a plugin restarts when it is enabled after a bypass, and only then", "[plugin][node]")
 {
     auto owned = std::make_unique<Holding>(); auto& p = *owned;

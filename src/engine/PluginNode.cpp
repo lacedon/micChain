@@ -134,7 +134,7 @@ void PluginNode::setBypassed(bool b)
 void PluginNode::processNode(juce::AudioBuffer<float>& b)
 {
     const juce::SpinLock::ScopedTryLockType lock(inUse);
-    if (!lock.isLocked() || !ready) return; // restarting: pass the audio through
+    if (!lock.isLocked() || !ready) { passedThrough = true; return; } // restarting: pass the audio through
     midi.clear();
     auto* io = b.getWritePointer(0);
     const int total = b.getNumSamples();

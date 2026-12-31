@@ -8,11 +8,7 @@ NodeBase* Chain::node(size_t i) const noexcept { return i < nodes.size() ? nodes
 
 void Chain::prepare(double sampleRate, int maxBlock)
 {
-    for (auto& n : nodes)
-    {
-        n->setPlayConfigDetails(1, 1, sampleRate, maxBlock);
-        n->prepareToPlay(sampleRate, maxBlock);
-    }
+    for (auto& n : nodes) n->prepare(sampleRate, maxBlock);
     prepared = true;
 }
 bool Chain::isPrepared() const noexcept { return prepared; }
@@ -28,7 +24,7 @@ void Chain::process(float* mono, int n) noexcept
 int Chain::totalLatencySamples() const noexcept
 {
     int sum = 0;
-    for (auto& n : nodes) if (!n->isBypassed()) sum += n->getLatencySamples(); // bypass = no delay (toggling jumps the output in time: a click, accepted)
+    for (auto& n : nodes) if (!n->isBypassed()) sum += n->getLatencySamples(); // bypass = no delay (toggling jumps the output in time: the node's crossfade covers it)
     return sum;
 }
 }

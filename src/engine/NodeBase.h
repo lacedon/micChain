@@ -17,10 +17,16 @@ public:
     virtual juce::ValueTree getStateTree() { return apvts.copyState(); }
     virtual bool setStateTree(const juce::ValueTree& t) { if (!t.hasType(apvts.state.getType())) return false; apvts.replaceState(t); return true; }
 
-    virtual void setBypassed(bool b); // message thread
+    virtual void setBypassed(bool b); // message thread. The sound crossfades to the new setting, see processBlock().
     bool isBypassed() const noexcept;
 
+    // Message thread, before the first block: prepareToPlay() for mono and at most maxBlock samples per block, and the
+    // crossfade below. The bypass applies from the first sample. After prepareToPlay() alone a bypass switches at once.
+    void prepare(double sampleRate, int maxBlock);
+
     // Final: meter input -> processNode (unless bypassed) -> drop invalid samples -> meter output. Meters channel 0.
+    // A bypass crossfades between input and output for 5 ms: the node runs that much longer when it is switched off. When
+    // it is switched on, the input stays until the node's latency has passed, because it only gives silence until then.
     // The first block after a bypass calls reset() on the audio thread: a node that keeps audio between blocks (filter,
     // delay line) overrides it to forget it, without allocating or locking.
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) final;
@@ -48,9 +54,16 @@ public:
 
 protected:
     virtual void processNode(juce::AudioBuffer<float>&) = 0;
+    bool passedThrough = false; // set by processNode() when it cannot work yet and left the input as it is
 
 private:
+    void crossfade(float* x, int n, bool on) noexcept;
+
     std::atomic<bool> bypassed { false };
-    bool stale = false; // audio thread only: the node missed audio while bypassed
+    // Audio thread only, or prepare().
+    bool stale = false;               // the node missed audio while bypassed
+    std::vector<float> dry;           // the block's input, during the crossfade
+    int fadeLength = 0, faded = 0;    // samples; faded: 0 = only the input is heard, fadeLength = only the node
+    int warmUp = 0;                   // samples since the node started, up to its latency
 };
 }
