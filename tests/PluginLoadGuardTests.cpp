@@ -350,6 +350,50 @@ TEST_CASE("A tile's name follows a plugin that stops or starts loading (#137)", 
     CHECK(tile->getTooltip().isEmpty());
 }
 
+TEST_CASE("A move that makes a plugin fail or load announces its new name (#137)", "[plugin][guard][ui]")
+{
+    ContentRig f;
+    Host h(f);
+    h.load();
+    auto& w = f.build();
+    juce::StringArray said;
+    w.canvas.announce = [&](const juce::String& s) { said.add(s); };
+    const auto id = f.c.entryId(1);
+    h.format->fails = true;
+    CHECK(w.canvas.moveBy(id, -1));
+    CHECK_FALSE(w.canvas.moveBy(id, -1));
+    h.format->fails = false;
+    CHECK(w.canvas.moveBy(id, 1));
+    CHECK(said == juce::StringArray { "Missing: Bad moved to position 1 of 2", "Missing: Bad is already first", "Bad moved to position 2 of 2" });
+}
+
+TEST_CASE("NodeTile: the buttons of a node with an empty name keep their screen reader names (#137)", "[plugin][ui]")
+{
+    NodeTile t(5, "", nullptr);
+    checkTileNames(t, "");
+}
+
+TEST_CASE("The tooltip of a tile with a long name follows the name (#137)", "[plugin][ui]")
+{
+    ContentRig f;
+    const juce::String name = "A plugin with a name that is much too long for its tile";
+    bool fails = true;
+    f.r.registerNode("plugin:long", name, [&]() -> std::unique_ptr<NodeBase>
+    {
+        if (fails) return std::make_unique<PlaceholderNode>("plugin:long", "Not found", name);
+        return std::make_unique<PluginNode>(std::make_unique<Fake>(name), desc(name, "Acme"));
+    });
+    const auto id = f.c.insert(0, "plugin:long");
+    auto& w = f.build();
+    auto* tile = w.canvas.tileForEntry(id);
+    CHECK(tile->getTooltip() == "Not found");
+    fails = false;
+    f.c.insert(0, "gain");
+    REQUIRE(w.canvas.tileForEntry(id) == tile);
+    CHECK(tile->getDisplayName() == name);
+    CHECK(tile->getTooltip() == name);
+}
+
 TEST_CASE("A skipped plugin added again shows its name and how to load it", "[plugin][guard][ui]")
 {
     ContentRig f;

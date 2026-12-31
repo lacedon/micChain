@@ -90,7 +90,6 @@ NodeTile::NodeTile(ChainController::EntryId id, const juce::String& n, NodeBase*
 
 void NodeTile::setDisplayName(const juce::String& n)
 {
-    if (name == n) return;
     name = n;
     setTitle(selected ? name + " (selected)" : name); // screen readers
     edit.setTitle("Edit " + name);
@@ -99,8 +98,6 @@ void NodeTile::setDisplayName(const juce::String& n)
     remove.setTooltip("Remove " + name);
     moveUp.setTitle("Move " + name + " up");
     moveDown.setTitle("Move " + name + " down");
-    updateTooltip();
-    repaint();
 }
 
 bool NodeTile::isMissing() const { return dynamic_cast<PlaceholderNode*>(node) != nullptr; }
