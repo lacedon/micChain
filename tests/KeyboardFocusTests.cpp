@@ -1512,3 +1512,57 @@ TEST_CASE("main window: Open gives the focus to a node that was added while anot
     x.window->grabKeyboardFocus(); // only once
     CHECK(focused() == x.window.get());
 }
+
+TEST_CASE("main window: moving a node with Cmd+Down takes no focus from a dialog or a control the user moved to (#148)", "[ui][focus]")
+{
+    const int from = GENERATE(0, 1, 2, 3); // the moved tile, a setting, Mute, nothing
+    const int where = GENERATE(0, 1, 2, 3); // nothing happens, a dialog, + Add Chain, another tile
+    INFO("from " << from << ", to " << where);
+    ContentRig f;
+    for (int i = 0; i < 3; ++i) f.c.insert(i, "gain");
+    juce::TextEditor editor;
+    editor.setSize(100, 20);
+    std::unique_ptr<KeyboardFocusHost> dialog;
+    OffscreenWindow x(f);
+    auto& w = x.body();
+    auto* tile = w.canvas.nodeTile(0);
+    w.select(tile->getEntryId());
+    const auto tabTo = [&](const std::function<bool(juce::Component*)>& there)
+    {
+        for (int i = 0; i < 60 && !there(focused()); ++i) x.tab();
+        REQUIRE(there(focused()));
+    };
+    const std::function<bool(juce::Component*)> starts[] { [&](auto* c) { return c == &tile->editButton(); },
+                                                           [&](auto* c) { return c == w.inspector.control("invert"); },
+                                                           [&](auto* c) { return c == &w.muteToggle; } };
+    if (from < 3) tabTo(starts[from]);
+    juce::Component* const targets[] { &tile->editButton(), &editor, &w.canvas.addButton, &w.canvas.nodeTile(2)->editButton() };
+    auto* target = targets[where];
+    const auto before = f.c.beforeChange;
+    bool done = false;
+    f.c.beforeChange = [&] // stands for a plugin that runs a message loop while it is re-created
+    {
+        if (std::exchange(done, true)) return;
+        if (where == 1)
+        {
+            x.peer().focused = false;
+            x.peer().handleFocusLoss();
+            dialog = std::make_unique<KeyboardFocusHost>(editor);
+            editor.grabKeyboardFocus();
+        }
+        else if (where > 1) tabTo([&](auto* c) { return c == target; });
+        if (before) before();
+    };
+    x.peer().press(juce::KeyPress::downKey, juce::ModifierKeys::commandModifier);
+    f.c.beforeChange = before;
+    REQUIRE(f.c.indexOf(tile->getEntryId()) == 1);
+    INFO("focus: " << (focused() != nullptr ? nameOf(*focused()) : juce::String("none")));
+    CHECK(focused() == target);
+    CHECK(x.peer().focused == (where != 1));
+    if (where == 0) CHECK(tile->hasKeyboardRing());
+    if (where != 1) return;
+    dialog.reset();
+    x.peer().focused = true;
+    x.peer().handleFocusGain();
+    CHECK(focused() == &tile->editButton());
+}

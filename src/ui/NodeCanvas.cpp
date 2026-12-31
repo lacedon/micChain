@@ -241,7 +241,7 @@ void NodeCanvas::layoutFooter()
                           theme::HelpIcon::size, theme::HelpIcon::size);
 }
 
-bool NodeCanvas::moveBy(ChainController::EntryId id, int delta)
+bool NodeCanvas::moveBy(ChainController::EntryId id, int delta, bool focus)
 {
     auto* tile = tileForEntry(id);
     // moving: controller.move() runs plugin code, which may run a message loop that delivers a key repeat
@@ -253,6 +253,8 @@ bool NodeCanvas::moveBy(ChainController::EntryId id, int delta)
         return false;
     }
     const juce::ScopedValueSetter<bool> guard(moving, true);
+    // Not after the move: a dialog or the user may take the focus while the plugins are re-created. The tile keeps it, a setting would not.
+    if (focus && !tile->hasKeyboardFocus(true)) focusTile(*tile);
     if (!controller.move(id, to)) return false; // broadcasts synchronously -> rebuild; the tile instance (and its focus) survives
     auto* moved = tileForEntry(id);
     if (moved == nullptr) return false; // removed while the plugins were re-created
@@ -273,10 +275,7 @@ bool NodeCanvas::handleShortcut(const juce::KeyPress& k)
             if (t->hasKeyboardRing()) target = t.get(); // not one a mouse click left focused
         }
         if (target == nullptr) return false;
-        const auto id = target->getEntryId();
-        // the move rebuilds the settings panel, which may have held the focus
-        if (moveBy(id, up ? -1 : 1))
-            if (auto* t = tileForEntry(id); t != nullptr && !t->hasKeyboardFocus(true)) focusTile(*t);
+        moveBy(target->getEntryId(), up ? -1 : 1, true);
         return true;
     }
     if (k.getModifiers().isAnyModifierKeyDown() || k.getTextCharacter() != 'r') return false;

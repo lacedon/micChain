@@ -1006,14 +1006,17 @@ TEST_CASE("reorder: a move asked for while one is running is ignored, as is one 
     MoveFix f;
     f.listen();
     const auto gain = f.c.entryId(0), eq = f.c.entryId(2);
+    int focused = 0;
+    f.canvas->focusTile = [&](NodeTile&) { ++focused; };
+    f.canvas->setSelectedEntry(eq);
     // a key repeat delivered by a message loop that plugin code runs inside controller.move()
-    f.c.beforeChange = [&] { f.canvas->moveBy(eq, -1); };
+    f.c.beforeChange = [&] { f.canvas->moveBy(eq, -1); CHECK(f.canvas->handleShortcut(cmdUp)); };
     f.canvas->moveBy(gain, 1);
     f.c.beforeChange = nullptr;
     CHECK(f.tileNames() == std::vector<juce::String> { "Noise Gate", "Gain", "EQ" });
     CHECK(f.said == juce::StringArray { "Gain moved to position 2 of 3" });
+    CHECK(focused == 0); // the focus stays where it is (#148)
 
-    f.canvas->setSelectedEntry(eq);
     auto* t = f.canvas->tileForEntry(gain);
     t->mouseDown(mouseEvent(*t, { 8.f, 30.f }, false));
     t->mouseDrag(mouseEvent(*t, { 8.f, 40.f }, true));
@@ -1118,6 +1121,9 @@ TEST_CASE("reorder: the tile focused from the keyboard wins over the selection, 
     CHECK(f.canvas->selectedEntry() == eq);
 
     focused.clear();
+    CHECK(f.canvas->moveBy(gain, 1)); // the action for screen readers does not move the focus (#148)
+    CHECK(f.canvas->moveBy(gain, -1));
+    CHECK(focused.empty());
     edit.focusLost(juce::Component::focusChangedDirectly);
     CHECK(f.canvas->handleShortcut(cmdUp)); // EQ is first now: nothing moves, the focus stays where it is
     CHECK(f.said[f.said.size() - 1] == "EQ is already first");
