@@ -2,9 +2,13 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <random>
 #include <thread>
+#include <utility>
 #include "AllocHook.h"
 #include "ChainHarness.h"
+#include "FakePlugin.h"
+#include "engine/PluginNode.h"
 using namespace micchain;
 using namespace micchain::test;
 
@@ -75,5 +79,80 @@ TEST_CASE("chain swap: audio thread runs while main thread publishes and collect
         CHECK(Tracking::destroyedElsewhere == 0);
     }
     CHECK(Tracking::live == 0);          // engine teardown frees the rest
+    CHECK(Tracking::destroyedElsewhere == 0);
+}
+
+namespace
+{
+// The input, 200 samples late, and one sample less after each restart: JUCE only writes a latency that changes, and the
+// thread sanitizer needs that write to see a read of it on the audio thread.
+struct LatePlugin : Fake
+{
+    void prepareToPlay(double sr, int n) override
+    {
+        if (std::exchange(started, true) && node.line.size() > 1) node.line.pop_back();
+        node.prepareToPlay(sr, n);
+        setLatencySamples((int) node.line.size());
+    }
+    void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) override { node.processNode(b); }
+    LateNode node { 200 };
+    bool started = false;
+};
+}
+TEST_CASE("chain swap: chains with latency are replaced and plugins restarted while audio runs; no gap, no allocation")
+{
+    // Every node only delays, so a constant input must come out unchanged all the time.
+    Tracking::reset();
+    {
+        Rig r;
+        r.e.publishChain(nullptr);
+        r.blocks(6);
+        std::atomic<bool> stop { false };
+        std::atomic<long> blocks { 0 }, bad { 0 }, allocs { 0 };
+        std::thread audio([&]
+        {
+            std::vector<float> in(kBlock, 1.f), o0(kBlock), o1(kBlock);
+            const float* inP[1] = { in.data() };
+            float* outP[2] = { o0.data(), o1.data() };
+            allochook::NoAlloc g;
+            for (int len = 1; ! stop.load(); len = len % kBlock + 1)
+            {
+                r.e.audioDeviceIOCallbackWithContext(inP, 1, outP, 2, len, {});
+                for (int i = 0; i < len; ++i) if (! (std::abs(o1[(size_t) i] - 1.f) <= 1e-5f)) { ++bad; break; }
+                ++blocks;
+            }
+            allocs = g.count();
+        });
+        std::mt19937 rng(130);
+        const auto t0 = std::chrono::steady_clock::now();
+        NodeBase* nodes[2] = {};
+        for (int k = 0; k < 3000 || (blocks.load() < 1000 && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(10)); ++k)
+        {
+            if (rng() % 4 == 0 || k == 0)
+            {
+                std::vector<std::unique_ptr<NodeBase>> v;
+                v.push_back(std::make_unique<LateNode>((int) (rng() % 600)));
+                v.push_back(std::make_unique<PluginNode>(std::make_unique<LatePlugin>(), desc("Late", "Test")));
+                for (size_t i : { 0u, 1u }) { nodes[i] = v[i].get(); nodes[i]->setBypassed(rng() % 2 == 0); }
+                r.e.publishChain(std::make_unique<Chain>(std::move(v)));
+            }
+            else
+            {
+                const Engine::GarbageHold hold(r.e);
+                auto& n = *nodes[rng() % 2];
+                n.setBypassed(! n.isBypassed());
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds(rng() % 200));
+        }
+        stop = true;
+        audio.join();
+        CHECK(blocks.load() >= 1000);
+        CHECK(bad.load() == 0);
+        CHECK(allocs.load() == 0);
+        r.blocks(50);
+        r.e.collectGarbage();
+        CHECK(Tracking::live == 2); // one LateNode, and the one in the plugin
+    }
+    CHECK(Tracking::live == 0);
     CHECK(Tracking::destroyedElsewhere == 0);
 }

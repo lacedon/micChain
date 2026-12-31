@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <thread>
@@ -65,5 +66,20 @@ struct AddNode : TrackedNode
         for (int i = 0; i < b.getNumSamples(); ++i) d[i] += offset;
     }
     float offset;
+};
+// The input, `delay` samples late. Silent at first, as every node with latency.
+struct LateNode : TrackedNode
+{
+    explicit LateNode(int delay) : line((size_t) delay) {}
+    juce::String getTypeId() const override { return "test.late"; }
+    void prepareToPlay(double sr, int block) override { TrackedNode::prepareToPlay(sr, block); reset(); setLatencySamples((int) line.size()); }
+    void reset() override { std::fill(line.begin(), line.end(), 0.f); at = 0; }
+    void processNode(juce::AudioBuffer<float>& b) override
+    {
+        if (line.empty()) return;
+        for (int i = 0; i < b.getNumSamples(); ++i) { std::swap(b.getWritePointer(0)[i], line[at]); at = (at + 1) % line.size(); }
+    }
+    std::vector<float> line;
+    size_t at = 0;
 };
 }
