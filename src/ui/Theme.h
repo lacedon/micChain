@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -75,7 +76,11 @@ void drawFocusRing(juce::Graphics&, juce::Rectangle<float>);
 constexpr int focusRingOutset = 3; // from the edge of a control to the outer edge of its ring
 // Call it once for every button, checkbox and dropdown: a ring while the control has the keyboard focus
 // (MicChainLookAndFeel::createFocusOutlineForComponent). A click does not focus it, so mouse users see no ring.
+// Space then does what Return does.
 void showKeyboardFocus(juce::Component&);
+// Presses a focused control if the key is Space without a modifier; false for every other key. A held Space presses once.
+bool pressWithSpace(juce::Component&, const juce::KeyPress&);
+extern std::function<bool()> isKeyRepeat; // platform::isKeyRepeat; tests replace it
 
 enum class Icon { checkboxOn, checkboxOff, dragHandle, chevron, edit, remove, question };
 std::unique_ptr<juce::Drawable> icon(Icon);
