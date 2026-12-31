@@ -483,7 +483,8 @@ public:
         // scrolling lists, which show no focus, and scrolls to the control it reaches.
         bool handleTab(const juce::KeyPress& k)
         {
-            if (!k.isKeyCode(juce::KeyPress::tabKey)) return false;
+            const auto mods = k.getModifiers();
+            if (!k.isKeyCode(juce::KeyPress::tabKey) || mods.isCtrlDown() || mods.isAltDown() || mods.isCommandDown()) return false;
             const auto focused = [this]() -> juce::Component*
             {
                 auto* c = getCurrentlyFocusedComponent();
@@ -492,7 +493,7 @@ public:
             const auto move = [&]
             {
                 auto* from = focused();
-                (from != nullptr ? from : this)->moveKeyboardFocusToSibling(!k.getModifiers().isShiftDown());
+                (from != nullptr ? from : this)->moveKeyboardFocusToSibling(!mods.isShiftDown());
             };
             move();
             // Not setWantsKeyboardFocus(false) on the list: after a click on its scroll bar the arrow keys would not scroll it.

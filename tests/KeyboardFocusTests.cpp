@@ -466,6 +466,28 @@ TEST_CASE("main window: Tab works right after opening (#126)", "[ui][focus]")
     CHECK(x.body().canvas.processingToggle.getToggleState() != on);
 }
 
+TEST_CASE("main window: Tab with Control, Option or Command does not enter the window (#126)", "[ui][focus]")
+{
+    ContentRig f;
+    OffscreenWindow x(f);
+    auto& input = *x.body().canvas.sourceTile();
+    using M = juce::ModifierKeys;
+    for (const int mod : { M::ctrlModifier, M::altModifier, M::commandModifier })
+        for (const int shift : { 0, (int) M::shiftModifier })
+        {
+            INFO("modifiers " << (mod | shift));
+            x.window->grabKeyboardFocus();
+            x.peer().press(juce::KeyPress::tabKey, mod | shift);
+            CHECK(x.focused() == x.window.get());
+
+            // from a control JUCE moves the focus with any modifier, as before
+            x.tab();
+            REQUIRE(x.focused() == &input.editButton());
+            x.peer().press(juce::KeyPress::tabKey, mod | shift);
+            CHECK(x.focused() == (shift != 0 ? (juce::Component*) &x.body().muteToggle : &x.body().canvas.processingToggle));
+        }
+}
+
 TEST_CASE("main window: Tab stops at every control, never at a list, and scrolls to it (#126)", "[ui][focus]")
 {
     ContentRig f;
@@ -491,7 +513,8 @@ TEST_CASE("main window: only Tab scrolls to the focus (#126)", "[ui][focus]")
     auto& canvas = x.body().canvas;
     auto& list = canvas.chainView();
     auto* first = canvas.tileForEntry(f.c.entryId(0));
-    while (x.focused() != &first->editButton()) { x.tab(); REQUIRE(x.focused() != x.window.get()); }
+    for (int i = 0; i < 20 && x.focused() != &first->editButton(); ++i) x.tab();
+    REQUIRE(x.focused() == &first->editButton());
     CHECK(first->hasKeyboardRing());
 
     // back from another app, with the focused button scrolled out of view
