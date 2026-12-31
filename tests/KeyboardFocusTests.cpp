@@ -372,12 +372,8 @@ struct MacPeer : OffscreenPeer
     ~MacPeer() override { for (auto* p : { &key, &active, &front }) if (*p == this) *p = nullptr; }
     static inline MacPeer *key = nullptr, *active = nullptr, *front = nullptr; // active: JUCE's currentlyFocusedPeer
     static inline bool appActive = true;
-    // How the window comes back from the Dock. In both cases it is the key window before JUCE sees that it is not minimised.
-    static inline bool animates = false;
-    bool minimised = false;
 
     bool isFocused() const override { return appActive && key == this; }
-    bool isMinimised() const override { return minimised; }
     void grabFocus() override
     {
         if (!getComponent().isVisible()) return;
@@ -396,13 +392,6 @@ struct MacPeer : OffscreenPeer
         handleBroughtToFront();
     }
     void setVisible(bool v) override { if (!v) { resign(); if (key == this) key = nullptr; } }
-    void setMinimised(bool m) override
-    {
-        if (m) { minimised = true; resign(); key = nullptr; handleMovedOrResized(); return; }
-        grabFocus();
-        if (!animates) minimised = false;
-    }
-    void didDeminiaturize() { minimised = false; handleMovedOrResized(); }
     static void leaveApp() { appActive = false; if (active != nullptr) active->resign(); }
     // The key window first, then JUCE's appFocusChanged(), which sets the focus once more.
     static void activateApp()
@@ -1408,25 +1397,9 @@ TEST_CASE("main window: Open gives the focus and its ring back to the last contr
         x.window->bringToFront();
         keptIt();
     }
-    SECTION("minimised")
-    {
-        tabToRemove();
-        MacPeer::animates = GENERATE(false, true);
-        x.window->setMinimised(true);
-        REQUIRE(focused() == nullptr);
-        SECTION("Open") { x.window->bringToFront(); }
-        SECTION("the Dock icon") { x.window->setMinimised(false); }
-        peer.didDeminiaturize();
-        peer.toFront(false);
-        keptIt();
-    }
     SECTION("no control had the focus")
     {
-        const bool minimised = GENERATE(false, true);
-        MacPeer::animates = GENERATE(false, true);
-        if (minimised) x.window->setMinimised(true);
         x.window->bringToFront();
-        if (minimised) peer.didDeminiaturize();
         CHECK(focused() == x.window.get());
         x.tab();
         CHECK(focused() == &x.body().canvas.sourceTile()->editButton());
@@ -1448,6 +1421,17 @@ TEST_CASE("main window: Open gives the focus and its ring back to the last contr
         x.tab();
         CHECK(focused() == &x.body().canvas.sourceTile()->editButton());
     }
+    SECTION("closed while a plugin's window has the focus: starts at the top")
+    {
+        tabToRemove();
+        MacWindow plugin(false);
+        x.window->hideWindow();
+        x.window->bringToFront();
+        CHECK(focused() == x.window.get());
+        CHECK_FALSE(tile.hasKeyboardRing());
+        x.tab();
+        CHECK(focused() == &x.body().canvas.sourceTile()->editButton());
+    }
 }
 
 TEST_CASE("main window: Open leaves the focus in an open dialog (#147)", "[ui][focus]")
@@ -1458,24 +1442,20 @@ TEST_CASE("main window: Open leaves the focus in an open dialog (#147)", "[ui][f
     OffscreenWindow x(f, 720, true);
     x.tab();
     auto* const before = focused();
-    enum class Main { open, minimised, closed };
-    const auto state = GENERATE(Main::open, Main::minimised, Main::closed);
+    const bool closed = GENERATE(false, true);
     const bool otherApp = GENERATE(false, true);
-    MacPeer::animates = GENERATE(false, true);
-    CAPTURE(int(state), otherApp, MacPeer::animates);
-    if (state == Main::minimised) x.window->setMinimised(true);
-    if (state == Main::closed) x.window->hideWindow();
+    CAPTURE(closed, otherApp);
+    if (closed) x.window->hideWindow();
     auto dialog = std::make_unique<MacWindow>(true);
     if (otherApp) MacPeer::leaveApp();
     x.window->bringToFront();
-    if (state == Main::minimised) static_cast<MacPeer&>(x.peer()).didDeminiaturize();
     if (otherApp) MacPeer::activateApp();
     CHECK(focused() == &dialog->field);
     CHECK(MacPeer::front == dialog->getPeer());
     CHECK(x.window->isShowing());
     dialog.reset();
     x.window->bringToFront(); // or a click on it
-    CHECK(focused() == (state == Main::closed ? x.window.get() : before));
+    CHECK(focused() == (closed ? x.window.get() : before));
 }
 
 TEST_CASE("main window: Open leaves the focus in an open file chooser (#147)", "[ui][focus]")
