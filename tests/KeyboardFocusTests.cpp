@@ -29,6 +29,7 @@ struct FocusFix
     FocusFix() { juce::LookAndFeel::setDefaultLookAndFeel(&look); }
     ~FocusFix()
     {
+        if (f.content != nullptr) f.content->header.pollModel = nullptr; // its captures may be gone, and a timer calls it
         juce::PopupMenu::dismissAllActiveMenus();
         KeyboardFocusHost::settle();
         look.menuParent = nullptr;
@@ -41,6 +42,14 @@ struct FocusFix
     MainWindow::Content& build()
     {
         auto& w = f.build();
+        // Nothing a test presses may reach outside: no browser, System Settings, dialog, file chooser, download or plugin scan.
+        w.inspector.openUrl = [](const juce::URL&) { FAIL_CHECK("opened a link"); return false; };
+        w.showError = [](const juce::String&) { FAIL_CHECK("showed an error"); };
+        w.askText = [](auto&&...) { FAIL_CHECK("opened a text dialog"); };
+        w.confirm = [](auto&&...) { FAIL_CHECK("opened a question"); };
+        w.chooseFile = [](auto&&...) { FAIL_CHECK("opened a file chooser"); };
+        w.loadLink = [](auto&&...) { FAIL_CHECK("loaded a link"); };
+        w.addPanel.onScan = [] { FAIL_CHECK("started a plugin scan"); };
         host = std::make_unique<KeyboardFocusHost>(w);
         look.menuParent = host.get();
         return w;
@@ -112,7 +121,7 @@ TEST_CASE("keyboard focus: a checkbox reached with Tab has a ring until the focu
     }
 }
 
-// Space goes the same way, but JUCE asks macOS whether that key is held down, so it cannot be sent from here.
+// Return only: juce::Button does not react to Space (#133).
 TEST_CASE("keyboard focus: Return switches the focused checkbox", "[ui][focus]")
 {
     FocusFix x;
@@ -193,6 +202,37 @@ TEST_CASE("keyboard focus: a click on a control still commits the value being ty
     std::vector<juce::Component*> controls;
     collect(w, controls);
     for (auto* c : controls) { INFO(nameOf(*c)); CHECK_FALSE(c->hasKeyboardFocus(true)); }
+}
+
+TEST_CASE("keyboard focus: no ring when the clicked testing level disappears (#124)", "[ui][focus]")
+{
+    FocusFix x;
+    auto& w = x.build();
+    w.select(NodeCanvas::sinkEntryId);
+    auto m = modelWithDevices();
+    w.setModel(m);
+    const auto plain = x.host->shot(w.inspector.outputBox());
+    auto& level = w.inspector.monitorLevel();
+    juce::Label* field = nullptr;
+    for (auto* c : level.getChildren()) if (auto* l = dynamic_cast<juce::Label*>(c)) field = l;
+    REQUIRE(field != nullptr);
+    for (int variant : { 0, 1, 2 }) // clicked only, a value typed, a value typed and Return
+    {
+        INFO("variant " << variant);
+        x.host->peer().click(*field);
+        REQUIRE(level.hasKeyboardFocus(true));
+        REQUIRE(field->getCurrentTextEditor() != nullptr);
+        if (variant > 0) field->getCurrentTextEditor()->setText("-12");
+        if (variant == 2) x.host->peer().press(juce::KeyPress::returnKey);
+        m.monitorUid = {}; // None is chosen, or the headphones are unplugged
+        w.setModel(m);
+        CHECK_FALSE(level.isVisible());
+        CHECK(juce::Component::getCurrentlyFocusedComponent() == nullptr);
+        CHECK(sameImage(x.host->shot(w.inspector.outputBox()), plain));
+        m.monitorUid = "hp";
+        w.setModel(m);
+        REQUIRE(level.isVisible());
+    }
 }
 
 TEST_CASE("keyboard focus: arrow keys change a focused dropdown and Return opens its menu", "[ui][focus]")

@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "PumpUntil.h"
 
 namespace micchain::test
 {
@@ -68,8 +69,15 @@ struct KeyboardFocusHost : juce::Component
     juce::ComponentPeer* createNewPeer(int flags, void*) override { return new OffscreenPeer(*this, flags); }
     OffscreenPeer& peer() { return *static_cast<OffscreenPeer*>(getPeer()); }
 
-    // JUCE adds and removes the focus ring asynchronously.
-    static void settle() { juce::MessageManager::getInstance()->runDispatchLoopUntil(30); }
+    // JUCE adds and removes the focus ring asynchronously. On a busy Mac a fixed time is too short for what is already posted,
+    // so wait for a marker behind it first.
+    static void settle()
+    {
+        const auto arrived = std::make_shared<bool>(false);
+        juce::MessageManager::callAsync([arrived] { *arrived = true; });
+        pumpUntil([&] { return *arrived; });
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
+    }
     juce::Image shot(juce::Rectangle<int> area) { settle(); return createComponentSnapshot(area); }
     // The control and the space its ring takes.
     juce::Image shot(juce::Component& c, int margin = 6) { return shot(getLocalArea(&c, c.getLocalBounds()).expanded(margin)); }

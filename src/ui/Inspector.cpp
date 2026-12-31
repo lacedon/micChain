@@ -217,6 +217,8 @@ void Inspector::setOutputModel(const HeaderBar::Model& m)
     const bool level = monPicker.getSelectedItemIndex() > 0; // item 0 = None
     const bool install = !m.blackHoleInstalled;
     if (level == monSlider.isVisible() && install == bhButton.isVisible()) return;
+    // JUCE would hand the focus of the hidden field to the first dropdown: a ring for a mouse user, and arrow keys that change the device.
+    if (!level && monSlider.hasKeyboardFocus(true)) monSlider.giveAwayKeyboardFocus();
     levelLabel.setVisible(level); monSlider.setVisible(level);
     bhButton.setVisible(install); bhHelp.setVisible(install);
     resized();
