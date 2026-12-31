@@ -40,7 +40,8 @@ public:
     // showWindows=false: windows are created but never made visible/added to the desktop (tests).
     explicit PluginEditorManager(ChainController&, bool showWindows = true);
     ~PluginEditorManager() override;
-    // True if the entry is a live PluginNode (window created or brought to front); false for built-ins / placeholders / unknown ids (no window).
+    // True if the entry is a live PluginNode (window created or brought to front); false for built-ins / placeholders / unknown ids (no window),
+    // and if the plugin threw: its window is closed, and the next open() tries again.
     // True without a window while that plugin's editor is still being created: closed and asked for again in there.
     bool open(ChainController::EntryId);
     bool isOpen(ChainController::EntryId) const;
@@ -51,6 +52,7 @@ public:
 private:
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void handleAsyncUpdate() override;
+    bool bind(ChainController::EntryId, PluginEditorWindow&, PluginNode&); // false if the plugin threw and its window was closed
     ChainController& controller;
     bool show;
     std::map<ChainController::EntryId, std::unique_ptr<PluginEditorWindow>> windows;

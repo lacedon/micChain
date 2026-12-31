@@ -18,7 +18,8 @@ std::unique_ptr<juce::Component> PluginEditorWindow::release()
     if (auto* ed = editor(); ed != nullptr && bound != nullptr) bound->editorBeingDeleted(ed);
     bound = nullptr;
     auto old = std::move(content); // first: taking it out runs plugin code, which may release or re-bind this window
-    if (old != nullptr) removeChildComponent(old.get());
+    try { if (old != nullptr) removeChildComponent(old.get()); }
+    catch (...) {} // from the plugin: the editor is out by then, and the caller must go on with the other windows
     // Unless a re-bind in there filled the window. Also when nested in an outer release(), or a resize would lay out the
     // editor that one is taking out.
     if (content == nullptr) clearContentComponent();
@@ -30,20 +31,17 @@ void PluginEditorWindow::bind(PluginNode& n)
     auto* const p = bound = n.plugin();
     if (p == nullptr) return;
     const juce::ScopedValueSetter<juce::AudioProcessor*> inCall(inEditorCall, p);
-    std::unique_ptr<juce::AudioProcessorEditor> created;
+    // The plugin must forget a dropped editor, also when its code throws below: it would be given out again.
+    auto drop = [p](juce::AudioProcessorEditor* e) { p->editorBeingDeleted(e); delete e; };
+    std::unique_ptr<juce::AudioProcessorEditor, decltype(drop)> created(nullptr, drop);
     // Plugin code may run a message loop that closes or re-binds this window: then the new editor is dropped.
-    const auto gone = [&]
-    {
-        if (bound == p) return false;
-        p->editorBeingDeleted(created.get());
-        return true;
-    };
+    const auto gone = [&] { return bound != p; };
     {
         const juce::ScopedValueSetter<bool> creating(n.creatingEditor, true);
         if (p->hasEditor()) created.reset(p->createEditorAndMakeActive());
     }
     if (gone()) return;
-    if (created == nullptr) created = std::make_unique<juce::GenericAudioProcessorEditor>(*p);
+    if (created == nullptr) created.reset(new juce::GenericAudioProcessorEditor(*p));
     auto* const ed = created.get();
     ed->setVisible(true); // now: inside setContentNonOwned() a close would leave the editor in the closed window
     if (gone()) return;
@@ -64,7 +62,7 @@ void PluginEditorWindow::bind(PluginNode& n)
     }
     else
     {
-        content = std::move(created);
+        content.reset(created.release());
         setContentNonOwned(ed, true);
     }
 }
@@ -148,15 +146,37 @@ bool PluginEditorManager::open(ChainController::EntryId id)
         if (n->creatingEditor) return true; // a second createEditor() inside the first one crashes plugins
         // Listed before it is bound, so a close or a chain edit during bind() reaches it.
         auto& w = *(windows[id] = std::make_unique<Window>(*this, n->plugin()->getName(), [this, id] { close(id); }));
-        try { w.bind(*n); }
-        catch (...) { close(id); throw; } // no empty window left behind: the next open() tries again
+        if (!bind(id, w, *n)) return false;
     }
     if (auto* w = window(id); w != nullptr && show)
     {
-        const juce::ScopedValueSetter<bool> inCall(w->showing, true);
-        if (isNew) w->centreWithSize(w->getWidth(), w->getHeight());
-        w->setVisible(true);
-        if (window(id) == w) w->toFront(true); // showing it may have closed it
+        try
+        {
+            const juce::ScopedValueSetter<bool> inCall(w->showing, true);
+            if (isNew) w->centreWithSize(w->getWidth(), w->getHeight());
+            w->setVisible(true);
+            if (window(id) == w) w->toFront(true); // showing it may have closed it
+        }
+        catch (...) // from the plugin
+        {
+            if (window(id) == w) close(id);
+            return isOpen(id);
+        }
+    }
+    return true;
+}
+
+// catch (...) also gets the NSException of a plugin's own view. MicChain's code in bind() throws nothing itself.
+bool PluginEditorManager::bind(ChainController::EntryId id, PluginEditorWindow& w, PluginNode& n)
+{
+    auto* const p = n.plugin();
+    try { w.bind(n); }
+    catch (...)
+    {
+        // Unless a message loop in there closed or re-bound the window: then only a dropped editor failed.
+        if (w.boundProcessor() != p) return true;
+        close(id); // no empty window left behind: the next open() tries again
+        return false;
     }
     return true;
 }
@@ -198,7 +218,7 @@ void PluginEditorManager::changeListenerCallback(juce::ChangeBroadcaster*)
         auto& w = *it->second;
         auto* n = dynamic_cast<PluginNode*>(controller.liveNode(id));
         if (n == nullptr || n->plugin() == nullptr) close(id);
-        else if (w.boundProcessor() != n->plugin()) w.bind(*n); // beforeChange has taken the old editor out
+        else if (w.boundProcessor() != n->plugin()) bind(id, w, *n); // beforeChange has taken the old editor out
         it = windows.upper_bound(id);
     }
 }
