@@ -78,9 +78,10 @@ TEST_CASE("look and feel: enabled buttons, dropdowns and sliders get the pointin
         CHECK(lnf.getMouseCursorFor(*c) == juce::MouseCursor::NormalCursor);
     }
     CHECK(lnf.getMouseCursorFor(plain) == juce::MouseCursor::NormalCursor);
-    AccentButton scan("Scan Plugins"); // explicit hand, disabled while scanning
-    scan.setEnabled(false);
-    CHECK(lnf.getMouseCursorFor(scan) == juce::MouseCursor::NormalCursor);
+    AccentButton scan("Scan Plugins"); // explicit hand, except while scanning
+    CHECK(lnf.getMouseCursorFor(scan) == juce::MouseCursor::PointingHandCursor);
+    scan.setBusy(true);
+    CHECK(lnf.getMouseCursorFor(scan) == juce::MouseCursor::ParentCursor); // shown as an arrow
     juce::TextButton drag; drag.setMouseCursor(juce::MouseCursor::DraggingHandCursor); // explicit cursors are kept
     CHECK(lnf.getMouseCursorFor(drag) == juce::MouseCursor::DraggingHandCursor);
 }

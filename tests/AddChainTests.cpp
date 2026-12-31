@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "ContentFixture.h"
 #include "ui/AddChainPanel.h"
+#include "ui/MicChainLookAndFeel.h"
 using namespace micchain;
 using namespace micchain::test;
 
@@ -74,14 +75,17 @@ TEST_CASE("AddChainPanel: Scan states (no plugins, known, scanning, done)", "[ui
     CHECK(p.scanButton().isEnabled());
     p.scanButton().onClick();
     CHECK(scans == 1);
-    // scanning: disabled, shows the progress text
+    // scanning: does nothing, shows the progress text; stays enabled, or it would lose the keyboard focus (#135)
     p.setScanStatus(true, "Scanning 3/40");
-    CHECK_FALSE(p.scanButton().isEnabled());
+    CHECK(p.scanButton().isEnabled());
+    p.scanButton().onClick();
+    CHECK(scans == 1);
     CHECK(p.scanButton().getButtonText() == "Scanning 3/40");
     // done with plugins found: list refreshed, small Rescan on the heading line, final status in the tooltip
     f.addPlugin("AUFilter", "Apple");
     p.setScanStatus(false, "Found 1 plugins, 0 failed");
-    CHECK(p.scanButton().isEnabled());
+    p.scanButton().onClick();
+    CHECK(scans == 2);
     CHECK_FALSE(p.showsNoPlugins());
     CHECK(p.groupButton("Apple") != nullptr);
     CHECK(p.scanButton().getButtonText() == "Rescan");
@@ -90,7 +94,7 @@ TEST_CASE("AddChainPanel: Scan states (no plugins, known, scanning, done)", "[ui
     CHECK(p.scanButton().getY() < p.groupButton("Apple")->getY());
 }
 
-TEST_CASE("AddChainPanel: Scan button is an accent CTA (fill, no border); disabled while scanning; Plugins heading has a help icon", "[ui][addchain]")
+TEST_CASE("AddChainPanel: Scan button is an accent CTA (fill, no border); dimmed while scanning; Plugins heading has a help icon", "[ui][addchain]")
 {
     ContentRig f;
     AddChainPanel p(f.r, f.known);
@@ -110,7 +114,8 @@ TEST_CASE("AddChainPanel: Scan button is an accent CTA (fill, no border); disabl
     CHECK(scan.hasShadow());
     p.setScanStatus(true, "Scanning 3/40");
     CHECK_FALSE(scan.hasShadow());
-    CHECK(pixel(scan, 4).getAlpha() < 200); // disabled: 50%
+    CHECK(pixel(scan, 4).getAlpha() < 200); // 50%
+    CHECK(MicChainLookAndFeel().getMouseCursorFor(scan) != juce::MouseCursor::PointingHandCursor);
     // list items stay outlined: transparent inside
     CHECK(pixel(*p.itemButton("+ Gain"), 4).getAlpha() == 0);
 

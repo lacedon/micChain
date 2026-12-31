@@ -15,14 +15,24 @@ public:
 };
 
 // The Scan / Rescan action button: like "+ Add Chain" (accent fill, hover brighter, pressed darker without shadow; the
-// parent paints theme::ctaShadow), disabled (scanning) at 50% without shadow. 12 Bold text 8 px from the left, radius 4.
+// parent paints theme::ctaShadow), busy (scanning) at 50% without shadow or hover. 12 Bold text 8 px from the left, radius 4.
+// Busy instead of disabled: a disabled button loses the keyboard focus. Its onClick must do nothing then.
 class AccentButton : public juce::TextButton
 {
 public:
-    explicit AccentButton(const juce::String& text) : juce::TextButton(text) { setMouseCursor(juce::MouseCursor::PointingHandCursor); }
+    explicit AccentButton(const juce::String& text) : juce::TextButton(text) { setBusy(false); }
+    void setBusy(bool b)
+    {
+        busy = b;
+        setMouseCursor(b ? juce::MouseCursor::ParentCursor : juce::MouseCursor::PointingHandCursor); // the look and feel turns Normal into a hand
+        repaint();
+    }
     void paintButton(juce::Graphics&, bool over, bool down) override;
     void buttonStateChanged() override { if (auto* p = getParentComponent()) p->repaint(getBounds().expanded(8)); }
-    bool hasShadow() const { return isEnabled() && !isDown(); }
+    bool hasShadow() const { return !busy && !isDown(); }
+
+private:
+    bool busy = false;
 };
 
 // Add Chain screen (REDESIGN_PLAN §4.6): "MicChain: Add Chain", one "+ <name>" button per registry built-in, a "Plugins" heading,
@@ -35,8 +45,8 @@ class AddChainPanel : public juce::Component
 {
 public:
     AddChainPanel(const NodeRegistry&, const juce::KnownPluginList&);
-    void refresh();                                  // rebuild from the registry + plugin list (call when shown and after a scan)
-    void setScanStatus(bool scanning, const juce::String& text); // scanning: button disabled with `text`; done: tooltip = text, also shown
+    void refresh();                                  // follow the registry + plugin list (call when shown and after a scan); buttons that stay are kept, with their focus
+    void setScanStatus(bool scanning, const juce::String& text); // scanning: button busy with `text`; done: tooltip = text, also shown
     std::function<void(const juce::String& typeId)> onAdd;
     std::function<void()> onScan;
 

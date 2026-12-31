@@ -337,8 +337,9 @@ void NodeCanvas::removeNode(ChainController::EntryId id)
     const bool fromKeyboard = tile != nullptr && tile->hasKeyboardRing();
     const int index = controller.indexOf(id);
     // plugin code run by the removal may edit the chain too, so look at the tiles only afterwards
-    if (controller.remove(id) && fromKeyboard && !tiles.empty())
-        focusTile(*tiles[(size_t) juce::jlimit(0, (int) tiles.size() - 1, index)]);
+    if (!controller.remove(id) || !fromKeyboard) return;
+    if (tiles.empty()) addButton.grabKeyboardFocus();
+    else focusTile(*tiles[(size_t) juce::jlimit(0, (int) tiles.size() - 1, index)]);
 }
 
 void NodeCanvas::rebuild()

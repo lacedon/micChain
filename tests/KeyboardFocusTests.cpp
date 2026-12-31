@@ -1,9 +1,10 @@
-// The ring of a control that has the keyboard focus (#124), Tab in the main window (#126) and Space (#133), with real focus, Tab and clicks in an off-screen window.
+// The ring of a control that has the keyboard focus (#124), Tab in the main window (#126) and Space (#133) and the focus after an action (#135), with real focus, Tab and clicks in an off-screen window.
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "ContentFixture.h"
 #include "KeyboardFocusHost.h"
 #include "PumpUntil.h"
+#include "engine/PlaceholderNode.h"
 #include "nodes/GainNode.h"
 #include "platform/Keyboard.h"
 #include "ui/MicChainLookAndFeel.h"
@@ -802,4 +803,308 @@ TEST_CASE("keyboard focus: Space presses a tile button that shows its ring, once
     REQUIRE(x.host->tabTo(w.canvas.tileForEntry(ids[1])->editButton()));
     peer.press(space);
     CHECK(pumpUntil([&] { return w.canvas.selectedEntry() == ids[1]; }));
+}
+
+namespace
+{
+juce::Component* focused() { return juce::Component::getCurrentlyFocusedComponent(); }
+void pressReturn(OffscreenPeer& peer)
+{
+    peer.press(juce::KeyPress::returnKey);
+    KeyboardFocusHost::settle(); // JUCE runs the click with a message
+}
+void click(OffscreenPeer& peer, juce::Component& c)
+{
+    peer.click(c);
+    KeyboardFocusHost::settle();
+}
+void checkNoRing(MainWindow::Content& w)
+{
+    for (int i = 0; i < w.canvas.numNodeTiles(); ++i) CHECK_FALSE(w.canvas.nodeTile(i)->hasKeyboardRing());
+    CHECK_FALSE(w.canvas.sourceTile()->hasKeyboardRing());
+    CHECK_FALSE(w.canvas.sinkTile()->hasKeyboardRing());
+    std::vector<juce::Component*> controls;
+    collect(w, controls);
+    for (auto* c : controls) { INFO(nameOf(*c)); CHECK_FALSE(c->hasKeyboardFocus(true)); }
+}
+}
+
+TEST_CASE("keyboard focus: a node added with the keyboard gets the focus (#135)", "[ui][focus]")
+{
+    FocusFix x;
+    x.f.addPlugin("AUFilter", "Apple");
+    x.f.c.insert(0, "eq");
+    auto& w = x.build();
+    for (const auto* name : { "+ Gain", "+ AUFilter" })
+    {
+        INFO(name);
+        w.select(NodeCanvas::addChainEntryId);
+        if (!w.addPanel.isExpanded("Apple")) w.addPanel.groupButton("Apple")->onClick();
+        REQUIRE(x.host->tabTo(*w.addPanel.itemButton(name)));
+        const int before = x.f.c.size();
+        pressReturn(x.host->peer());
+        REQUIRE(x.f.c.size() == before + 1);
+        auto* tile = w.canvas.nodeTile(before);
+        CHECK(w.canvas.selectedEntry() == tile->getEntryId());
+        CHECK(focused() == &tile->editButton());
+        CHECK(tile->hasKeyboardRing());
+        x.host->peer().press(juce::KeyPress::tabKey);
+        CHECK(focused() == &tile->removeButton());
+    }
+}
+
+TEST_CASE("keyboard focus: Try again leads to the tile of the plugin, loaded or not (#135)", "[ui][focus]")
+{
+    FocusFix x;
+    int loads = 0;
+    x.f.r.registerNode("plugin:late", "Late", [&]() -> std::unique_ptr<NodeBase>
+    {
+        if (++loads < 3) return std::make_unique<PlaceholderNode>("plugin:late", "Not found", "Late");
+        return std::make_unique<micchain::GainNode>();
+    });
+    x.f.c.insert(0, "gain");
+    const auto id = x.f.c.insert(1, "plugin:late");
+    auto& w = x.build();
+    w.select(id);
+    for (const bool missing : { true, false })
+    {
+        INFO("missing " << missing);
+        REQUIRE(x.host->tabTo(w.inspector.retryButton()));
+        pressReturn(x.host->peer());
+        auto* tile = w.canvas.tileForEntry(id);
+        REQUIRE(tile != nullptr);
+        CHECK(tile->isMissing() == missing);
+        CHECK(focused() == &tile->editButton());
+        CHECK(tile->hasKeyboardRing());
+    }
+}
+
+TEST_CASE("main window: the focus reaches the new node when its plugin opens a window while it loads (#135)", "[ui][focus]")
+{
+    ContentRig f;
+    juce::TextEditor editor;
+    editor.setSize(100, 20);
+    std::unique_ptr<KeyboardFocusHost> dialog;
+    std::function<void()> whileLoading;
+    f.r.registerNode("slow", "Slow", [&]
+    {
+        whileLoading();
+        KeyboardFocusHost::settle();
+        return std::make_unique<PlaceholderNode>("slow");
+    });
+    OffscreenWindow x(f);
+    auto& w = x.body();
+    const auto leaveWindow = [&] { x.peer().focused = false; x.peer().handleFocusLoss(); };
+    const auto returnToWindow = [&] { x.peer().focused = true; x.peer().handleFocusGain(); };
+    const auto openDialog = [&]
+    {
+        leaveWindow();
+        dialog = std::make_unique<KeyboardFocusHost>(editor);
+        editor.grabKeyboardFocus();
+        REQUIRE(focused() == &editor);
+    };
+    const auto closeDialog = [&] { dialog.reset(); returnToWindow(); };
+    const auto add = [&]
+    {
+        w.select(NodeCanvas::addChainEntryId);
+        auto* button = w.addPanel.itemButton("+ Slow");
+        for (int i = 0; i < 40 && focused() != button; ++i) x.tab();
+        REQUIRE(focused() == button);
+        pressReturn(x.peer());
+        return w.canvas.nodeTile(w.canvas.numNodeTiles() - 1);
+    };
+    SECTION("closed again")
+    {
+        whileLoading = [&] { openDialog(); KeyboardFocusHost::settle(); closeDialog(); };
+        auto* tile = add();
+        CHECK(focused() == &tile->editButton());
+        CHECK(tile->hasKeyboardRing());
+    }
+    SECTION("still open: it keeps the focus until it is closed")
+    {
+        whileLoading = openDialog;
+        auto* tile = add();
+        CHECK(focused() == &editor);
+        CHECK_FALSE(tile->hasKeyboardRing());
+        closeDialog();
+        CHECK(focused() == &tile->editButton());
+        CHECK(tile->hasKeyboardRing());
+        x.window->grabKeyboardFocus(); // only once
+        CHECK(focused() == x.window.get());
+    }
+    SECTION("another app is in front")
+    {
+        whileLoading = leaveWindow;
+        auto* tile = add();
+        CHECK_FALSE(x.peer().focused);
+        returnToWindow();
+        CHECK(focused() == &tile->editButton());
+        CHECK(tile->hasKeyboardRing());
+    }
+    SECTION("the screen was changed in the meantime")
+    {
+        whileLoading = leaveWindow;
+        add();
+        w.select(NodeCanvas::sinkEntryId);
+        returnToWindow();
+        CHECK(focused() == x.window.get());
+    }
+    SECTION("a scan ends in the meantime")
+    {
+        whileLoading = [&] { w.addPanel.setScanStatus(false, "Found 0 plugins, 0 failed"); };
+        auto* tile = add();
+        CHECK(focused() == &tile->editButton());
+        CHECK(tile->hasKeyboardRing());
+    }
+    SECTION("the new node is removed in the meantime")
+    {
+        whileLoading = [&] { juce::MessageManager::callAsync([&] { if (f.c.size() > 0) f.c.remove(f.c.entryId(0)); }); };
+        w.select(NodeCanvas::addChainEntryId);
+        auto* button = w.addPanel.itemButton("+ Slow");
+        for (int i = 0; i < 40 && focused() != button; ++i) x.tab();
+        pressReturn(x.peer());
+        KeyboardFocusHost::settle();
+        CHECK((focused() == nullptr || focused()->isShowing()));
+    }
+}
+
+TEST_CASE("keyboard focus: after the only node is removed, + Add Chain has the focus (#135)", "[ui][focus]")
+{
+    FocusFix x;
+    x.f.c.insert(0, "gain");
+    auto& w = x.build();
+    REQUIRE(x.host->tabTo(w.canvas.nodeTile(0)->removeButton()));
+    pressReturn(x.host->peer());
+    REQUIRE(x.f.c.size() == 0);
+    CHECK(focused() == &w.canvas.addButton);
+}
+
+TEST_CASE("main window: adding, retrying and removing with the mouse moves no focus and shows no ring (#135)", "[ui][focus]")
+{
+    ContentRig f;
+    f.r.registerNode("gone", "Gone", [] { return std::make_unique<PlaceholderNode>("gone"); });
+    OffscreenWindow x(f);
+    auto& w = x.body();
+    w.select(NodeCanvas::addChainEntryId);
+    click(x.peer(), *w.addPanel.itemButton("+ Gain"));
+    REQUIRE(f.c.size() == 1);
+    CHECK(focused() == x.window.get());
+    checkNoRing(w);
+
+    click(x.peer(), w.canvas.nodeTile(0)->removeButton());
+    REQUIRE(f.c.size() == 0);
+    checkNoRing(w);
+
+    x.window->grabKeyboardFocus();
+    w.select(f.c.insert(0, "gone"));
+    click(x.peer(), w.inspector.retryButton());
+    CHECK(focused() == x.window.get());
+    checkNoRing(w);
+}
+
+TEST_CASE("keyboard focus: the scan button keeps the focus during a scan and after it (#135)", "[ui][focus]")
+{
+    FocusFix x;
+    auto& w = x.build();
+    int scans = 0;
+    w.addPanel.onScan = [&] { ++scans; w.addPanel.setScanStatus(true, "Scanning"); };
+    w.select(NodeCanvas::addChainEntryId);
+    auto& scan = w.addPanel.scanButton();
+    for (int round = 1; round <= 2; ++round) // Scan Plugins, then Rescan
+    {
+        INFO("round " << round);
+        if (round == 1) REQUIRE(x.host->tabTo(scan));
+        pressReturn(x.host->peer());
+        CHECK(scans == round);
+        CHECK(focused() == &scan);
+        w.addPanel.setScanStatus(true, "Scanning 3/40");
+        CHECK(focused() == &scan);
+        pressReturn(x.host->peer());
+        x.host->peer().press(space);
+        x.host->settle();
+        click(x.host->peer(), scan);
+        CHECK(scans == round);
+        CHECK(scan.getButtonText() == "Scanning 3/40");
+        x.f.addPlugin("Plugin " + juce::String(round), "Maker");
+        w.addPanel.setScanStatus(false, "Found");
+        x.host->settle();
+        CHECK(focused() == &scan);
+        CHECK(scan.getButtonText() == "Rescan");
+    }
+}
+
+TEST_CASE("keyboard focus: the end of a scan leaves the focus where it is (#135)", "[ui][focus]")
+{
+    FocusFix x;
+    x.f.addPlugin("AUFilter", "Apple");
+    auto& w = x.build();
+    w.select(NodeCanvas::addChainEntryId);
+    w.addPanel.groupButton("Apple")->onClick();
+    juce::StringArray changes;
+    struct Listener : juce::FocusChangeListener
+    {
+        juce::StringArray& log;
+        explicit Listener(juce::StringArray& l) : log(l) { juce::Desktop::getInstance().addFocusChangeListener(this); }
+        ~Listener() override { juce::Desktop::getInstance().removeFocusChangeListener(this); }
+        void globalFocusChanged(juce::Component* c) override { log.add(c != nullptr ? nameOf(*c) : "nothing"); }
+    };
+    const auto scan = [&]
+    {
+        w.addPanel.setScanStatus(true, "Scanning");
+        x.f.addPlugin("New " + juce::String(x.f.known.getNumTypes()), "AAA first"); // everything below moves
+        w.addPanel.setScanStatus(false, "Found");
+        x.host->settle();
+    };
+    const std::function<juce::Component*()> buttons[] { [&] { return w.addPanel.itemButton("+ Gain"); },
+                                                        [&] { return w.addPanel.itemButton("+ AUFilter"); },
+                                                        [&] { return w.addPanel.groupButton("Apple"); } };
+    for (auto& button : buttons)
+    {
+        INFO(nameOf(*button()));
+        REQUIRE(x.host->tabTo(*button()));
+        x.host->settle(); // the listener hears of this change with a message
+        {
+            const Listener listener(changes);
+            scan();
+        }
+        CHECK(focused() == button());
+        CHECK(button()->isShowing());
+        CHECK(changes.isEmpty()); // a screen reader reads every change
+        changes.clear();
+    }
+
+    // elsewhere in the window, nowhere, and in another window
+    REQUIRE(x.host->tabTo(w.muteToggle));
+    scan();
+    CHECK(focused() == &w.muteToggle);
+    juce::Component::unfocusAllComponents();
+    scan();
+    CHECK(focused() == nullptr);
+    juce::TextEditor editor;
+    editor.setSize(100, 20);
+    {
+        KeyboardFocusHost other(editor);
+        editor.grabKeyboardFocus();
+        scan();
+        CHECK(focused() == &editor);
+    }
+
+    // another app is in front while the scan ends
+    REQUIRE(x.host->tabTo(*w.addPanel.itemButton("+ Gain")));
+    x.host->peer().focused = false;
+    x.host->peer().handleFocusLoss();
+    scan();
+    CHECK(focused() == nullptr);
+    x.host->peer().focused = true;
+    x.host->peer().handleFocusGain();
+    CHECK(focused() == w.addPanel.itemButton("+ Gain"));
+
+    // the plugin of the focused button is gone
+    REQUIRE(x.host->tabTo(*w.addPanel.itemButton("+ AUFilter")));
+    w.addPanel.setScanStatus(true, "Scanning");
+    x.f.known.clear();
+    w.addPanel.setScanStatus(false, "Found");
+    x.host->settle();
+    CHECK(w.addPanel.itemButton("+ AUFilter") == nullptr);
+    CHECK((focused() == nullptr || focused()->isShowing()));
 }
